@@ -1,0 +1,191 @@
+"use client";
+/**
+ * アプリ状態ストア（プロトタイプ用ローカルファースト実装）
+ *
+ * - 変更は即座にメモリに反映し、300ms後に IndexedDB へ自動保存（下書き自動保存）
+ * - 本番では Repository 層を Supabase 実装に差し替える（docs/DESIGN.md 参照）
+ */
+import { useSyncExternalStore } from "react";
+import type {
+  AiUsage,
+  AuditLog,
+  Case,
+  CompanyProfile,
+  Customer,
+  Estimate,
+  EstimateSettings,
+  Finding,
+  Media,
+  Paint,
+  PlanTemplate,
+  PriceHistory,
+  Property,
+  Report,
+  Store,
+  Survey,
+  User,
+  WorkItem,
+} from "../domain/types";
+import { idb } from "./idb";
+import { nowIso, uid } from "../util/id";
+
+export const SCHEMA_VERSION = 1;
+
+export interface AppState {
+  schemaVersion: number;
+  env: "demo" | "staging" | "production";
+  company: CompanyProfile;
+  stores: Store[];
+  users: User[];
+  currentUserId: string;
+  customers: Customer[];
+  properties: Property[];
+  cases: Case[];
+  surveys: Survey[];
+  media: Media[];
+  findings: Finding[];
+  reports: Report[];
+  estimates: Estimate[];
+  workItems: WorkItem[];
+  paints: Paint[];
+  plans: PlanTemplate[];
+  settings: EstimateSettings;
+  priceHistory: PriceHistory[];
+  audit: AuditLog[];
+  aiUsage: AiUsage[];
+}
+
+type Listener = () => void;
+export type SaveStatus = { state: "idle" | "saving" | "saved" | "error"; at?: string; error?: string };
+
+let state: AppState | null = null;
+const listeners = new Set<Listener>();
+let saveStatus: SaveStatus = { state: "idle" };
+const saveListeners = new Set<Listener>();
+let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let hydrating: Promise<void> | null = null;
+
+function emit() {
+  for (const l of listeners) l();
+}
+function setSaveStatus(s: SaveStatus) {
+  saveStatus = s;
+  for (const l of saveListeners) l();
+}
+
+let suspended = false;
+/** 初期化時など、以降の自動保存を止める */
+export function suspendPersistence() {
+  suspended = true;
+  if (saveTimer) clearTimeout(saveTimer);
+}
+
+async function persistNow() {
+  if (!state || suspended) return;
+  try {
+    setSaveStatus({ state: "saving" });
+    await idb.setState("app", state);
+    setSaveStatus({ state: "saved", at: nowIso() });
+  } catch (e) {
+    setSaveStatus({ state: "error", error: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+function schedulePersist() {
+  if (saveTimer) clearTimeout(saveTimer);
+  setSaveStatus({ state: "saving" });
+  saveTimer = setTimeout(persistNow, 300);
+}
+
+if (typeof window !== "undefined") {
+  // タブを閉じる・アプリを切り替える前に保存
+  window.addEventListener("pagehide", () => void persistNow());
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") void persistNow();
+  });
+}
+
+export function hydrate(): Promise<void> {
+  if (state) return Promise.resolve();
+  hydrating ??= (async () => {
+    let loaded: AppState | undefined;
+    try {
+      loaded = await idb.getState<AppState>("app");
+    } catch {
+      loaded = undefined;
+    }
+    if (!loaded || loaded.schemaVersion !== SCHEMA_VERSION) {
+      const { createSeedState } = await import("./seed");
+      loaded = await createSeedState();
+      await idb.setState("app", loaded);
+    }
+    state = loaded;
+    setSaveStatus({ state: "saved", at: nowIso() });
+    emit();
+  })();
+  return hydrating;
+}
+
+export function getState(): AppState {
+  if (!state) throw new Error("state not hydrated");
+  return state;
+}
+
+export function peekState(): AppState | null {
+  return state;
+}
+
+/**
+ * 状態を更新する。audit を渡すと監査ログに記録する。
+ */
+export function update(mutator: (draft: AppState) => void, audit?: { action: string; entity: string; entityId?: string; detail?: string }) {
+  if (!state) return;
+  const draft = structuredClone(state);
+  mutator(draft);
+  if (audit) {
+    draft.audit.unshift({ id: uid("log"), at: nowIso(), userId: draft.currentUserId, ...audit });
+    if (draft.audit.length > 2000) draft.audit.length = 2000;
+  }
+  state = draft;
+  emit();
+  schedulePersist();
+}
+
+export function replaceState(next: AppState) {
+  state = next;
+  emit();
+  void persistNow();
+}
+
+function subscribe(l: Listener) {
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+
+export function useApp<T>(selector: (s: AppState) => T): T | undefined {
+  return useSyncExternalStore(
+    subscribe,
+    () => (state ? selector(state) : undefined),
+    () => undefined,
+  );
+}
+
+/** 状態全体（hydrate済みでなければ null） */
+export function useAppState(): AppState | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => state,
+    () => null,
+  );
+}
+
+export function useSaveStatus(): SaveStatus {
+  return useSyncExternalStore(
+    (l) => {
+      saveListeners.add(l);
+      return () => saveListeners.delete(l);
+    },
+    () => saveStatus,
+    () => saveStatus,
+  );
+}

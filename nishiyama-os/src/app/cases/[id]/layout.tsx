@@ -1,0 +1,58 @@
+"use client";
+import Link from "next/link";
+import { useParams, usePathname } from "next/navigation";
+import type { ReactNode } from "react";
+import { useCaseBundle } from "@/lib/store/selectors";
+import { Badge, cx } from "@/components/ui";
+import { STATUS_TONE } from "@/lib/store/selectors";
+
+export default function CaseLayout({ children }: { children: ReactNode }) {
+  const { id } = useParams<{ id: string }>();
+  const pathname = usePathname();
+  const b = useCaseBundle(id);
+  if (!b) return <div className="text-muted">案件が見つかりません</div>;
+  const partsDone = Object.values(b.survey?.parts ?? {}).filter((p) => p?.status === "調査済").length;
+  const steps = [
+    { href: `/cases/${id}`, label: "案件概要", done: true, exact: true },
+    { href: `/cases/${id}/survey`, label: "現地調査", done: partsDone > 0, note: partsDone ? `${partsDone}部位` : undefined },
+    { href: `/cases/${id}/diagnosis`, label: "AI診断確認", done: b.findings.some((f) => f.status === "承認" || f.status === "修正済"), note: b.findings.filter((f) => f.status === "候補").length ? `確認待ち${b.findings.filter((f) => f.status === "候補").length}` : undefined },
+    { href: `/cases/${id}/report`, label: "診断報告書", done: b.reports[0]?.status === "確定", note: b.reports[0]?.status },
+    { href: `/cases/${id}/estimates`, label: "見積", done: b.estimates.some((e) => e.status === "承認済" || e.status === "提出済"), note: b.estimates[0]?.status },
+  ];
+  return (
+    <div className="mx-auto max-w-7xl min-w-0">
+      <div className="no-print mb-4">
+        <div className="mb-2 flex flex-wrap items-center gap-2 text-sm text-muted">
+          <Link href={`/customers/${b.customer.id}`} className="text-accent">
+            {b.customer.name} 様
+          </Link>
+          <span>›</span>
+          <span className="truncate">{b.case.title}</span>
+          <Badge tone={STATUS_TONE[b.case.status]}>{b.case.status}</Badge>
+        </div>
+        <nav className="flex gap-1 overflow-x-auto rounded-2xl border border-line bg-surface p-1.5">
+          {steps.map((st, i) => {
+            const active = st.exact ? pathname === st.href : pathname.startsWith(st.href);
+            return (
+              <Link
+                key={st.href}
+                href={st.href}
+                className={cx(
+                  "flex h-12 min-w-fit flex-1 items-center justify-center gap-2 rounded-xl px-3 text-sm whitespace-nowrap transition",
+                  active ? "bg-accent font-semibold text-accent-fg" : "text-fg hover:bg-surface-2",
+                )}
+              >
+                <span className={cx("flex h-6 w-6 items-center justify-center rounded-full text-xs", active ? "bg-accent-fg/20" : st.done ? "bg-ok text-white" : "bg-surface-2 text-muted")}>
+                  {st.done && !active ? "✓" : i + 1}
+                </span>
+                {st.label}
+                {st.note && <span className={cx("text-[11px]", active ? "opacity-80" : "text-muted")}>{st.note}</span>}
+              </Link>
+            );
+          })}
+        </nav>
+      </div>
+      {children}
+    </div>
+  );
+}

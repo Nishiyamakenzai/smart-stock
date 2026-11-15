@@ -1,0 +1,545 @@
+/**
+ * NISHIYAMA OS ドメインモデル
+ *
+ * すべての業務データは 顧客ID(customerId) / 物件ID(propertyId) / 案件ID(caseId) で連携する。
+ * ここでの型は docs/schema.sql（PostgreSQL / Supabase）のテーブル定義と1対1で対応させている。
+ */
+
+export type ID = string;
+export type ISODate = string; // YYYY-MM-DD
+export type ISODateTime = string;
+
+// ───────── 組織・ユーザー ─────────
+export type Role = "admin" | "manager" | "sales" | "construction";
+
+export const ROLE_LABEL: Record<Role, string> = {
+  admin: "管理者（社長）",
+  manager: "店長・承認者",
+  sales: "営業",
+  construction: "施工管理",
+};
+
+export interface Store {
+  id: ID;
+  name: string;
+}
+
+export interface User {
+  id: ID;
+  name: string;
+  role: Role;
+  storeId: ID;
+  title?: string;
+  phone?: string;
+  email?: string;
+}
+
+export interface CompanyProfile {
+  companyName: string;
+  brandName: string; // 屋号
+  postalCode: string;
+  address: string;
+  tel: string;
+  fax: string;
+  invoiceNumber: string; // 適格請求書発行事業者登録番号
+  logoDataUrl?: string;
+  reportFooterNote: string;
+  estimateNote: string;
+}
+
+// ───────── 顧客・物件・案件 ─────────
+export interface Customer {
+  id: ID;
+  storeId: ID;
+  name: string;
+  kana?: string;
+  phone?: string;
+  email?: string;
+  postalCode?: string;
+  address?: string;
+  note?: string;
+  externalRefs?: ExternalRef[];
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+}
+
+/** 外部システムのIDとの対応表（現場ポケット・ペイントブレイン等） */
+export interface ExternalRef {
+  system: ExternalSystemKey;
+  externalId: string;
+  syncedAt?: ISODateTime;
+}
+
+export type ExternalSystemKey = "genba_pocket" | "paint_brain" | "smart_stock" | "coatex" | "andon";
+
+export type QtySource = "図面" | "実測" | "CAD" | "推定" | "未確定";
+
+export interface QtyValue {
+  value: number | null;
+  source: QtySource;
+  note?: string;
+}
+
+/** 積算数量（外装リフォーム図面・実測から） */
+export type QtyKey =
+  | "wallArea"
+  | "roofArea"
+  | "scaffoldArea"
+  | "soffitArea"
+  | "gutterLength"
+  | "fasciaLength"
+  | "makuitaLength"
+  | "dripLength"
+  | "sealingReplace"
+  | "sealingOverlay"
+  | "balconyArea"
+  | "balconyRise"
+  | "perimeter";
+
+export const QTY_DEFS: Record<QtyKey, { label: string; unit: "㎡" | "m"; hint?: string }> = {
+  wallArea: { label: "外壁 塗装面積", unit: "㎡" },
+  roofArea: { label: "屋根 塗装面積", unit: "㎡" },
+  scaffoldArea: { label: "足場 架面積", unit: "㎡", hint: "図面または実測で確定してください" },
+  soffitArea: { label: "軒天 面積", unit: "㎡" },
+  gutterLength: { label: "雨樋 長さ（軒樋＋竪樋）", unit: "m" },
+  fasciaLength: { label: "破風・鼻隠し 長さ", unit: "m" },
+  makuitaLength: { label: "幕板 長さ", unit: "m" },
+  dripLength: { label: "水切り 長さ", unit: "m" },
+  sealingReplace: { label: "シーリング 打替え", unit: "m" },
+  sealingOverlay: { label: "シーリング 増し打ち", unit: "m" },
+  balconyArea: { label: "ベランダ防水 平場", unit: "㎡" },
+  balconyRise: { label: "ベランダ防水 立上り", unit: "m" },
+  perimeter: { label: "1F 外周長", unit: "m" },
+};
+
+export type Quantities = Partial<Record<QtyKey, QtyValue>>;
+
+export interface Property {
+  id: ID;
+  customerId: ID;
+  name: string; // 〇〇様邸
+  address: string;
+  buildingType: string; // 戸建・アパート・店舗 等
+  structure: string; // 木造（在来工法）等
+  builtYear?: number;
+  floors?: number;
+  roofMaterial?: string;
+  wallMaterial?: string;
+  paintHistory?: string;
+  totalFloorArea?: number;
+  quantities: Quantities;
+  drawingMediaIds: ID[];
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+}
+
+export type CaseStatus =
+  | "問合せ"
+  | "現地調査"
+  | "診断書作成"
+  | "見積作成"
+  | "提出済"
+  | "商談中"
+  | "契約"
+  | "施工中"
+  | "完工"
+  | "失注";
+
+export const CASE_STATUSES: CaseStatus[] = [
+  "問合せ",
+  "現地調査",
+  "診断書作成",
+  "見積作成",
+  "提出済",
+  "商談中",
+  "契約",
+  "施工中",
+  "完工",
+  "失注",
+];
+
+export interface Case {
+  id: ID;
+  storeId: ID;
+  customerId: ID;
+  propertyId: ID;
+  title: string;
+  status: CaseStatus;
+  salesUserId: ID;
+  constructionUserId?: ID;
+  inquiryDate?: ISODate;
+  surveyDate?: ISODate;
+  memo?: string;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+}
+
+// ───────── 現地調査 ─────────
+export type PartKey =
+  | "wall"
+  | "roof"
+  | "sealing"
+  | "fascia"
+  | "soffit"
+  | "gutter"
+  | "shutter"
+  | "drip"
+  | "balcony"
+  | "waterproof"
+  | "foundation"
+  | "other";
+
+export type Presence = "有" | "無" | "対象外";
+export type Rating = 1 | 2 | 3 | 4 | 5;
+
+export interface CheckResult {
+  presence: Presence | null;
+  rating: Rating | null;
+  value?: string; // 幅・深さ・含水率などの測定値
+}
+
+export interface VoiceNote {
+  id: ID;
+  text: string;
+  createdAt: ISODateTime;
+  mediaId?: ID; // 紐付けた写真
+  audioMediaId?: ID;
+}
+
+export interface PartSurvey {
+  status: "未調査" | "調査中" | "調査済" | "対象外";
+  checks: Record<string, CheckResult>;
+  note: string;
+  voiceNotes: VoiceNote[];
+}
+
+export interface Survey {
+  id: ID;
+  caseId: ID;
+  surveyDate: ISODate;
+  surveyorId: ID;
+  weather?: string;
+  parts: Partial<Record<PartKey, PartSurvey>>;
+  overallNote: string;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+}
+
+export type Direction = "北" | "北東" | "東" | "南東" | "南" | "南西" | "西" | "北西" | "全景" | "上空" | "-";
+
+export interface Media {
+  id: ID;
+  caseId: ID;
+  kind: "photo" | "video" | "audio" | "drawing";
+  blobKey: ID; // IndexedDB / Storage のキー
+  annotatedBlobKey?: ID; // Apple Pencil 書き込み後の画像（原本は保持）
+  mimeType: string;
+  fileName?: string;
+  part?: PartKey;
+  direction?: Direction;
+  deteriorationTypes: DeteriorationType[];
+  caption: string;
+  takenAt: ISODateTime;
+  uploadedAt: ISODateTime;
+  uploadedBy: ID;
+  useInReport: boolean;
+  transcript?: string;
+  width?: number;
+  height?: number;
+}
+
+export type DeteriorationType =
+  | "ひび割れ"
+  | "チョーキング"
+  | "塗膜剥離"
+  | "色あせ"
+  | "コケ・藻・カビ"
+  | "シーリング破断"
+  | "シーリング硬化・痩せ"
+  | "錆"
+  | "屋根材の割れ"
+  | "屋根材のずれ・浮き"
+  | "防水層の劣化"
+  | "反り・浮き"
+  | "腐食"
+  | "雨漏り跡"
+  | "その他";
+
+export type FindingStatus = "候補" | "承認" | "修正済" | "却下";
+
+/** 劣化所見。AIの候補と担当者の確定を status / source で明確に区別する */
+export interface Finding {
+  id: ID;
+  caseId: ID;
+  mediaId?: ID;
+  part: PartKey;
+  type: DeteriorationType;
+  severity: Rating; // 1〜5（報告書の評価区分）
+  confidence?: number; // 0〜1（AIのみ）
+  evidence: string; // 確認根拠
+  uncertainty?: string; // 不確実性
+  additionalChecks: string[]; // 追加確認事項
+  location?: string;
+  source: "AI" | "担当者";
+  aiMode?: "claude" | "demo";
+  status: FindingStatus;
+  reviewedBy?: ID;
+  reviewedAt?: ISODateTime;
+  createdAt: ISODateTime;
+}
+
+// ───────── 診断報告書 ─────────
+export type ReportSectionKey =
+  | "cover"
+  | "overview"
+  | "surveySummary"
+  | "overall"
+  | "wall"
+  | "roof"
+  | "sealing"
+  | "accessories"
+  | "waterproof"
+  | "photos"
+  | "repairMethods"
+  | "proposal"
+  | "conclusion";
+
+export interface ReportSection {
+  key: ReportSectionKey;
+  title: string;
+  body: string;
+  photoIds: ID[];
+  include: boolean;
+}
+
+export type DocStatus = "下書き" | "承認待ち" | "確定";
+
+export interface Report {
+  id: ID;
+  caseId: ID;
+  version: number;
+  status: DocStatus;
+  orientation: "portrait" | "landscape";
+  title: string;
+  reportDate: ISODate;
+  sections: ReportSection[];
+  ratings: Partial<Record<PartKey, Rating | null>>;
+  generatedBy: "AI" | "テンプレート" | "手入力";
+  aiMode?: "claude" | "demo";
+  createdBy: ID;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+  submittedAt?: ISODateTime;
+  approvedBy?: ID;
+  approvedAt?: ISODateTime;
+}
+
+// ───────── 見積マスター ─────────
+export type WorkCategory = "仮設工事" | "外壁工事" | "屋根工事" | "付帯塗装工事" | "シーリング工事" | "防水工事" | "カバー工事" | "諸経費";
+
+export const WORK_CATEGORIES: WorkCategory[] = [
+  "仮設工事",
+  "外壁工事",
+  "屋根工事",
+  "付帯塗装工事",
+  "シーリング工事",
+  "防水工事",
+  "カバー工事",
+  "諸経費",
+];
+
+export type Unit = "㎡" | "m" | "式" | "基" | "缶" | "枚" | "ヶ所" | "本" | "個";
+
+export interface CostBreakdown {
+  material: number; // 材料原価
+  labor: number; // 労務費
+  subcontract: number; // 外注費
+}
+
+export interface WorkItem {
+  id: ID;
+  code: string;
+  category: WorkCategory;
+  name: string;
+  spec: string[]; // 備考・仕様（見積書の備考欄）
+  unit: Unit;
+  unitPrice: number; // 標準単価（販売）
+  cost: CostBreakdown; // 単位あたり原価内訳
+  qtyKey?: QtyKey; // 数量の自動連携元
+  productivity?: number; // 歩掛（人工/単位）
+  active: boolean;
+}
+
+export interface Paint {
+  id: ID;
+  maker: string;
+  name: string;
+  role: "下塗" | "上塗";
+  target: "外壁" | "屋根" | "付帯";
+  resin: string; // シリコン / フッ素 / 無機 等
+  description: string; // 見積備考に出す一行説明
+  coats: number; // 塗回数
+  canKg: number; // 荷姿（kg/缶）
+  coverageMin: number; // 基準塗布量 最低 (kg/㎡) ※缶数計算に使用
+  coverageMax: number; // 基準塗布量 最高 (kg/㎡)
+  pricePerCan: number; // 販売単価
+  costPerCan: number; // 仕入原価
+  lossRate: number; // 発注時ロス率
+  durability?: string;
+  active: boolean;
+}
+
+export interface PlanTemplate {
+  id: ID;
+  name: string; // ホワイトプラン 等
+  color: string;
+  description: string;
+  wallPaintIds: ID[]; // 下塗→上塗の順
+  roofPaintIds: ID[];
+  wallLaborItemId: ID;
+  roofLaborItemId: ID;
+  warrantyWallYears: number;
+  warrantyRoofYears: number;
+  durabilityText: string;
+  sortOrder: number;
+  active: boolean;
+}
+
+export interface EstimateSettings {
+  taxRate: number; // 0.10
+  taxRounding: RoundingMode;
+  lineRounding: RoundingMode;
+  canDecimals: number; // 缶数の小数桁
+  discountUnit: number; // 端数値引きの単位（10,000円 等）
+  marginWarnBelow: number; // 粗利率警告ライン
+  marginBlockBelow: number; // 承認必須ライン
+  loanRate: number; // 年利
+  loanMonths: number[];
+  validDays: number; // 見積有効期間
+}
+
+export type RoundingMode = "floor" | "round" | "ceil";
+
+export interface PriceHistory {
+  id: ID;
+  masterType: "workItem" | "paint" | "settings";
+  masterId: ID;
+  masterName: string;
+  field: string;
+  oldValue: string;
+  newValue: string;
+  reason?: string;
+  changedBy: ID;
+  changedAt: ISODateTime;
+}
+
+// ───────── 見積 ─────────
+export type LineOrigin = "マスター" | "手入力" | "AI提案" | "診断連携";
+
+export interface EstimateLine {
+  id: ID;
+  category: WorkCategory;
+  name: string;
+  spec: string[];
+  qty: number | null; // null = 未確定
+  unit: Unit;
+  unitPrice: number | null; // null = 未確定
+  costUnitPrice: number | null;
+  origin: LineOrigin;
+  confirmed: boolean; // 担当者が数量・単価を確認済み
+  qtySource?: QtySource | "缶数計算";
+  workItemId?: ID;
+  paintId?: ID;
+  findingIds?: ID[];
+  note?: string;
+}
+
+export interface Discount {
+  mode: "none" | "amount" | "roundDown";
+  amount: number; // mode=amount の値引額
+  unit: number; // mode=roundDown の単位
+}
+
+export interface EstimatePlan {
+  id: ID;
+  name: string;
+  templateId?: ID;
+  color: string;
+  lines: EstimateLine[];
+  discount: Discount;
+  warranty: { label: string; years: number; item?: string }[];
+}
+
+export type EstimateStatus = "下書き" | "承認待ち" | "承認済" | "差戻し" | "提出済" | "失効";
+
+export interface Estimate {
+  id: ID;
+  caseId: ID;
+  number: string;
+  revision: number; // 版数
+  parentId?: ID; // 改訂元
+  title: string;
+  status: EstimateStatus;
+  workType: string; // 外壁・屋根セット 等
+  issueDate: ISODate;
+  validUntil: ISODate;
+  plans: EstimatePlan[];
+  instruction?: string; // 自然言語の指示
+  parseNotes: string[]; // 解析時の注意・未確定事項
+  linkedReportId?: ID;
+  createdBy: ID;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+  submittedAt?: ISODateTime;
+  approvedBy?: ID;
+  approvedAt?: ISODateTime;
+  rejectReason?: string;
+}
+
+// ───────── 将来：発注（データ構造のみ） ─────────
+export interface MaterialRequirement {
+  paintId: ID;
+  paintName: string;
+  area: number;
+  coverage: number;
+  theoreticalCans: number;
+  lossRate: number;
+  orderCans: number; // 発注缶数（切上げ）
+  stockCans?: number; // スマートストック在庫（連携後）
+  shortageCans?: number;
+}
+
+export interface PurchaseOrderDraft {
+  id: ID;
+  caseId: ID;
+  estimateId: ID;
+  planId: ID;
+  status: "案" | "承認待ち" | "承認済" | "発注済" | "取消";
+  supplier?: string;
+  lines: MaterialRequirement[];
+  createdAt: ISODateTime;
+  approvedBy?: ID; // 承認なしで発注確定しない
+}
+
+// ───────── 監査・AI利用 ─────────
+export interface AuditLog {
+  id: ID;
+  at: ISODateTime;
+  userId: ID;
+  action: string;
+  entity: string;
+  entityId?: ID;
+  detail?: string;
+}
+
+export interface AiUsage {
+  id: ID;
+  at: ISODateTime;
+  userId: ID;
+  feature: "photo-analysis" | "report-draft" | "estimate-parse";
+  mode: "claude" | "demo";
+  model?: string;
+  inputTokens: number;
+  outputTokens: number;
+  costUsd: number;
+}

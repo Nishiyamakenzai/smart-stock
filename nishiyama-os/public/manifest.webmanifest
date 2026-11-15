@@ -1,0 +1,11 @@
+{
+  "name": "NISHIYAMA OS",
+  "short_name": "NISHIYAMA OS",
+  "description": "西山建材工業 統合業務システム",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#f4f4f6",
+  "theme_color": "#0f2c4c",
+  "lang": "ja",
+  "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
+}

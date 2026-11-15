@@ -1,0 +1,132 @@
+"use client";
+import Link from "next/link";
+import { useParams } from "next/navigation";
+import { useAppState } from "@/lib/store/state";
+import { useCaseBundle } from "@/lib/store/selectors";
+import { patchCase } from "@/lib/store/actions";
+import { CASE_STATUSES, type CaseStatus } from "@/lib/domain/types";
+import { Card, Field, Input, LinkButton, Select, Textarea } from "@/components/ui";
+import { BuildingInfoCard, QuantitiesCard } from "@/components/PropertyEditor";
+import { computePlanTotals, yen } from "@/lib/domain/estimate-calc";
+
+export default function CaseOverview() {
+  const { id } = useParams<{ id: string }>();
+  const s = useAppState()!;
+  const b = useCaseBundle(id)!;
+  const c = b.case;
+  const partsDone = Object.values(b.survey?.parts ?? {}).filter((p) => p?.status === "調査済").length;
+  const pending = b.findings.filter((f) => f.status === "候補").length;
+
+  const next = !b.survey
+    ? { href: `/cases/${id}/survey`, label: "現地調査を始める" }
+    : pending > 0
+      ? { href: `/cases/${id}/diagnosis`, label: `AI診断の確認（${pending}件）` }
+      : !b.reports.length
+        ? { href: `/cases/${id}/report`, label: "診断報告書を作成" }
+        : !b.estimates.length
+          ? { href: `/cases/${id}/estimates`, label: "見積を作成" }
+          : { href: `/cases/${id}/estimates/${b.estimates[0].id}`, label: "見積を確認" };
+
+  return (
+    <div className="grid gap-4 lg:grid-cols-3">
+      <div className="space-y-4 lg:col-span-2">
+        <Card title="案件情報">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="案件名" className="sm:col-span-2">
+              <Input value={c.title} onChange={(e) => patchCase(id, { title: e.target.value })} />
+            </Field>
+            <Field label="ステータス">
+              <Select value={c.status} onChange={(e) => patchCase(id, { status: e.target.value as CaseStatus }, "案件ステータス変更")}>
+                {CASE_STATUSES.map((x) => (
+                  <option key={x}>{x}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="営業担当">
+              <Select value={c.salesUserId} onChange={(e) => patchCase(id, { salesUserId: e.target.value }, "担当者変更")}>
+                {s.users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="受付日">
+              <Input type="date" value={c.inquiryDate ?? ""} onChange={(e) => patchCase(id, { inquiryDate: e.target.value })} />
+            </Field>
+            <Field label="現地調査日">
+              <Input type="date" value={c.surveyDate ?? ""} onChange={(e) => patchCase(id, { surveyDate: e.target.value })} />
+            </Field>
+            <Field label="メモ" className="sm:col-span-2">
+              <Textarea value={c.memo ?? ""} onChange={(e) => patchCase(id, { memo: e.target.value })} />
+            </Field>
+          </div>
+        </Card>
+        <BuildingInfoCard p={b.property} />
+        <QuantitiesCard p={b.property} />
+      </div>
+      <div className="space-y-4">
+        <Card>
+          <div className="text-sm text-muted">次の作業</div>
+          <LinkButton href={next.href} variant="primary" size="lg" className="mt-2 w-full">
+            {next.label} →
+          </LinkButton>
+        </Card>
+        <Card title="顧客">
+          <div className="space-y-1 text-sm">
+            <div className="text-base font-semibold">{b.customer.name} 様</div>
+            <div className="text-muted">{b.customer.phone}</div>
+            <div className="text-muted">{b.customer.email}</div>
+            <div className="text-muted">{b.customer.address}</div>
+          </div>
+        </Card>
+        <Card title="進捗">
+          <ul className="space-y-2 text-sm">
+            <li className="flex justify-between">
+              <span>調査済み部位</span>
+              <b>{partsDone}</b>
+            </li>
+            <li className="flex justify-between">
+              <span>写真・動画</span>
+              <b>{b.media.filter((m) => m.kind !== "audio").length}</b>
+            </li>
+            <li className="flex justify-between">
+              <span>劣化所見（確定/候補）</span>
+              <b>
+                {b.findings.filter((f) => f.status === "承認" || f.status === "修正済").length} / {pending}
+              </b>
+            </li>
+            <li className="flex justify-between">
+              <span>診断報告書</span>
+              <b>{b.reports[0] ? `第${b.reports[0].version}版 ${b.reports[0].status}` : "未作成"}</b>
+            </li>
+          </ul>
+        </Card>
+        {b.estimates.length > 0 && (
+          <Card title="見積">
+            <ul className="space-y-2 text-sm">
+              {b.estimates.map((e) => (
+                <li key={e.id}>
+                  <Link href={`/cases/${id}/estimates/${e.id}`} className="block rounded-xl bg-surface-2 px-3 py-2">
+                    <div className="flex justify-between">
+                      <span>
+                        {e.number} 第{e.revision}版
+                      </span>
+                      <span className="text-muted">{e.status}</span>
+                    </div>
+                    {e.plans.map((p) => (
+                      <div key={p.id} className="num flex justify-between text-xs text-muted">
+                        <span>{p.name}</span>
+                        <span>¥{yen(computePlanTotals(p, s.settings).total)}</span>
+                      </div>
+                    ))}
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        )}
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,498 @@
+"use client";
+/**
+ * 業務操作（ユースケース）。画面はここを通してデータを変更する。
+ * 本番ではこれらをサーバー側 API（Server Actions / Route Handlers + RLS）に置き換える。
+ */
+import { getState, update } from "./state";
+import { idb } from "./idb";
+import { addDays, nowIso, todayIso, uid } from "../util/id";
+import { emptyPartSurvey } from "../domain/diagnosis";
+import { can } from "../domain/permissions";
+import type { EstimateSettings, Paint as PaintT, WorkItem as WorkItemT, PlanTemplate as PlanT } from "../domain/types";
+import type {
+  AiUsage,
+  Case,
+  Customer,
+  Estimate,
+  EstimatePlan,
+  Finding,
+  Media,
+  PartKey,
+  PartSurvey,
+  Property,
+  Report,
+  Survey,
+} from "../domain/types";
+
+export function currentUser() {
+  const s = getState();
+  return s.users.find((u) => u.id === s.currentUserId)!;
+}
+
+// ───── 顧客・物件・案件 ─────
+export function createCustomerWithCase(input: {
+  customer: Omit<Customer, "id" | "storeId" | "createdAt" | "updatedAt">;
+  property: Omit<Property, "id" | "customerId" | "createdAt" | "updatedAt" | "quantities" | "drawingMediaIds" | "name" | "address"> & { name?: string; address?: string };
+  caseTitle?: string;
+  salesUserId?: string;
+}) {
+  const t = nowIso();
+  const u = currentUser();
+  const customerId = uid("cu");
+  const propertyId = uid("pr");
+  const caseId = uid("cs");
+  const propName = input.property.name || `${input.customer.name} 様邸`;
+  update(
+    (d) => {
+      d.customers.unshift({ ...input.customer, id: customerId, storeId: u.storeId, createdAt: t, updatedAt: t });
+      d.properties.unshift({ ...input.property, name: propName, address: input.property.address || input.customer.address || "", id: propertyId, customerId, quantities: {}, drawingMediaIds: [], createdAt: t, updatedAt: t });
+      d.cases.unshift({
+        id: caseId,
+        storeId: u.storeId,
+        customerId,
+        propertyId,
+        title: input.caseTitle || `${propName} 外装リフォーム工事`,
+        status: "問合せ",
+        salesUserId: input.salesUserId ?? u.id,
+        inquiryDate: todayIso(),
+        createdAt: t,
+        updatedAt: t,
+      });
+    },
+    { action: "顧客・物件・案件を登録", entity: "case", entityId: caseId, detail: input.customer.name },
+  );
+  return { customerId, propertyId, caseId };
+}
+
+export function addCaseForProperty(propertyId: string, title: string) {
+  const s = getState();
+  const p = s.properties.find((x) => x.id === propertyId)!;
+  const id = uid("cs");
+  const t = nowIso();
+  update(
+    (d) => {
+      d.cases.unshift({ id, storeId: currentUser().storeId, customerId: p.customerId, propertyId, title, status: "問合せ", salesUserId: d.currentUserId, inquiryDate: todayIso(), createdAt: t, updatedAt: t });
+    },
+    { action: "案件を追加", entity: "case", entityId: id, detail: title },
+  );
+  return id;
+}
+
+export function patchCustomer(id: string, patch: Partial<Customer>) {
+  update((d) => {
+    const c = d.customers.find((x) => x.id === id);
+    if (c) Object.assign(c, patch, { updatedAt: nowIso() });
+  });
+}
+
+export function patchProperty(id: string, patch: Partial<Property>) {
+  update((d) => {
+    const p = d.properties.find((x) => x.id === id);
+    if (p) Object.assign(p, patch, { updatedAt: nowIso() });
+  });
+}
+
+export function patchCase(id: string, patch: Partial<Case>, auditAction?: string) {
+  update(
+    (d) => {
+      const c = d.cases.find((x) => x.id === id);
+      if (c) Object.assign(c, patch, { updatedAt: nowIso() });
+    },
+    auditAction ? { action: auditAction, entity: "case", entityId: id, detail: JSON.stringify(patch) } : undefined,
+  );
+}
+
+function advanceCase(d: ReturnType<typeof getState>, caseId: string, to: Case["status"]) {
+  const order: Case["status"][] = ["問合せ", "現地調査", "診断書作成", "見積作成", "提出済", "商談中", "契約", "施工中", "完工"];
+  const c = d.cases.find((x) => x.id === caseId);
+  if (!c || c.status === "失注") return;
+  if (order.indexOf(to) > order.indexOf(c.status)) {
+    c.status = to;
+    c.updatedAt = nowIso();
+  }
+}
+
+// ───── 現地調査 ─────
+export function ensureSurvey(caseId: string): Survey {
+  const s = getState();
+  const found = s.surveys.find((x) => x.caseId === caseId);
+  if (found) return found;
+  const t = nowIso();
+  const sv: Survey = { id: uid("sv"), caseId, surveyDate: todayIso(), surveyorId: s.currentUserId, parts: {}, overallNote: "", createdAt: t, updatedAt: t };
+  update(
+    (d) => {
+      d.surveys.push(sv);
+      advanceCase(d, caseId, "現地調査");
+      const c = d.cases.find((x) => x.id === caseId);
+      if (c && !c.surveyDate) c.surveyDate = sv.surveyDate;
+    },
+    { action: "現地調査を開始", entity: "survey", entityId: sv.id },
+  );
+  return sv;
+}
+
+export function patchSurvey(caseId: string, fn: (s: Survey) => void) {
+  update((d) => {
+    const sv = d.surveys.find((x) => x.caseId === caseId);
+    if (sv) {
+      fn(sv);
+      sv.updatedAt = nowIso();
+    }
+  });
+}
+
+export function patchPart(caseId: string, part: PartKey, fn: (p: PartSurvey) => void) {
+  patchSurvey(caseId, (sv) => {
+    const p = (sv.parts[part] ??= emptyPartSurvey());
+    fn(p);
+    if (p.status === "未調査") p.status = "調査中";
+  });
+}
+
+// ───── メディア ─────
+/** 写真は長辺2400pxに縮小して保存（容量・通信量の削減）。原寸保存は本番Storageで対応 */
+async function downscaleImage(file: Blob, maxSide = 2400): Promise<{ blob: Blob; width?: number; height?: number }> {
+  if (!file.type.startsWith("image/") || file.type === "image/svg+xml") return { blob: file };
+  try {
+    const bmp = await createImageBitmap(file);
+    const scale = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+    const w = Math.round(bmp.width * scale);
+    const h = Math.round(bmp.height * scale);
+    if (scale === 1 && file.size < 3_000_000) return { blob: file, width: w, height: h };
+    const canvas = document.createElement("canvas");
+    canvas.width = w;
+    canvas.height = h;
+    canvas.getContext("2d")!.drawImage(bmp, 0, 0, w, h);
+    const blob = await new Promise<Blob>((res) => canvas.toBlob((b) => res(b ?? file), "image/jpeg", 0.86));
+    return { blob, width: w, height: h };
+  } catch {
+    return { blob: file };
+  }
+}
+
+export async function addMediaFiles(caseId: string, files: File[], meta: Partial<Media>) {
+  const created: Media[] = [];
+  for (const f of files) {
+    const kind: Media["kind"] = f.type.startsWith("video/") ? "video" : f.type.startsWith("audio/") ? "audio" : "photo";
+    const { blob, width, height } = kind === "photo" ? await downscaleImage(f) : { blob: f as Blob, width: undefined, height: undefined };
+    const id = uid("md");
+    const blobKey = `blob-${id}`;
+    await idb.putBlob(blobKey, blob);
+    created.push({
+      id,
+      caseId,
+      kind,
+      blobKey,
+      mimeType: blob.type || f.type,
+      fileName: f.name,
+      deteriorationTypes: [],
+      caption: "",
+      takenAt: f.lastModified ? new Date(f.lastModified).toISOString() : nowIso(),
+      uploadedAt: nowIso(),
+      uploadedBy: getState().currentUserId,
+      useInReport: kind === "photo",
+      width,
+      height,
+      ...meta,
+    });
+  }
+  update(
+    (d) => {
+      d.media.push(...created);
+    },
+    { action: `メディアを${created.length}件登録`, entity: "media", detail: created.map((m) => m.fileName).join(", ") },
+  );
+  return created;
+}
+
+export async function addAudioNote(caseId: string, blob: Blob, part: PartKey) {
+  const [m] = await addMediaFiles(caseId, [new File([blob], `音声メモ_${Date.now()}.webm`, { type: blob.type || "audio/webm" })], { part, kind: "audio", useInReport: false });
+  return m;
+}
+
+export function patchMedia(id: string, patch: Partial<Media>) {
+  update((d) => {
+    const m = d.media.find((x) => x.id === id);
+    if (m) Object.assign(m, patch);
+  });
+}
+
+export async function saveAnnotation(mediaId: string, blob: Blob) {
+  const key = `blob-${mediaId}-annot-${Date.now()}`;
+  await idb.putBlob(key, blob);
+  update(
+    (d) => {
+      const m = d.media.find((x) => x.id === mediaId);
+      if (m) m.annotatedBlobKey = key;
+    },
+    { action: "写真に書き込み", entity: "media", entityId: mediaId },
+  );
+}
+
+export async function deleteMedia(id: string) {
+  const m = getState().media.find((x) => x.id === id);
+  if (!m) return;
+  update(
+    (d) => {
+      d.media = d.media.filter((x) => x.id !== id);
+      for (const r of d.reports) for (const s of r.sections) s.photoIds = s.photoIds.filter((p) => p !== id);
+    },
+    { action: "メディアを削除", entity: "media", entityId: id, detail: m.fileName },
+  );
+  await idb.deleteBlob(m.blobKey).catch(() => {});
+  if (m.annotatedBlobKey) await idb.deleteBlob(m.annotatedBlobKey).catch(() => {});
+}
+
+// ───── 所見（AI候補・担当者確定） ─────
+export function addFindings(list: Omit<Finding, "id" | "createdAt">[]) {
+  const t = nowIso();
+  update(
+    (d) => {
+      for (const f of list) d.findings.push({ ...f, id: uid("fd"), createdAt: t });
+    },
+    { action: `劣化所見を${list.length}件追加`, entity: "finding" },
+  );
+}
+
+export function reviewFinding(id: string, patch: Partial<Finding>, action: string) {
+  update(
+    (d) => {
+      const f = d.findings.find((x) => x.id === id);
+      if (f) Object.assign(f, patch, { reviewedBy: d.currentUserId, reviewedAt: nowIso() });
+    },
+    { action, entity: "finding", entityId: id },
+  );
+}
+
+export function deleteFinding(id: string) {
+  update((d) => void (d.findings = d.findings.filter((f) => f.id !== id)), { action: "所見を削除", entity: "finding", entityId: id });
+}
+
+// ───── 診断報告書 ─────
+export function saveNewReport(r: Omit<Report, "id" | "createdAt" | "updatedAt" | "createdBy" | "version">) {
+  const s = getState();
+  const prev = s.reports.filter((x) => x.caseId === r.caseId);
+  const id = uid("rp");
+  const t = nowIso();
+  update(
+    (d) => {
+      d.reports.push({ ...r, id, version: prev.length + 1, createdBy: d.currentUserId, createdAt: t, updatedAt: t });
+      advanceCase(d, r.caseId, "診断書作成");
+    },
+    { action: "診断報告書の下書きを作成", entity: "report", entityId: id, detail: r.generatedBy },
+  );
+  return id;
+}
+
+export function patchReport(id: string, fn: (r: Report) => void, audit?: string) {
+  update(
+    (d) => {
+      const r = d.reports.find((x) => x.id === id);
+      if (r) {
+        fn(r);
+        r.updatedAt = nowIso();
+      }
+    },
+    audit ? { action: audit, entity: "report", entityId: id } : undefined,
+  );
+}
+
+// ───── 見積 ─────
+export function nextEstimateNumber(): string {
+  const s = getState();
+  const ymd = todayIso().replace(/-/g, "").slice(2);
+  const n = s.estimates.filter((e) => e.number.includes(ymd)).length + 1;
+  return `NK-${ymd}-${String(n).padStart(3, "0")}`;
+}
+
+export function createEstimate(input: { caseId: string; title: string; workType: string; plans: EstimatePlan[]; instruction?: string; parseNotes: string[]; linkedReportId?: string }) {
+  const s = getState();
+  const id = uid("es");
+  const t = nowIso();
+  const today = todayIso();
+  const est: Estimate = {
+    id,
+    caseId: input.caseId,
+    number: nextEstimateNumber(),
+    revision: 1,
+    title: input.title,
+    status: "下書き",
+    workType: input.workType,
+    issueDate: today,
+    validUntil: addDays(today, s.settings.validDays),
+    plans: input.plans,
+    instruction: input.instruction,
+    parseNotes: input.parseNotes,
+    linkedReportId: input.linkedReportId,
+    createdBy: s.currentUserId,
+    createdAt: t,
+    updatedAt: t,
+  };
+  update(
+    (d) => {
+      d.estimates.push(est);
+      advanceCase(d, input.caseId, "見積作成");
+    },
+    { action: "見積を作成", entity: "estimate", entityId: id, detail: `${input.plans.length}プラン` },
+  );
+  return id;
+}
+
+export function patchEstimate(id: string, fn: (e: Estimate) => void, audit?: { action: string; detail?: string }) {
+  update(
+    (d) => {
+      const e = d.estimates.find((x) => x.id === id);
+      if (e) {
+        fn(e);
+        e.updatedAt = nowIso();
+      }
+    },
+    audit ? { action: audit.action, entity: "estimate", entityId: id, detail: audit.detail } : undefined,
+  );
+}
+
+/** 版管理：現在の見積を複製して新しい版を作る（旧版は変更不可で保持） */
+export function reviseEstimate(id: string) {
+  const s = getState();
+  const src = s.estimates.find((x) => x.id === id)!;
+  const sameRoot = s.estimates.filter((e) => e.number === src.number);
+  const newId = uid("es");
+  const t = nowIso();
+  update(
+    (d) => {
+      d.estimates.push({
+        ...structuredClone(src),
+        id: newId,
+        parentId: src.id,
+        revision: Math.max(...sameRoot.map((e) => e.revision)) + 1,
+        status: "下書き",
+        approvedAt: undefined,
+        approvedBy: undefined,
+        submittedAt: undefined,
+        rejectReason: undefined,
+        createdBy: d.currentUserId,
+        createdAt: t,
+        updatedAt: t,
+      });
+    },
+    { action: "見積の新しい版を作成", entity: "estimate", entityId: newId, detail: `元: ${src.number} 第${src.revision}版` },
+  );
+  return newId;
+}
+
+/** 既存見積の複製（別案件や別見積として） */
+export function duplicateEstimate(id: string, toCaseId?: string) {
+  const s = getState();
+  const src = s.estimates.find((x) => x.id === id)!;
+  const newId = uid("es");
+  const t = nowIso();
+  update(
+    (d) => {
+      d.estimates.push({
+        ...structuredClone(src),
+        id: newId,
+        caseId: toCaseId ?? src.caseId,
+        number: nextEstimateNumber(),
+        revision: 1,
+        parentId: undefined,
+        status: "下書き",
+        approvedAt: undefined,
+        approvedBy: undefined,
+        submittedAt: undefined,
+        plans: src.plans.map((p) => ({ ...structuredClone(p), id: uid("pl"), lines: p.lines.map((l) => ({ ...l, id: uid("ln"), confirmed: false })) })),
+        createdBy: d.currentUserId,
+        createdAt: t,
+        updatedAt: t,
+      });
+    },
+    { action: "見積を複製", entity: "estimate", entityId: newId, detail: `複製元: ${src.number}` },
+  );
+  return newId;
+}
+
+export function logAiUsage(u: Omit<AiUsage, "id" | "at" | "userId">) {
+  update((d) => {
+    d.aiUsage.unshift({ ...u, id: uid("ai"), at: nowIso(), userId: d.currentUserId });
+  });
+}
+
+export { advanceCase };
+
+// ───── マスター（管理者のみ・変更履歴を記録） ─────
+
+function assertMasterEditor() {
+  const u = currentUser();
+  if (!can(u.role, "masters.edit")) throw new Error("単価マスターの変更は管理者のみ可能です");
+}
+
+const PRICE_FIELDS = new Set(["unitPrice", "pricePerCan", "costPerCan", "cost", "coverageMin", "coverageMax", "canKg", "lossRate"]);
+
+export function patchWorkItem(id: string, patch: Partial<WorkItemT>, reason?: string) {
+  assertMasterEditor();
+  update(
+    (d) => {
+      const w = d.workItems.find((x) => x.id === id);
+      if (!w) return;
+      for (const [k, v] of Object.entries(patch)) {
+        const old = (w as unknown as Record<string, unknown>)[k];
+        if (PRICE_FIELDS.has(k) && JSON.stringify(old) !== JSON.stringify(v))
+          d.priceHistory.unshift({ id: uid("ph"), masterType: "workItem", masterId: id, masterName: w.name, field: k, oldValue: JSON.stringify(old), newValue: JSON.stringify(v), reason, changedBy: d.currentUserId, changedAt: nowIso() });
+      }
+      Object.assign(w, patch);
+    },
+    { action: "工事項目マスターを変更", entity: "workItem", entityId: id, detail: JSON.stringify(patch) },
+  );
+}
+
+export function addWorkItem(w: WorkItemT) {
+  assertMasterEditor();
+  update((d) => void d.workItems.push(w), { action: "工事項目マスターを追加", entity: "workItem", entityId: w.id, detail: w.name });
+}
+
+export function patchPaint(id: string, patch: Partial<PaintT>, reason?: string) {
+  assertMasterEditor();
+  update(
+    (d) => {
+      const p = d.paints.find((x) => x.id === id);
+      if (!p) return;
+      for (const [k, v] of Object.entries(patch)) {
+        const old = (p as unknown as Record<string, unknown>)[k];
+        if (PRICE_FIELDS.has(k) && old !== v)
+          d.priceHistory.unshift({ id: uid("ph"), masterType: "paint", masterId: id, masterName: p.name, field: k, oldValue: String(old), newValue: String(v), reason, changedBy: d.currentUserId, changedAt: nowIso() });
+      }
+      Object.assign(p, patch);
+    },
+    { action: "塗料マスターを変更", entity: "paint", entityId: id, detail: JSON.stringify(patch) },
+  );
+}
+
+export function addPaint(p: PaintT) {
+  assertMasterEditor();
+  update((d) => void d.paints.push(p), { action: "塗料マスターを追加", entity: "paint", entityId: p.id, detail: p.name });
+}
+
+export function patchPlanTemplate(id: string, patch: Partial<PlanT>) {
+  assertMasterEditor();
+  update(
+    (d) => {
+      const p = d.plans.find((x) => x.id === id);
+      if (p) Object.assign(p, patch);
+    },
+    { action: "プランテンプレートを変更", entity: "plan", entityId: id, detail: JSON.stringify(patch) },
+  );
+}
+
+export function patchSettings(patch: Partial<EstimateSettings>) {
+  assertMasterEditor();
+  update(
+    (d) => {
+      for (const [k, v] of Object.entries(patch)) {
+        const old = (d.settings as unknown as Record<string, unknown>)[k];
+        if (JSON.stringify(old) !== JSON.stringify(v))
+          d.priceHistory.unshift({ id: uid("ph"), masterType: "settings", masterId: "settings", masterName: "計算設定", field: k, oldValue: JSON.stringify(old), newValue: JSON.stringify(v), changedBy: d.currentUserId, changedAt: nowIso() });
+      }
+      Object.assign(d.settings, patch);
+    },
+    { action: "見積計算設定を変更", entity: "settings", detail: JSON.stringify(patch) },
+  );
+}
