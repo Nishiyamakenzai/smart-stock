@@ -389,8 +389,7 @@ export default function ProjectDetailPage({ params }: { params: Promise<{ id: st
 
       {showBulkReason && (
         <ReasonModal
-          title="不要にする理由（選択した全工程に適用）"
-          required
+          title="不要にする理由（選択した全工程に適用・任意）"
           confirmLabel="不要にする"
           confirmColor="#64748b"
           onClose={() => setShowBulkReason(false)}
@@ -439,12 +438,12 @@ export default function ProjectDetailPage({ params }: { params: Promise<{ id: st
           <ReasonModal
             title={
               pendingAction.action === "complete" ? "完了メモ（任意）"
-              : pendingAction.action === "skip" ? "不要にする理由"
+              : pendingAction.action === "skip" ? "不要にする理由（任意）"
               : pendingAction.action === "hold" ? "保留にする理由"
               : isContractLost ? "失注理由"
               : "問題ありの内容"
             }
-            required={pendingAction.action === "skip" || isContractLost}
+            required={isContractLost}
             confirmLabel={
               pendingAction.action === "complete" ? "完了する"
               : pendingAction.action === "skip" ? "不要にする"
