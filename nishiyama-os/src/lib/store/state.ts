@@ -93,6 +93,8 @@ let saveStatus: SaveStatus = { state: "idle" };
 const saveListeners = new Set<Listener>();
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
 let hydrating: Promise<void> | null = null;
+/** IndexedDB の保存先キー（デモ＝"app"、クラウド＝ユーザーごと） */
+let storageKey = "app";
 
 function emit() {
   for (const l of listeners) l();
@@ -113,7 +115,7 @@ async function persistNow() {
   if (!state || suspended) return;
   try {
     setSaveStatus({ state: "saving" });
-    await idb.setState("app", state);
+    await idb.setState(storageKey, state);
     setSaveStatus({ state: "saved", at: nowIso() });
   } catch (e) {
     setSaveStatus({ state: "error", error: e instanceof Error ? e.message : String(e) });
@@ -157,6 +159,41 @@ export function hydrate(): Promise<void> {
     emit();
   })();
   return hydrating;
+}
+
+/**
+ * クラウド運用：ユーザーごとのキャッシュを読み込み、make で最新形にして使う
+ */
+export async function hydrateWith(key: string, make: (cached: AppState | undefined) => Promise<AppState>): Promise<void> {
+  storageKey = key;
+  suspended = false;
+  let cached: AppState | undefined;
+  try {
+    cached = await idb.getState<AppState>(key);
+  } catch {
+    cached = undefined;
+  }
+  if (cached && cached.schemaVersion !== SCHEMA_VERSION) cached = undefined;
+  state = await make(cached);
+  hydrating = Promise.resolve();
+  await idb.setState(key, state);
+  setSaveStatus({ state: "saved", at: nowIso() });
+  emit();
+}
+
+/** ログアウト時：メモリ上のデータを破棄 */
+export async function resetMemory() {
+  if (saveTimer) clearTimeout(saveTimer);
+  await persistNow();
+  state = null;
+  hydrating = null;
+  storageKey = "app";
+  emit();
+}
+
+export function subscribeState(l: () => void) {
+  listeners.add(l);
+  return () => void listeners.delete(l);
 }
 
 export function getState(): AppState {

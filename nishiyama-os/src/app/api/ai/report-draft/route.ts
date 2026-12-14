@@ -3,6 +3,7 @@
  * - 建物概要・調査概要などの事実項目はテンプレートで作成（AIに書かせない）
  * - 所見の文章化のみ Claude が担当。入力データにない事実は書かない
  */
+import { aiGuard } from "@/lib/server/guard";
 import { z } from "zod";
 import { aiEnabled, callStructured, errorResponse } from "@/lib/ai/server";
 import { buildReportSections, type ReportInput } from "@/lib/domain/report-builder";
@@ -25,6 +26,8 @@ const SYSTEM = `あなたは外装リフォーム会社の建物診断士です�
 - データが不足して書けない章は、その旨を簡潔に書き、cautions に追記する。`;
 
 export async function POST(req: Request) {
+  const denied = await aiGuard();
+  if (denied) return denied;
   const body = (await req.json().catch(() => null)) as { input?: ReportInput } | null;
   if (!body?.input?.survey) return Response.json({ error: "入力が不正です" }, { status: 400 });
   const input = body.input;

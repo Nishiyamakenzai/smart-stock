@@ -9,6 +9,8 @@ import { PERMISSION_LABEL, ROLE_PERMISSION_MATRIX, type Permission } from "@/lib
 import { INTEGRATIONS } from "@/lib/integrations/adapters";
 import { Badge, Button, Callout, Card, Field, Input, PageHeader, Select, Tabs, Textarea } from "@/components/ui";
 import { jpDateTime } from "@/lib/util/id";
+import { useSession } from "@/lib/store/cloud";
+import { MembersPanel } from "@/components/MembersPanel";
 
 type Tab = "company" | "users" | "ai" | "integrations" | "audit" | "data";
 
@@ -16,6 +18,7 @@ export default function SettingsPage() {
   const s = useAppState()!;
   const { can } = useMe();
   const [tab, setTab] = useState<Tab>("company");
+  const cloud = useSession().mode === "cloud";
   const [ai, setAi] = useState<{ mode: string; model: string | null; env: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const logoRef = useRef<HTMLInputElement>(null);
@@ -108,7 +111,8 @@ export default function SettingsPage() {
         </Card>
       )}
 
-      {tab === "users" && (
+      {tab === "users" && cloud && <MembersPanel />}
+      {tab === "users" && !cloud && (
         <div className="space-y-4">
           <Card title="ユーザー">
             <table className="w-full text-sm">
@@ -239,14 +243,18 @@ export default function SettingsPage() {
       {tab === "data" && (
         <div className="space-y-4">
           <Card title="バックアップ">
-            <p className="mb-3 text-sm text-muted">プロトタイプのデータはこの端末（ブラウザ）内に保存されています。写真を含めて書き出し・復元できます。本番ではクラウドのデータベースに保存し、毎日自動バックアップします。</p>
+            <p className="mb-3 text-sm text-muted">
+              {cloud
+                ? "データはクラウドのデータベースに保存され、社員の間で共有されています。念のため、この端末にあるデータを書き出しておくこともできます。"
+                : "データはこの端末（ブラウザ）内に保存されています。写真を含めて書き出し・復元できます。"}
+            </p>
             <div className="flex flex-wrap gap-2">
               <Button variant="primary" onClick={() => void exportBackup()}>バックアップを書き出す</Button>
-              <Button onClick={() => fileRef.current?.click()}>バックアップから復元</Button>
+              {!cloud && <Button onClick={() => fileRef.current?.click()}>バックアップから復元</Button>}
               <input ref={fileRef} type="file" accept="application/json" className="hidden" onChange={(e) => e.target.files?.[0] && void importBackup(e.target.files[0]).catch((er) => alert(er.message))} />
             </div>
           </Card>
-          <Card title="デモデータの初期化">
+          {!cloud && <Card title="デモデータの初期化">
             <p className="mb-3 text-sm text-muted">すべてのデータを消去し、架空のサンプルデータに戻します。</p>
             <Button
               variant="danger"
@@ -260,7 +268,7 @@ export default function SettingsPage() {
             >
               初期化する
             </Button>
-          </Card>
+          </Card>}
         </div>
       )}
     </div>

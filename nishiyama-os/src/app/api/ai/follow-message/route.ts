@@ -3,6 +3,7 @@
  * - APIキー未設定時はテンプレート文
  * - 金額・値引き・工期の約束はAIに書かせない
  */
+import { aiGuard } from "@/lib/server/guard";
 import { z } from "zod";
 import { aiEnabled, callStructured, errorResponse } from "@/lib/ai/server";
 import { followMessageTemplate, type FollowPurpose } from "@/lib/domain/sales";
@@ -28,6 +29,8 @@ const SYSTEM = `あなたは山梨県・富士北麓エリアの外装リフォ�
 - 最後に会社名（屋号）と担当者名を入れる。`;
 
 export async function POST(req: Request) {
+  const denied = await aiGuard();
+  if (denied) return denied;
   const parsed = Input.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "入力が不正です" }, { status: 400 });
   const p = parsed.data;

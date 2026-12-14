@@ -2,6 +2,7 @@
  * AI画像解析：写真から劣化候補を抽出する
  * 出力は「候補」。確定は必ず担当者が画面で行う。
  */
+import { aiGuard } from "@/lib/server/guard";
 import { z } from "zod";
 import { aiEnabled, callStructured, errorResponse } from "@/lib/ai/server";
 import { DETERIORATION_TYPES, PARTS, REPAIR_MAP } from "@/lib/domain/diagnosis";
@@ -45,6 +46,8 @@ const SYSTEM = `あなたは戸建住宅の外装劣化診断を補助する専�
 - 写真に人物や表札、車のナンバーが写っていても言及しない。`;
 
 export async function POST(req: Request) {
+  const denied = await aiGuard();
+  if (denied) return denied;
   const parsed = Input.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "入力が不正です" }, { status: 400 });
   const inp = parsed.data;

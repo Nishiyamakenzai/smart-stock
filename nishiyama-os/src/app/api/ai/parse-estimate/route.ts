@@ -4,6 +4,7 @@
  * - Claude が出した数値は原文照合（validateAgainstSource）で検証し、原文にない数値は破棄する
  * - 金額・単価は扱わない（単価はマスター、計算はプログラム）
  */
+import { aiGuard } from "@/lib/server/guard";
 import { z } from "zod";
 import { aiEnabled, callStructured, errorResponse } from "@/lib/ai/server";
 import { parseInstruction, validateAgainstSource } from "@/lib/domain/nl-parser";
@@ -28,6 +29,8 @@ const SYSTEM = `あなたは外装リフォーム会社の積算補助です。�
 - 曖昧な点は notes に書く。`;
 
 export async function POST(req: Request) {
+  const denied = await aiGuard();
+  if (denied) return denied;
   const parsed = Input.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "入力が不正です" }, { status: 400 });
   const { text } = parsed.data;

@@ -2,7 +2,9 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
-import { hydrate, update, useAppState, useSaveStatus } from "@/lib/store/state";
+import { update, useAppState, useSaveStatus } from "@/lib/store/state";
+import { boot, signOut, syncNow, useSession, useSyncStatus } from "@/lib/store/cloud";
+import { BootError, LoginScreen, PendingScreen } from "./AuthScreen";
 import { ROLE_LABEL } from "@/lib/domain/types";
 import { cx } from "./ui";
 import { SoraAssistant } from "./SoraAssistant";
@@ -37,7 +39,19 @@ function useTheme() {
   return { dark, toggle };
 }
 
+function CloudIndicator() {
+  const s = useSyncStatus();
+  const label = s.state === "syncing" ? "同期中…" : s.state === "offline" ? `オフライン（未送信${s.pending}件は端末に保存）` : s.state === "error" ? "同期エラー・再試行します" : s.pending ? `送信待ち ${s.pending}件` : "クラウドに保存済み";
+  return (
+    <button onClick={syncNow} title={s.error ?? "タップで今すぐ同期"} className={cx("inline-flex items-center gap-1 text-xs", s.state === "error" || s.state === "offline" ? "text-warn" : "text-muted")}>
+      <span className={cx("h-2 w-2 rounded-full", s.state === "syncing" ? "animate-pulse bg-info" : s.state === "idle" && !s.pending ? "bg-ok" : "bg-warn")} />
+      {label}
+    </button>
+  );
+}
+
 function SaveIndicator() {
+  const session = useSession();
   const s = useSaveStatus();
   const [online, setOnline] = useState(true);
   useEffect(() => {
@@ -52,6 +66,7 @@ function SaveIndicator() {
     };
   }, []);
   const label = s.state === "saving" ? "保存中…" : s.state === "error" ? "保存エラー" : s.state === "saved" ? "端末に保存済み" : "";
+  if (session.mode === "cloud") return <CloudIndicator />;
   return (
     <div className="flex items-center gap-2 text-xs text-muted">
       {!online && <span className="rounded-full bg-warn/15 px-2 py-0.5 text-warn">オフライン（端末に保存されます）</span>}
@@ -72,9 +87,15 @@ export function AppShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const state = useAppState();
   const theme = useTheme();
+  const session = useSession();
   useEffect(() => {
-    void hydrate();
+    void boot();
   }, []);
+
+  if (session.mode === "cloud" && !session.member) return <LoginScreen />;
+  if (session.mode === "cloud" && session.member && !session.member.approved) return <PendingScreen member={session.member} />;
+  if (session.mode === "error") return <BootError message={session.message} />;
+  const cloud = session.mode === "cloud";
 
   const user = state?.users.find((u) => u.id === state.currentUserId);
 
@@ -102,7 +123,16 @@ export function AppShell({ children }: { children: ReactNode }) {
           ))}
         </nav>
         <div className="space-y-3 border-t border-line p-4">
-          {state && (
+          {state && cloud && (
+            <div className="text-sm">
+              <div className="font-semibold">{user?.name}</div>
+              <div className="text-xs text-muted">{user && ROLE_LABEL[user.role]}</div>
+              <button onClick={() => void signOut()} className="mt-2 h-9 w-full rounded-lg border border-line text-sm text-muted hover:text-fg">
+                ログアウト
+              </button>
+            </div>
+          )}
+          {state && !cloud && (
             <label className="block text-xs text-muted">
               ログイン中（デモ切替）
               <select

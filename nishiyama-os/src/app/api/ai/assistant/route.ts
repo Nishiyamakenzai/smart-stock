@@ -4,6 +4,7 @@
  * - AIの提案に含まれる案件IDは、送られてきた案件一覧に存在するものだけ採用する
  * - ここではデータを変更しない。実行するかどうかは画面で人が決める
  */
+import { aiGuard } from "@/lib/server/guard";
 import { z } from "zod";
 import { aiEnabled, callStructured, errorResponse } from "@/lib/ai/server";
 import { parseAssistant, type AssistantAction, type AssistantContext } from "@/lib/domain/assistant";
@@ -96,6 +97,8 @@ function toActions(raw: z.infer<typeof Output>["actions"], ctx: AssistantContext
 }
 
 export async function POST(req: Request) {
+  const denied = await aiGuard();
+  if (denied) return denied;
   const parsed = Input.safeParse(await req.json().catch(() => null));
   if (!parsed.success) return Response.json({ error: "入力が不正です" }, { status: 400 });
   const ctx = parsed.data as AssistantContext & { text: string };
