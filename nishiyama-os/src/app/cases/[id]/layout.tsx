@@ -3,6 +3,7 @@ import Link from "next/link";
 import { useParams, usePathname } from "next/navigation";
 import type { ReactNode } from "react";
 import { useCaseBundle } from "@/lib/store/selectors";
+import { useAppState } from "@/lib/store/state";
 import { Badge, cx } from "@/components/ui";
 import { STATUS_TONE } from "@/lib/store/selectors";
 
@@ -11,6 +12,7 @@ export default function CaseLayout({ children }: { children: ReactNode }) {
   const pathname = usePathname();
   const b = useCaseBundle(id);
   if (!b) return <div className="text-muted">案件が見つかりません</div>;
+  const ct = useAppState()?.contracts.filter((c) => c.caseId === id && c.status !== "取消")[0];
   const partsDone = Object.values(b.survey?.parts ?? {}).filter((p) => p?.status === "調査済").length;
   const steps = [
     { href: `/cases/${id}`, label: "案件概要", done: true, exact: true },
@@ -18,6 +20,7 @@ export default function CaseLayout({ children }: { children: ReactNode }) {
     { href: `/cases/${id}/diagnosis`, label: "AI診断確認", done: b.findings.some((f) => f.status === "承認" || f.status === "修正済"), note: b.findings.filter((f) => f.status === "候補").length ? `確認待ち${b.findings.filter((f) => f.status === "候補").length}` : undefined },
     { href: `/cases/${id}/report`, label: "診断報告書", done: b.reports[0]?.status === "確定", note: b.reports[0]?.status },
     { href: `/cases/${id}/estimates`, label: "見積", done: b.estimates.some((e) => e.status === "承認済" || e.status === "提出済"), note: b.estimates[0]?.status },
+    { href: `/cases/${id}/contract`, label: "契約・入金", done: ct?.status === "締結済", note: ct?.status },
   ];
   return (
     <div className="mx-auto max-w-7xl min-w-0">

@@ -3,6 +3,7 @@
  */
 import type { AppState } from "./state";
 import { SCHEMA_VERSION } from "./state";
+import { DEFAULT_GOALS } from "../domain/sales";
 import { DEFAULT_SETTINGS, SEED_PAINTS, SEED_PLANS, SEED_WORK_ITEMS } from "../domain/masters-seed";
 import { buildPlan, DEFAULT_SCOPE } from "../domain/estimate-builder";
 import type { Finding, Media, PartKey, PartSurvey, Quantities, DeteriorationType, Direction } from "../domain/types";
@@ -58,6 +59,13 @@ function svgPhoto(kind: string, label: string): string {
 }
 
 export async function createSeedState(): Promise<AppState> {
+  const base = await createBaseSeed();
+  const { addSalesSamples } = await import("./seed-sales");
+  addSalesSamples(base);
+  return base;
+}
+
+async function createBaseSeed(): Promise<AppState> {
   const t = nowIso();
   const today = todayIso();
   const storeId = "st-fujiyoshida";
@@ -225,5 +233,10 @@ export async function createSeedState(): Promise<AppState> {
     priceHistory: [],
     audit: [{ id: "log-seed", at: t, userId: "u-president", action: "サンプルデータ作成", entity: "system" }],
     aiUsage: [],
+    contacts: [],
+    contracts: [],
+    orders: [],
+    goals: { ...DEFAULT_GOALS },
+    stock: { [SEED_PAINTS[0].id]: 3, [SEED_PAINTS[1].id]: 1 },
   };
 }

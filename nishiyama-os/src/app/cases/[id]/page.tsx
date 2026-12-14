@@ -8,6 +8,33 @@ import { CASE_STATUSES, type CaseStatus } from "@/lib/domain/types";
 import { Card, Field, Input, LinkButton, Select, Textarea } from "@/components/ui";
 import { BuildingInfoCard, QuantitiesCard } from "@/components/PropertyEditor";
 import { computePlanTotals, yen } from "@/lib/domain/estimate-calc";
+import { useState } from "react";
+import { Tabs } from "@/components/ui";
+import { ContactHistory, ContactLogForm, FollowMessage, NextActionEditor, SalesInfo } from "@/components/sales/ContactPanel";
+
+function SalesCard({ caseId }: { caseId: string }) {
+  const [tab, setTab] = useState<"history" | "log" | "line">("history");
+  return (
+    <Card title="営業・追客">
+      <div className="space-y-4">
+        <SalesInfo caseId={caseId} />
+        <NextActionEditor caseId={caseId} />
+        <Tabs
+          value={tab}
+          onChange={setTab}
+          items={[
+            { value: "history", label: "連絡履歴" },
+            { value: "log", label: "連絡を記録" },
+            { value: "line", label: "✦ LINE文面" },
+          ]}
+        />
+        {tab === "history" && <ContactHistory caseId={caseId} />}
+        {tab === "log" && <ContactLogForm caseId={caseId} onDone={() => setTab("history")} />}
+        {tab === "line" && <FollowMessage caseId={caseId} />}
+      </div>
+    </Card>
+  );
+}
 
 export default function CaseOverview() {
   const { id } = useParams<{ id: string }>();
@@ -25,7 +52,9 @@ export default function CaseOverview() {
         ? { href: `/cases/${id}/report`, label: "診断報告書を作成" }
         : !b.estimates.length
           ? { href: `/cases/${id}/estimates`, label: "見積を作成" }
-          : { href: `/cases/${id}/estimates/${b.estimates[0].id}`, label: "見積を確認" };
+          : ["提出済", "商談中", "契約", "施工中"].includes(c.status)
+            ? { href: `/cases/${id}/contract`, label: "契約・入金へ" }
+            : { href: `/cases/${id}/estimates/${b.estimates[0].id}`, label: "見積を確認" };
 
   return (
     <div className="grid gap-4 lg:grid-cols-3">
@@ -62,6 +91,7 @@ export default function CaseOverview() {
             </Field>
           </div>
         </Card>
+        <SalesCard caseId={id} />
         <BuildingInfoCard p={b.property} />
         <QuantitiesCard p={b.property} />
       </div>

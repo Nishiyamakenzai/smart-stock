@@ -11,6 +11,10 @@ import type {
   AuditLog,
   Case,
   CompanyProfile,
+  ContactLog,
+  Contract,
+  Goals,
+  PurchaseOrderDraft,
   Customer,
   Estimate,
   EstimateSettings,
@@ -29,7 +33,7 @@ import type {
 import { idb } from "./idb";
 import { nowIso, uid } from "../util/id";
 
-export const SCHEMA_VERSION = 1;
+export const SCHEMA_VERSION = 2;
 
 export interface AppState {
   schemaVersion: number;
@@ -53,6 +57,31 @@ export interface AppState {
   priceHistory: PriceHistory[];
   audit: AuditLog[];
   aiUsage: AiUsage[];
+  // ── v2：営業・契約 ──
+  contacts: ContactLog[];
+  contracts: Contract[];
+  orders: PurchaseOrderDraft[];
+  goals: Goals;
+  /** 塗料の在庫缶数（手入力。将来スマートストック連携で自動取得） */
+  stock: Record<string, number>;
+}
+
+/** 古い形式の保存データを最新形式に移行する（入力済みのデータは消さない） */
+async function migrate(s: AppState): Promise<AppState> {
+  if (s.schemaVersion === 1) {
+    const { addSalesSamples } = await import("./seed-sales");
+    if (s.env === "demo") addSalesSamples(s);
+    else {
+      const { DEFAULT_GOALS } = await import("../domain/sales");
+      s.contacts ??= [];
+      s.contracts ??= [];
+      s.orders ??= [];
+      s.goals ??= { ...DEFAULT_GOALS };
+      s.stock ??= {};
+    }
+    s.schemaVersion = 2;
+  }
+  return s;
 }
 
 type Listener = () => void;
@@ -113,6 +142,10 @@ export function hydrate(): Promise<void> {
       loaded = await idb.getState<AppState>("app");
     } catch {
       loaded = undefined;
+    }
+    if (loaded && loaded.schemaVersion < SCHEMA_VERSION) {
+      loaded = await migrate(loaded);
+      await idb.setState("app", loaded);
     }
     if (!loaded || loaded.schemaVersion !== SCHEMA_VERSION) {
       const { createSeedState } = await import("./seed");

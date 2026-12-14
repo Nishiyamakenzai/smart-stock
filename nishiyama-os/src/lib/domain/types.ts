@@ -170,8 +170,88 @@ export interface Case {
   inquiryDate?: ISODate;
   surveyDate?: ISODate;
   memo?: string;
+  /** 反響媒体（どこから問合せが来たか） */
+  source?: InquirySource;
+  /** 次回アクション（追客）予定日と内容 */
+  nextActionDate?: ISODate;
+  nextAction?: string;
+  /** 見込み度 A=今月契約見込み B=検討中 C=長期 */
+  heat?: "A" | "B" | "C";
+  /** 見込み金額（税込）。見積がまだない案件の着地見込みに使う */
+  expectedAmount?: number;
+  lostReason?: string;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
+}
+
+export type InquirySource = "チラシ" | "ホームページ" | "Googleマップ" | "紹介" | "OB客" | "ショールーム来店" | "看板・現場" | "SNS" | "ポータルサイト" | "その他";
+export const INQUIRY_SOURCES: InquirySource[] = ["チラシ", "ホームページ", "Googleマップ", "紹介", "OB客", "ショールーム来店", "看板・現場", "SNS", "ポータルサイト", "その他"];
+
+// ───────── 追客・連絡履歴 ─────────
+export type ContactChannel = "電話" | "LINE" | "訪問" | "メール" | "来店" | "その他";
+export const CONTACT_CHANNELS: ContactChannel[] = ["電話", "LINE", "訪問", "メール", "来店", "その他"];
+
+export interface ContactLog {
+  id: ID;
+  caseId: ID;
+  at: ISODateTime;
+  userId: ID;
+  channel: ContactChannel;
+  note: string;
+  /** お客様の反応 */
+  reaction?: "前向き" | "検討中" | "保留" | "断り";
+}
+
+// ───────── 契約・入金 ─────────
+export interface PaymentTerm {
+  id: ID;
+  label: string; // 着手金・中間金・完工金
+  rate: number; // 0〜1（税込契約金額に対する割合）
+  amount: number; // 税込
+  dueDate?: ISODate;
+  paidAt?: ISODate;
+  paidAmount?: number;
+}
+
+export type ContractStatus = "下書き" | "承認待ち" | "締結済" | "取消";
+
+export interface Contract {
+  id: ID;
+  caseId: ID;
+  estimateId: ID;
+  planId: ID;
+  number: string;
+  status: ContractStatus;
+  planName: string;
+  contractDate: ISODate;
+  startDate?: ISODate; // 着工予定
+  endDate?: ISODate; // 完工予定
+  subtotal: number; // 税抜（値引後）
+  tax: number;
+  total: number; // 税込
+  cost: number | null; // 原価（承認者のみ閲覧）
+  payments: PaymentTerm[];
+  /** 契約仕様（塗料・色） */
+  colors: { part: string; color: string }[];
+  specialNote: string;
+  createdBy: ID;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+  approvedBy?: ID;
+  approvedAt?: ISODateTime;
+}
+
+export interface Goals {
+  /** 月間契約金額の目標（税込） */
+  monthlyContract: number;
+  /** 月間契約件数の目標 */
+  monthlyContractCount: number;
+  /** 月間問合せ件数の目標 */
+  monthlyInquiry: number;
+  /** 粗利率の目標 */
+  marginTarget: number;
+  /** 何日連絡がないと追客アラートを出すか */
+  followUpDays: number;
 }
 
 // ───────── 現地調査 ─────────
@@ -514,11 +594,15 @@ export interface PurchaseOrderDraft {
   caseId: ID;
   estimateId: ID;
   planId: ID;
+  contractId?: ID;
   status: "案" | "承認待ち" | "承認済" | "発注済" | "取消";
   supplier?: string;
   lines: MaterialRequirement[];
   createdAt: ISODateTime;
   approvedBy?: ID; // 承認なしで発注確定しない
+  approvedAt?: ISODateTime;
+  orderedAt?: ISODateTime;
+  note?: string;
 }
 
 // ───────── 監査・AI利用 ─────────
@@ -536,7 +620,7 @@ export interface AiUsage {
   id: ID;
   at: ISODateTime;
   userId: ID;
-  feature: "photo-analysis" | "report-draft" | "estimate-parse";
+  feature: "photo-analysis" | "report-draft" | "estimate-parse" | "assistant" | "follow-message";
   mode: "claude" | "demo";
   model?: string;
   inputTokens: number;

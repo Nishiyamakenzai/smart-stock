@@ -4,18 +4,19 @@ import { useAppState } from "@/lib/store/state";
 import { STATUS_TONE, useMe, visibleCases } from "@/lib/store/selectors";
 import { Badge, Card, cx, Stat } from "@/components/ui";
 import { computePlanTotals, yen } from "@/lib/domain/estimate-calc";
-import { jpDateTime } from "@/lib/util/id";
+import { jpDate, jpDateTime, todayIso } from "@/lib/util/id";
+import { followState, liveContracts, monthKey } from "@/lib/domain/sales";
 
 const MENUS = [
   { n: 1, label: "現地調査", desc: "写真・音声・チェックで調査", href: "/surveys", icon: "✎", ready: true },
   { n: 2, label: "診断報告書", desc: "AI下書き → 確認 → PDF", href: "/reports", icon: "▤", ready: true },
   { n: 3, label: "見積・積算", desc: "自然言語から複数プラン", href: "/estimates", icon: "¥", ready: true },
-  { n: 4, label: "商談・契約", desc: "契約・契約仕様の確定", href: "/future/contract", icon: "✍", ready: false },
+  { n: 4, label: "追客・契約", desc: "連絡記録・LINE文面・契約・入金", href: "/follow", icon: "✍", ready: true },
   { n: 5, label: "施工管理", desc: "職人・工事進捗", href: "/future/construction", icon: "⚒", ready: false },
   { n: 6, label: "施工写真", desc: "工程ごとの写真台帳", href: "/future/photos", icon: "◫", ready: false },
   { n: 7, label: "工程表", desc: "ガントチャート", href: "/future/schedule", icon: "▦", ready: false },
   { n: 8, label: "完了検査", desc: "検査項目・お客様立会い", href: "/future/inspection", icon: "✓", ready: false },
-  { n: 9, label: "顧客管理", desc: "顧客・物件・案件", href: "/customers", icon: "◉", ready: true },
+  { n: 9, label: "社長ダッシュボード", desc: "今月の数字・成約率・反響媒体", href: "/dashboard", icon: "▥", ready: true },
 ];
 
 export default function Home() {
@@ -27,6 +28,14 @@ export default function Home() {
   const pendingEst = estimates.filter((e) => e.status === "承認待ち");
   const pendingRep = s.reports.filter((r) => caseIds.has(r.caseId) && r.status === "承認待ち");
   const pendingFindings = s.findings.filter((f) => caseIds.has(f.caseId) && f.status === "候補");
+  const today = todayIso();
+  const pendingCt = s.contracts.filter((c) => caseIds.has(c.caseId) && c.status === "承認待ち");
+  const follows = cases
+    .map((c) => ({ c, f: followState(c, s.contacts, today, s.goals) }))
+    .filter((x) => x.f.overdue)
+    .sort((a, b) => (a.c.nextActionDate ?? "").localeCompare(b.c.nextActionDate ?? ""));
+  const monthContracts = liveContracts(s.contracts.filter((c) => caseIds.has(c.caseId))).filter((c) => monthKey(c.contractDate) === monthKey(today));
+  const monthTotal = monthContracts.reduce((a, c) => a + c.total, 0);
   const pipeline = estimates
     .filter((e) => e.status !== "失効")
     .reduce((sum, e) => {
@@ -47,9 +56,9 @@ export default function Home() {
 
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="進行中の案件" value={cases.filter((c) => !["完工", "失注"].includes(c.status)).length} sub="件" />
-        <Stat label="見積（最大プラン税込）合計" value={`¥${yen(pipeline)}`} sub={`${estimates.length}件の見積`} />
-        <Stat label="AI診断の確認待ち" value={pendingFindings.length} sub="担当者の確認が必要" />
-        <Stat label="承認待ち" value={pendingEst.length + pendingRep.length} sub={`見積${pendingEst.length}・報告書${pendingRep.length}`} />
+        <Stat label="今月の契約（税込）" value={`¥${yen(monthTotal)}`} sub={`${monthContracts.length}件 ・ 目標の${s.goals.monthlyContract ? Math.round((monthTotal / s.goals.monthlyContract) * 100) : 0}%`} />
+        <Stat label="今日の追客" value={follows.length} sub={`見積の合計 ¥${yen(pipeline)}`} />
+        <Stat label="承認待ち" value={pendingEst.length + pendingRep.length + pendingCt.length} sub={`見積${pendingEst.length}・報告書${pendingRep.length}・契約${pendingCt.length}`} />
       </div>
 
       <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-3">
@@ -99,8 +108,34 @@ export default function Home() {
               ))}
           </ul>
         </Card>
-        <Card title="確認・承認が必要なもの" className="lg:col-span-2">
+        <Card title="今日やること" className="lg:col-span-2">
           <ul className="space-y-2 text-sm">
+            {pendingCt.map((c) => (
+              <li key={c.id}>
+                <Link href={`/cases/${c.caseId}/contract`} className="flex items-center justify-between rounded-xl bg-warn/10 px-3 py-2.5 text-warn">
+                  <span className="truncate">契約承認：{s.cases.find((x) => x.id === c.caseId)?.title}</span>
+                  {can("estimate.approve") && <b>承認する</b>}
+                </Link>
+              </li>
+            ))}
+            {follows.slice(0, 5).map(({ c, f }) => (
+              <li key={c.id}>
+                <Link href={`/cases/${c.id}`} className="block rounded-xl bg-danger/10 px-3 py-2.5 text-danger">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="truncate">追客：{s.customers.find((x) => x.id === c.customerId)?.name} 様</span>
+                    <b className="shrink-0 text-xs">{f.reason}</b>
+                  </div>
+                  {c.nextAction && <div className="truncate text-xs opacity-80">{c.nextActionDate && jpDate(c.nextActionDate)} {c.nextAction}</div>}
+                </Link>
+              </li>
+            ))}
+            {follows.length > 5 && (
+              <li>
+                <Link href="/follow" className="block text-center text-sm text-accent">
+                  ほか {follows.length - 5} 件を追客ボードで見る
+                </Link>
+              </li>
+            )}
             {pendingFindings.length > 0 && (
               <li>
                 <Link href={`/cases/${pendingFindings[0].caseId}/diagnosis`} className="flex items-center justify-between rounded-xl bg-ai/10 px-3 py-2.5 text-ai">
@@ -124,7 +159,7 @@ export default function Home() {
                 </Link>
               </li>
             ))}
-            {pendingFindings.length + pendingEst.length + pendingRep.length === 0 && <li className="text-muted">現在ありません</li>}
+            {pendingFindings.length + pendingEst.length + pendingRep.length + pendingCt.length + follows.length === 0 && <li className="text-muted">現在ありません</li>}
           </ul>
         </Card>
       </div>

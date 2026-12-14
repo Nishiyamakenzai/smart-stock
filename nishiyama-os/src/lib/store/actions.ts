@@ -16,6 +16,7 @@ import type {
   Estimate,
   EstimatePlan,
   Finding,
+  InquirySource,
   Media,
   PartKey,
   PartSurvey,
@@ -35,6 +36,7 @@ export function createCustomerWithCase(input: {
   property: Omit<Property, "id" | "customerId" | "createdAt" | "updatedAt" | "quantities" | "drawingMediaIds" | "name" | "address"> & { name?: string; address?: string };
   caseTitle?: string;
   salesUserId?: string;
+  source?: InquirySource;
 }) {
   const t = nowIso();
   const u = currentUser();
@@ -55,6 +57,9 @@ export function createCustomerWithCase(input: {
         status: "問合せ",
         salesUserId: input.salesUserId ?? u.id,
         inquiryDate: todayIso(),
+        source: input.source,
+        nextActionDate: todayIso(),
+        nextAction: "現地調査の日程を決める",
         createdAt: t,
         updatedAt: t,
       });

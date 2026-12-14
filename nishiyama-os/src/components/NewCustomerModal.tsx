@@ -2,18 +2,20 @@
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { createCustomerWithCase } from "@/lib/store/actions";
-import { Button, Field, Input, Modal, NumberInput, Select, Textarea } from "./ui";
+import { Button, Field, Input, Modal, NumberInput, Select, Textarea, cx } from "./ui";
+import { INQUIRY_SOURCES, type InquirySource } from "@/lib/domain/types";
 
 const WALLS = ["窯業系サイディング", "金属サイディング", "モルタル", "ALC", "RC（コンクリート）", "木部", "その他"];
 const ROOFS = ["化粧スレート", "金属（ガルバリウム等）", "瓦棒（金属）", "セメント瓦", "日本瓦", "アスファルトシングル", "シート防水", "その他"];
 
 export function NewCustomerModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   const router = useRouter();
-  const [f, setF] = useState({ name: "", kana: "", phone: "", email: "", address: "", buildingType: "戸建", structure: "木造（在来工法）", builtYear: null as number | null, floors: 2 as number | null, wallMaterial: "窯業系サイディング", roofMaterial: "化粧スレート", note: "" });
+  const [f, setF] = useState({ name: "", kana: "", phone: "", email: "", address: "", buildingType: "戸建", structure: "木造（在来工法）", builtYear: null as number | null, floors: 2 as number | null, wallMaterial: "窯業系サイディング", roofMaterial: "化粧スレート", note: "", source: "" as InquirySource | "" });
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
   const submit = () => {
     const { caseId } = createCustomerWithCase({
       customer: { name: f.name.trim(), kana: f.kana, phone: f.phone, email: f.email, address: f.address, note: f.note },
+      source: f.source || undefined,
       property: { buildingType: f.buildingType, structure: f.structure, builtYear: f.builtYear ?? undefined, floors: f.floors ?? undefined, wallMaterial: f.wallMaterial, roofMaterial: f.roofMaterial },
     });
     onClose();
@@ -83,6 +85,15 @@ export function NewCustomerModal({ open, onClose }: { open: boolean; onClose: ()
               <option key={x}>{x}</option>
             ))}
           </Select>
+        </Field>
+        <Field label="反響媒体（どこで知ったか）" className="sm:col-span-2">
+          <div className="flex flex-wrap gap-1.5">
+            {INQUIRY_SOURCES.map((x) => (
+              <button key={x} type="button" onClick={() => set("source", f.source === x ? "" : x)} className={cx("h-9 rounded-full border px-3 text-sm", f.source === x ? "border-accent bg-accent text-accent-fg" : "border-line")}>
+                {x}
+              </button>
+            ))}
+          </div>
         </Field>
         <Field label="メモ（お問合せ内容など）" className="sm:col-span-2">
           <Textarea value={f.note} onChange={(e) => set("note", e.target.value)} />

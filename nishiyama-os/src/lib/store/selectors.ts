@@ -2,6 +2,7 @@
 import { useAppState, type AppState } from "./state";
 import { can, type Permission } from "../domain/permissions";
 import type { Case } from "../domain/types";
+import { computePlanTotals } from "../domain/estimate-calc";
 
 export function caseBundle(s: AppState, caseId: string) {
   const c = s.cases.find((x) => x.id === caseId);
@@ -51,3 +52,15 @@ export const STATUS_TONE: Record<Case["status"], "neutral" | "info" | "warn" | "
   完工: "neutral",
   失注: "danger",
 };
+
+/** 案件の金額（最新の有効な見積の最大プラン税込。なければ見込み金額） */
+export function caseAmount(s: AppState, caseId: string): number {
+  const ct = s.contracts.find((c) => c.caseId === caseId && c.status !== "取消");
+  if (ct) return ct.total;
+  const est = s.estimates.filter((e) => e.caseId === caseId && e.status !== "失効").sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  if (est) {
+    const totals = est.plans.map((p) => computePlanTotals(p, s.settings).total);
+    if (totals.length) return Math.max(...totals);
+  }
+  return s.cases.find((c) => c.id === caseId)?.expectedAmount ?? 0;
+}

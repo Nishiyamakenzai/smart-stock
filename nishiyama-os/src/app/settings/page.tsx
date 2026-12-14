@@ -183,7 +183,7 @@ export default function SettingsPage() {
                 {s.aiUsage.slice(0, 100).map((u) => (
                   <tr key={u.id}>
                     <td className="py-1.5 text-xs text-muted">{jpDateTime(u.at)}</td>
-                    <td>{{ "photo-analysis": "画像解析", "report-draft": "報告書下書き", "estimate-parse": "見積指示解析" }[u.feature]}</td>
+                    <td>{{ "photo-analysis": "画像解析", "report-draft": "報告書下書き", "estimate-parse": "見積指示解析", assistant: "ソラ（話しかけ）", "follow-message": "追客メッセージ" }[u.feature]}</td>
                     <td><Badge tone={u.mode === "claude" ? "ai" : "neutral"}>{u.mode}</Badge></td>
                     <td className="text-xs">{u.model}</td>
                     <td className="num text-right text-xs">{u.inputTokens.toLocaleString()} / {u.outputTokens.toLocaleString()}</td>

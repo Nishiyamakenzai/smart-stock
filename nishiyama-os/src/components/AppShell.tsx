@@ -5,9 +5,12 @@ import { useEffect, useState, type ReactNode } from "react";
 import { hydrate, update, useAppState, useSaveStatus } from "@/lib/store/state";
 import { ROLE_LABEL } from "@/lib/domain/types";
 import { cx } from "./ui";
+import { SoraAssistant } from "./SoraAssistant";
 
 const NAV = [
   { href: "/", label: "ホーム", icon: "⌂" },
+  { href: "/dashboard", label: "ダッシュボード", icon: "▥" },
+  { href: "/follow", label: "追客ボード", icon: "☎" },
   { href: "/customers", label: "顧客管理", icon: "◉" },
   { href: "/surveys", label: "現地調査", icon: "✎" },
   { href: "/reports", label: "診断報告書", icon: "▤" },
@@ -16,7 +19,7 @@ const NAV = [
   { href: "/settings", label: "設定", icon: "⚙" },
 ];
 
-const MOBILE_NAV = [NAV[0], NAV[1], NAV[2], NAV[4], NAV[6]];
+const MOBILE_NAV = [NAV[0], NAV[2], NAV[3], NAV[6], NAV[1]];
 
 function useTheme() {
   const [dark, setDark] = useState(false);
@@ -140,9 +143,11 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
       </header>
 
-      <main className="print-area overflow-x-clip px-4 pt-5 pb-28 md:px-8 lg:pl-[17rem] lg:pb-12">
+      <main className="print-area overflow-x-clip px-4 pt-5 pb-28 md:px-8 lg:pl-[17rem] lg:pb-28">
         {state ? children : <div className="flex h-[60dvh] items-center justify-center text-muted">データを読み込んでいます…</div>}
       </main>
+
+      {state && <SoraAssistant />}
 
       {/* 下部タブ（iPhone・iPad縦） */}
       <nav className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden">
