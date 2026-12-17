@@ -31,7 +31,7 @@ export function MqSettings({ book, onExcel, onFy }: { book: MqBook; onExcel: () 
   const [done, setDone] = useState<string | null>(null);
   const upd = (fn: (b: MqBook) => void) => updateBook(book.fy, fn);
   return (
-    <div className="grid gap-4 lg:grid-cols-2">
+    <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 [&>*]:min-w-0">
       <Section title="COATEXから写す" className="border-accent/40 lg:col-span-2">
         <div className="flex flex-wrap items-center gap-3">
           <p className="min-w-60 flex-1 text-sm text-muted">COATEXに入っている今期の案件・固定費・目標・B/S・前期実績・販促計画を、そのままこちらに写します。COATEXには何もしません（読むだけ）。</p>

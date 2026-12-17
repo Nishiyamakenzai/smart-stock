@@ -4,7 +4,7 @@
  * 中身を確認してから取り込む。COATEX 側には何もしない。
  */
 import { useMemo, useRef, useState } from "react";
-import { Button, Modal, Select, Textarea, cx } from "@/components/ui";
+import { Button, Field, Input, Modal, Select, Textarea, cx } from "@/components/ui";
 import { useAppState } from "@/lib/store/state";
 import { applyCoatexImport, bookOf } from "@/lib/store/actions-mq";
 import { guessCoatexFy, planCoatexImport, readCoatex, sameCustomer, type CoatexData } from "@/lib/domain/mq-coatex";
@@ -32,6 +32,37 @@ export function CoatexImport({ onClose, onDone }: { onClose: () => void; onDone:
   const [excluded, setExcluded] = useState<Set<string> | null>(null);
   const [parts, setParts] = useState<Record<string, boolean>>(Object.fromEntries(PARTS.map((p) => [p.k, true])));
   const [removeOther, setRemoveOther] = useState(false);
+  const [url, setUrl] = useState(() => {
+    try {
+      return localStorage.getItem("nos-coatex-url") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [cid, setCid] = useState("");
+  const [cpw, setCpw] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [fetchErr, setFetchErr] = useState<string | null>(null);
+  const fetchCoatex = async () => {
+    setBusy(true);
+    setFetchErr(null);
+    try {
+      const r = await fetch("/api/coatex", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url, id: cid, pw: cpw }) });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.error ?? `読み込めませんでした（${r.status}）`);
+      try {
+        localStorage.setItem("nos-coatex-url", url.trim());
+      } catch {}
+      setCpw("");
+      setText(JSON.stringify(j.data));
+      setExcluded(null);
+      setFy(null);
+    } catch (e) {
+      setFetchErr(e instanceof Error ? e.message : "読み込めませんでした");
+    } finally {
+      setBusy(false);
+    }
+  };
 
   const parsed = useMemo((): { data?: CoatexData; error?: string } => {
     if (!text.trim()) return {};
@@ -92,6 +123,30 @@ export function CoatexImport({ onClose, onDone }: { onClose: () => void; onDone:
       }
     >
       <div className="space-y-4 text-sm">
+        {!plan && (
+          <div className="space-y-3 rounded-2xl border border-accent/30 bg-accent/5 p-4">
+            <div className="font-semibold">COATEXのログイン情報で読み込む</div>
+            <Field label="COATEXのアドレス">
+              <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="例 https://〇〇〇.vercel.app" inputMode="url" autoCapitalize="none" autoCorrect="off" aria-label="COATEXのアドレス" />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="COATEXのID">
+                <Input value={cid} onChange={(e) => setCid(e.target.value)} autoCapitalize="none" autoCorrect="off" autoComplete="off" aria-label="COATEXのID" />
+              </Field>
+              <Field label="COATEXのパスワード">
+                <Input type="password" value={cpw} onChange={(e) => setCpw(e.target.value)} autoComplete="off" aria-label="COATEXのパスワード" />
+              </Field>
+            </div>
+            <Button variant="primary" className="w-full" disabled={busy || !url.trim() || !cid || !cpw} onClick={fetchCoatex}>
+              {busy ? "COATEXから読んでいます…" : "COATEXから読み込む"}
+            </Button>
+            {fetchErr && <div className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-danger">{fetchErr}</div>}
+            <p className="text-xs text-muted">COATEXには何も書き込みません（読むだけ）。パスワードは保存しません。アドレスはこの端末に覚えておきます。</p>
+          </div>
+        )}
+        <details className="rounded-2xl border border-line px-4 py-2" open={!!text && !plan}>
+          <summary className="cursor-pointer py-1 text-sm text-muted">うまくいかないとき：COATEXのデータを貼り付けて読む</summary>
+          <div className="space-y-3 pt-2">
         <ol className="list-decimal space-y-1 rounded-2xl bg-surface-2 py-3 pr-3 pl-8 text-[13px]">
           <li>いつものようにCOATEXを開いて、ログインします。</li>
           <li>
@@ -99,7 +154,6 @@ export function CoatexImport({ onClose, onDone }: { onClose: () => void; onDone:
           </li>
           <li>文字がたくさん出るので、全部選んで（⌘A / Ctrl+A）コピーし、下に貼り付けます。</li>
         </ol>
-        <p className="text-xs text-muted">COATEXには何も書き込みません。読むだけです。データはこの画面から、NISHIYAMA OSのクラウドにだけ保存されます。</p>
         <Textarea value={text} onChange={(e) => (setText(e.target.value), setExcluded(null), setFy(null))} rows={5} placeholder="ここに貼り付け" className="font-mono text-xs" aria-label="COATEXのデータ" />
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="ghost" onClick={() => fileRef.current?.click()}>
@@ -121,10 +175,13 @@ export function CoatexImport({ onClose, onDone }: { onClose: () => void; onDone:
             }}
           />
         </div>
+          </div>
+        </details>
         {parsed.error && <div className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-danger">{parsed.error}</div>}
 
         {plan && after && own && (
           <>
+            <div className="rounded-xl bg-ok/10 px-3 py-2 text-ok">✓ COATEXのデータを読みました。中身を確かめて、下の「取り込む」を押してください。</div>
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-accent/30 bg-accent/5 p-3">
               <span>COATEXの「今期」を</span>
               <Select value={targetFy} onChange={(e) => (setFy(Number(e.target.value)), setExcluded(null))} className="h-10 w-auto" aria-label="取り込む期">
