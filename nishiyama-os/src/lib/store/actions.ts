@@ -501,3 +501,61 @@ export function patchSettings(patch: Partial<EstimateSettings>) {
     { action: "見積計算設定を変更", entity: "settings", detail: JSON.stringify(patch) },
   );
 }
+
+/** 案件にひもづくデータの件数（削除の確認用） */
+export function caseFootprint(caseId: string) {
+  const s = getState();
+  const c = s.cases.find((x) => x.id === caseId);
+  const others = c ? s.cases.filter((x) => x.id !== caseId && x.customerId === c.customerId).length : 0;
+  return {
+    surveys: s.surveys.filter((x) => x.caseId === caseId).length,
+    media: s.media.filter((x) => x.caseId === caseId).length,
+    reports: s.reports.filter((x) => x.caseId === caseId).length,
+    estimates: s.estimates.filter((x) => x.caseId === caseId).length,
+    contracts: s.contracts.filter((x) => x.caseId === caseId).length,
+    signed: s.contracts.filter((x) => x.caseId === caseId && x.status === "締結済").length,
+    subOrders: s.subOrders.filter((x) => x.caseId === caseId).length,
+    contacts: s.contacts.filter((x) => x.caseId === caseId).length,
+    /** このお客様の他の案件の数（0ならお客様・物件も消せる） */
+    otherCases: others,
+  };
+}
+
+/**
+ * 案件を削除する（調査・写真・診断・報告書・見積・契約・発注書・現場シート・連絡履歴・進捗・経営管理の自動計上も一緒に）。
+ * withCustomer：このお客様に他の案件が無ければ、お客様・物件も消す。
+ */
+export function deleteCase(caseId: string, opts: { withCustomer: boolean }) {
+  const s = getState();
+  const c = s.cases.find((x) => x.id === caseId);
+  if (!c) return;
+  const others = s.cases.some((x) => x.id !== caseId && x.customerId === c.customerId);
+  const propOthers = s.cases.some((x) => x.id !== caseId && x.propertyId === c.propertyId);
+  const name = s.customers.find((x) => x.id === c.customerId)?.name;
+  update(
+    (d) => {
+      const keep = <T extends { caseId?: string }>(xs: T[]) => xs.filter((x) => x.caseId !== caseId);
+      d.cases = d.cases.filter((x) => x.id !== caseId);
+      d.surveys = keep(d.surveys);
+      d.media = keep(d.media);
+      d.findings = keep(d.findings);
+      d.reports = keep(d.reports);
+      d.estimates = keep(d.estimates);
+      d.contracts = keep(d.contracts);
+      d.orders = keep(d.orders);
+      d.subOrders = keep(d.subOrders);
+      d.siteSheets = keep(d.siteSheets);
+      d.contacts = keep(d.contacts);
+      d.andonTracks = keep(d.andonTracks);
+      // 契約から自動で入っていた経営管理の案件も外す（手入力・COATEXの案件はそのまま）
+      d.mqProjects = d.mqProjects.filter((x) => x.caseId !== caseId);
+      if (opts.withCustomer && !others) {
+        d.customers = d.customers.filter((x) => x.id !== c.customerId);
+        d.properties = d.properties.filter((x) => x.customerId !== c.customerId);
+      } else if (opts.withCustomer && !propOthers) {
+        d.properties = d.properties.filter((x) => x.id !== c.propertyId);
+      }
+    },
+    { action: "案件を削除", entity: "case", entityId: caseId, detail: `${name ?? ""} ${c.title}` },
+  );
+}

@@ -10,6 +10,7 @@ import { BuildingInfoCard, QuantitiesCard } from "@/components/PropertyEditor";
 import { computePlanTotals, yen } from "@/lib/domain/estimate-calc";
 import { useState } from "react";
 import { Tabs } from "@/components/ui";
+import { DeleteCaseButton } from "@/components/DeleteCase";
 import { ContactHistory, ContactLogForm, FollowMessage, NextActionEditor, SalesInfo } from "@/components/sales/ContactPanel";
 
 function SalesCard({ caseId }: { caseId: string }) {
@@ -156,6 +157,9 @@ export default function CaseOverview() {
             </ul>
           </Card>
         )}
+      </div>
+      <div className="mt-8 mb-16 flex justify-start border-t border-line pt-4">
+        <DeleteCaseButton caseId={id} />
       </div>
     </div>
   );

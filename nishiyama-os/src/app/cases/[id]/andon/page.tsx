@@ -28,6 +28,7 @@ import { actOnProcess, actorName, changeAndonStatus, editAndonInfo, resetTrack, 
 import type { InquirySource } from "@/lib/domain/types";
 import { todayIso } from "@/lib/util/id";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumberInput, Select, Textarea, cx } from "@/components/ui";
+import { DeleteCaseButton } from "@/components/DeleteCase";
 import { ProcIcon, ProcTag, StatusTag, processHref, yenFmt } from "@/components/andon/common";
 import { AndonInfoFields, type EditVals } from "@/components/andon/InfoFields";
 
@@ -112,6 +113,7 @@ export default function CaseAndonPage() {
           <Button size="sm" variant="ghost" onClick={() => setResetOpen(true)}>
             ↻ 作り直す
           </Button>
+          <DeleteCaseButton caseId={id} />
         </div>
       </div>
 
