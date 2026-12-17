@@ -117,6 +117,7 @@ export default function ContractPage() {
                   </LinkButton>
                 )}
                 <LinkButton href={`/cases/${ct.caseId}/site`}>現場管理シートを開く →</LinkButton>
+                {can("mq.view") && <LinkButton href="/mq?tab=proj">経営管理に計上済み（確認する） →</LinkButton>}
               </div>
             </div>
           )}

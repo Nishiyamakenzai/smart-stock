@@ -1,5 +1,8 @@
 "use client";
 import Link from "next/link";
+import { useEffect } from "react";
+import { bookOf, syncMqFromContracts } from "@/lib/store/actions-mq";
+import { computeData, fmt1, fyLabel, fyOf, MS } from "@/lib/domain/mq";
 import { useAppState } from "@/lib/store/state";
 import { STATUS_TONE, useMe, visibleCases } from "@/lib/store/selectors";
 import { Badge, Card, cx, Stat } from "@/components/ui";
@@ -42,6 +45,13 @@ export default function Home() {
       const totals = e.plans.map((p) => computePlanTotals(p, s.settings).total);
       return sum + (totals.length ? Math.max(...totals) : 0);
     }, 0);
+  const mqOk = can("mq.view");
+  useEffect(() => {
+    if (mqOk) syncMqFromContracts();
+  }, [mqOk, s.contracts, s.subOrders, s.cases]);
+  const fy = fyOf(today);
+  const mqBook = bookOf(s, fy);
+  const mq = computeData(s.mqProjects.filter((p) => p.fy === fy), mqBook.mf);
   const hour = new Date().getHours();
   const greet = hour < 11 ? "おはようございます" : hour < 18 ? "こんにちは" : "お疲れさまです";
 
@@ -60,6 +70,36 @@ export default function Home() {
         <Stat label="今日の追客" value={follows.length} sub={`見積の合計 ¥${yen(pipeline)}`} />
         <Stat label="承認待ち" value={pendingEst.length + pendingRep.length + pendingCt.length} sub={`見積${pendingEst.length}・報告書${pendingRep.length}・契約${pendingCt.length}`} />
       </div>
+
+      {mqOk && (
+        <Link href="/mq" className="group mb-6 block rounded-3xl bg-accent p-5 text-accent-fg shadow-sm transition hover:shadow-lg active:scale-[.99] md:p-6">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-3">
+              <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-white/15 text-2xl">∑</span>
+              <div>
+                <div className="text-lg font-semibold">経営管理（MQ会計）</div>
+                <div className="text-sm opacity-80">{fyLabel(fy)} ・ 粗利・固定費・損益分岐点・エリアシェア・販促計画</div>
+              </div>
+            </div>
+            <span className="rounded-full bg-white/15 px-4 py-2 text-sm font-semibold group-hover:bg-white/25">開く ›</span>
+          </div>
+          <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-5">
+            {[
+              { l: "PQ 売上", v: `${fmt1(mq.totalPQ)}万`, sub: mqBook.targets.pq ? `目標の${Math.round((mq.totalPQ / mqBook.targets.pq) * 100)}%` : "" },
+              { l: "MQ 粗利", v: `${fmt1(mq.totalMQ)}万`, sub: `粗利率 ${mq.totalMRate.toFixed(1)}%` },
+              { l: "G 利益", v: `${fmt1(mq.totalG)}万`, sub: mqBook.targets.g ? `目標の${Math.round((mq.totalG / mqBook.targets.g) * 100)}%` : "" },
+              { l: "Q 件数", v: `${mq.totalQ}件`, sub: `平均 ${fmt1(mq.avgP)}万` },
+              { l: "損益分岐点", v: mq.bepMonth !== null ? `${MS[mq.bepMonth]}に突破` : mq.bepSales ? `${fmt1(mq.bepSales)}万` : "—", sub: mq.bepMonth !== null ? "年間固定費を回収" : "必要な売上高" },
+            ].map((k) => (
+              <div key={k.l} className="rounded-2xl bg-white/10 px-3 py-2.5">
+                <div className="text-xs opacity-75">{k.l}</div>
+                <div className="num text-lg font-bold md:text-xl">{k.v}</div>
+                <div className="text-[11px] opacity-70">{k.sub}</div>
+              </div>
+            ))}
+          </div>
+        </Link>
+      )}
 
       <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-3">
         {MENUS.map((m) => (

@@ -33,10 +33,11 @@ import type {
   User,
   WorkItem,
 } from "../domain/types";
+import type { MqBook, MqProject } from "../domain/mq";
 import { idb } from "./idb";
 import { nowIso, uid } from "../util/id";
 
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
 
 export interface AppState {
   schemaVersion: number;
@@ -71,6 +72,9 @@ export interface AppState {
   subcontractors: Subcontractor[];
   subOrders: SubOrder[];
   siteSheets: SiteSheet[];
+  // ── v4：経営管理（MQ会計） ──
+  mqProjects: MqProject[];
+  mqBooks: MqBook[];
 }
 
 /** 古い形式の保存データを最新形式に移行する（入力済みのデータは消さない） */
@@ -97,6 +101,15 @@ async function migrate(s: AppState): Promise<AppState> {
       s.subcontractors = structuredClone(SAMPLE_SUBCONTRACTORS);
     }
     s.schemaVersion = 3;
+  }
+  if (s.schemaVersion === 3) {
+    s.mqProjects ??= [];
+    s.mqBooks ??= [];
+    if (s.env === "demo" && !s.mqProjects.length) {
+      const { addMqSamples } = await import("./seed-mq");
+      addMqSamples(s);
+    }
+    s.schemaVersion = 4;
   }
   return s;
 }

@@ -26,6 +26,8 @@ export const COLLECTIONS = [
   "subcontractors",
   "subOrders",
   "siteSheets",
+  "mqProjects",
+  "mqBooks",
 ] as const satisfies readonly (keyof AppState)[];
 export type CollectionKey = (typeof COLLECTIONS)[number];
 
@@ -44,6 +46,9 @@ export function adminOnly(kind: string, id: string): boolean {
 
 /** 外注の金額を含むため、発注権限（order.view）がある人だけに送るデータ */
 export const ORDER_KINDS = new Set<string>(["subcontractors", "subOrders"]);
+
+/** 経営数値（売上・原価・固定費・B/S）を含むため、経営管理の権限（mq.view）がある人だけに送るデータ */
+export const MQ_KINDS = new Set<string>(["mqProjects", "mqBooks"]);
 
 /** 追記のみのデータ（端末側で古いものを間引いても、クラウドからは削除しない） */
 export const APPEND_ONLY = new Set<string>(["audit", "aiUsage", "priceHistory"]);

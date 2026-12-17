@@ -10,13 +10,14 @@ export type Permission =
   | "report.approve" // 診断報告書の承認・確定
   | "order.approve" // 発注承認
   | "order.view" // 外注発注書・協力業者の閲覧と作成
+  | "mq.view" // 経営管理（MQ会計・固定費・B/S）
   | "case.viewAll" // 全案件の閲覧（自分担当以外）
   | "settings.edit" // 会社情報・ユーザー管理
   | "audit.view";
 
 const MATRIX: Record<Role, Permission[]> = {
-  admin: ["masters.edit", "estimate.viewProfit", "estimate.approve", "report.approve", "order.approve", "order.view", "case.viewAll", "settings.edit", "audit.view"],
-  manager: ["estimate.viewProfit", "estimate.approve", "report.approve", "order.approve", "order.view", "case.viewAll", "audit.view"],
+  admin: ["masters.edit", "estimate.viewProfit", "estimate.approve", "report.approve", "order.approve", "order.view", "mq.view", "case.viewAll", "settings.edit", "audit.view"],
+  manager: ["estimate.viewProfit", "estimate.approve", "report.approve", "order.approve", "order.view", "mq.view", "case.viewAll", "audit.view"],
   sales: [],
   construction: ["order.view"],
 };
@@ -32,6 +33,7 @@ export const PERMISSION_LABEL: Record<Permission, string> = {
   "report.approve": "診断報告書の確定",
   "order.approve": "発注の承認",
   "order.view": "外注発注書・協力業者",
+  "mq.view": "経営管理（粗利・固定費・損益分岐点）",
   "case.viewAll": "全案件の閲覧",
   "settings.edit": "会社情報・ユーザー管理",
   "audit.view": "監査ログの閲覧",

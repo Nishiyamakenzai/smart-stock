@@ -183,6 +183,8 @@ function emptyCloudState(member: Member): AppState {
     subcontractors: [],
     subOrders: [],
     siteSheets: [],
+    mqProjects: [],
+    mqBooks: [],
   };
 }
 

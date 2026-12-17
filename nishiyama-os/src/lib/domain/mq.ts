@@ -1,0 +1,596 @@
+/**
+ * 経営管理（MQ会計）
+ *
+ * - 金額の単位は「万円」（小数1桁）。売上・原価はすべて税抜。
+ * - 期は 12月〜翌11月。期の呼び名は決算月の年（例：2026年12月〜2027年11月 → 2027年11月期）。
+ * - P（売価）・V（変動費＝原価）・M（粗利）・Q（件数）・F（固定費）・G（利益）
+ *   PQ = 売上高、MQ = 粗利総額、G = MQ − F、損益分岐点 = 累計MQ が 累計F に追いつく所
+ * - 契約（締結済）になった案件は自動で計上する。手で直した項目は自動更新で上書きしない。
+ */
+import type { Case, Contract, Estimate, EstimateSettings, Paint, Property, SubOrder } from "./types";
+import { materialsFromPlan } from "./sales";
+import { subOrderTotals } from "./suborder";
+
+// ───────── 型 ─────────
+
+export const VK = ["scaffold", "paint", "sub", "material", "fee", "fixRoy", "varRoy", "other"] as const;
+export type VKey = (typeof VK)[number];
+export type VBreak = Record<VKey, number>;
+export const VL: Record<VKey, string> = {
+  scaffold: "足場代",
+  paint: "塗装工事",
+  sub: "その他外注",
+  material: "材料代",
+  fee: "手数料",
+  fixRoy: "固定ロイ",
+  varRoy: "変動ロイ",
+  other: "その他",
+};
+
+export const MQ_STATUSES = ["見積中", "契約済", "施工中", "完了"] as const;
+export type MqStatus = (typeof MQ_STATUSES)[number];
+
+export const WORK_TYPES = ["外壁・屋根塗装", "外壁塗装", "屋根塗装", "屋根カバー工法", "屋根葺き替え", "防水工事", "付帯・部分工事", "設備・その他"] as const;
+export type WorkType = (typeof WORK_TYPES)[number];
+
+/** 自動計上の対象になる項目（手で直すとロックされる） */
+export type MqField = "name" | "month" | "fy" | "p" | "status" | "area" | "contractDate" | "workType" | VKey;
+
+export interface MqProject {
+  id: string;
+  /** 期（決算月の年）例 2027 */
+  fy: number;
+  name: string;
+  /** 売上計上月 0=12月 … 11=11月 */
+  month: number;
+  /** 売価 P（万円・税抜） */
+  p: number;
+  v: VBreak;
+  status: MqStatus;
+  /** 市町村ID（シェア率用） */
+  area?: string;
+  /** 契約年月 "YYYY-MM" */
+  contractDate?: string;
+  workType?: WorkType;
+  memo?: string;
+  /** 自動連携元 */
+  caseId?: string;
+  contractId?: string;
+  /** 手で直した項目（自動更新で上書きしない） */
+  manual?: Partial<Record<MqField, true>>;
+  /** 発注書がまだ無く、見積の原価で仮計上している */
+  provisional?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface F1Items { exec: number; salary: number; bonus: number; social: number; welfare: number }
+export interface F2Items { rent: number; repair: number; fuel: number }
+export interface F3Items { adWeb: number; adFlyer: number; adPortal: number; adSign: number; adYoutube: number; system: number; telecom: number; travel: number; training: number; supplies: number; other: number }
+export interface F4Items { interest: number }
+export interface F5Items { insurance: number; advisor: number; membership: number; misc: number }
+export interface FixedCosts { f1: F1Items; f2: F2Items; f3: F3Items; f4: F4Items; f5: F5Items }
+export type FKey = keyof FixedCosts;
+
+export const FK: FKey[] = ["f1", "f2", "f3", "f4", "f5"];
+export const FL: Record<FKey, string> = { f1: "F1 人件費", f2: "F2 経費", f3: "F3 戦略費", f4: "F4 金利", f5: "F5 保険・顧問等" };
+export const FSUB: { [K in FKey]: Record<keyof FixedCosts[K], string> } = {
+  f1: { exec: "役員報酬", salary: "給与", bonus: "賞与", social: "社会保険料", welfare: "福利厚生費" },
+  f2: { rent: "家賃", repair: "修繕費", fuel: "燃料代" },
+  f3: {
+    adWeb: "広告費（ウェブ）",
+    adFlyer: "広告費（チラシ）",
+    adPortal: "広告費（ポータル）",
+    adSign: "広告費（看板/広報/その他）",
+    adYoutube: "広告費（Youtube/ブログ等）",
+    system: "システム利用料",
+    telecom: "通信費",
+    travel: "旅費交通費",
+    training: "研修費",
+    supplies: "消耗品",
+    other: "その他",
+  },
+  f4: { interest: "借入金利息" },
+  f5: { insurance: "保険料", advisor: "顧問料", membership: "会費", misc: "雑費" },
+};
+
+export interface Targets { pq: number; mq: number; g: number; q: number; avgP: number; mRate: number }
+export interface BSData { cash: number; receivable: number; inventory: number; fixedAsset: number; otherAsset: number; payable: number; shortLoan: number; longLoan: number; otherDebt: number }
+export interface PrevPeriod { pq: number; vq: number; mq: number; f: number; g: number; q: number; avgP: number }
+
+export const PROMO_CATS = [
+  { key: "adWeb", label: "ウェブ広告", color: "#3b82f6", f3: "adWeb" },
+  { key: "adFlyer", label: "チラシ・DM", color: "#10b981", f3: "adFlyer" },
+  { key: "adPortal", label: "ポータルサイト", color: "#8b5cf6", f3: "adPortal" },
+  { key: "adSign", label: "看板・広報", color: "#f59e0b", f3: "adSign" },
+  { key: "adYoutube", label: "YouTube・SNS", color: "#ef4444", f3: "adYoutube" },
+  { key: "event", label: "イベント・展示", color: "#06b6d4", f3: null },
+  { key: "other", label: "その他販促", color: "#94a3b8", f3: "other" },
+] as const;
+export type PromoKey = (typeof PROMO_CATS)[number]["key"];
+export type PromoItem = Record<PromoKey, number>;
+export interface PromoPlan { monthly: Record<number, PromoItem>; annualTarget: number }
+
+/** 契約から自動計上するときの、その他の費用のルール */
+export interface AutoRules {
+  /** 手数料（売価に対する％） */
+  feeRate: number;
+  /** 固定ロイヤリティ（万円／件） */
+  fixRoy: number;
+  /** 変動ロイヤリティ（売価に対する％） */
+  varRoyRate: number;
+  /** 発注書がまだ無いとき、見積の原価で仮計上する */
+  provisionalFromEstimate: boolean;
+}
+
+/** 1期分の経営数値（固定費・目標・B/S・前期・販促計画・シェア率のお気に入り） */
+export interface MqBook {
+  id: string;
+  fy: number;
+  mf: Record<number, FixedCosts>;
+  ab: FixedCosts;
+  targets: Targets;
+  bs: BSData;
+  prev: PrevPeriod;
+  prev2: PrevPeriod;
+  promo: PromoPlan;
+  favorites: string[];
+  rules: AutoRules;
+  updatedAt: string;
+}
+
+// ───────── 既定値 ─────────
+
+export const newV = (): VBreak => ({ scaffold: 0, paint: 0, sub: 0, material: 0, fee: 0, fixRoy: 0, varRoy: 0, other: 0 });
+export const defaultFixedCosts = (): FixedCosts => ({
+  f1: { exec: 0, salary: 0, bonus: 0, social: 0, welfare: 0 },
+  f2: { rent: 0, repair: 0, fuel: 0 },
+  f3: { adWeb: 0, adFlyer: 0, adPortal: 0, adSign: 0, adYoutube: 0, system: 0, telecom: 0, travel: 0, training: 0, supplies: 0, other: 0 },
+  f4: { interest: 0 },
+  f5: { insurance: 0, advisor: 0, membership: 0, misc: 0 },
+});
+export const defaultPromoItem = (): PromoItem => ({ adWeb: 0, adFlyer: 0, adPortal: 0, adSign: 0, adYoutube: 0, event: 0, other: 0 });
+export const emptyPrev = (): PrevPeriod => ({ pq: 0, vq: 0, mq: 0, f: 0, g: 0, q: 0, avgP: 0 });
+export const DEFAULT_TARGETS: Targets = { pq: 12000, mq: 5760, g: 1500, q: 80, avgP: 150, mRate: 48 };
+export const DEFAULT_RULES: AutoRules = { feeRate: 0, fixRoy: 0, varRoyRate: 0, provisionalFromEstimate: true };
+
+export function newBook(fy: number, base?: MqBook): MqBook {
+  const mf: Record<number, FixedCosts> = {};
+  for (let i = 0; i < 12; i++) mf[i] = structuredClone(base?.mf[i] ?? defaultFixedCosts());
+  const monthly: Record<number, PromoItem> = {};
+  for (let i = 0; i < 12; i++) monthly[i] = structuredClone(base?.promo.monthly[i] ?? defaultPromoItem());
+  return {
+    id: `fy-${fy}`,
+    fy,
+    mf,
+    ab: structuredClone(base?.ab ?? defaultFixedCosts()),
+    targets: { ...(base?.targets ?? DEFAULT_TARGETS) },
+    bs: structuredClone(base?.bs ?? { cash: 0, receivable: 0, inventory: 0, fixedAsset: 0, otherAsset: 0, payable: 0, shortLoan: 0, longLoan: 0, otherDebt: 0 }),
+    prev: emptyPrev(),
+    prev2: base ? { ...base.prev } : emptyPrev(),
+    promo: { monthly, annualTarget: base?.promo.annualTarget ?? 0 },
+    favorites: [...(base?.favorites ?? ["fujiyoshida", "fujikawaguchiko", "tsuru", "otsuki", "nishikatsura", "oshino", "yamanakako", "narusawa"])],
+    rules: { ...(base?.rules ?? DEFAULT_RULES) },
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+// ───────── 期・月 ─────────
+
+export const MS = ["12月", "1月", "2月", "3月", "4月", "5月", "6月", "7月", "8月", "9月", "10月", "11月"];
+
+/** 日付（YYYY-MM-DD / YYYY-MM）が属する期（決算月の年） */
+export function fyOf(iso: string): number {
+  const y = Number(iso.slice(0, 4));
+  const m = Number(iso.slice(5, 7));
+  return m === 12 ? y + 1 : y;
+}
+/** 期の中の月番号（0=12月 … 11=11月） */
+export function monthIndexOf(iso: string): number {
+  const m = Number(iso.slice(5, 7));
+  return m === 12 ? 0 : m;
+}
+/** 期と月番号から "YYYY-MM" */
+export function ymOf(fy: number, month: number): string {
+  return month === 0 ? `${fy - 1}-12` : `${fy}-${String(month).padStart(2, "0")}`;
+}
+export function fyLabel(fy: number) {
+  return `${fy}年11月期`;
+}
+export function fyRangeLabel(fy: number) {
+  return `${fy - 1}年12月〜${fy}年11月`;
+}
+
+// ───────── 集計 ─────────
+
+export const r1 = (n: number) => Math.round(n * 10) / 10;
+export const man = (yen: number) => r1(yen / 10000);
+export const totalV = (v: VBreak) => VK.reduce((s, k) => s + (v[k] || 0), 0);
+export function sumGroup(o: object) {
+  return Object.values(o).reduce((s: number, v) => s + (Number(v) || 0), 0);
+}
+export const totalF = (f: FixedCosts) => FK.reduce((s, k) => s + sumGroup(f[k]), 0);
+
+export interface MonthData {
+  pq: number; vq: number; mq: number; q: number; f: number; g: number;
+  avgP: number; avgM: number; mRate: number; fmRatio: number; vBreak: VBreak; label: string;
+}
+export interface Computed {
+  md: MonthData[];
+  cum: { cumPQ: number; cumMQ: number; cumF: number }[];
+  totalPQ: number; totalVQ: number; totalMQ: number; totalF: number; totalG: number; totalQ: number;
+  avgP: number; avgV: number; avgM: number; totalMRate: number; totalFMRatio: number; activeMonths: number;
+  pipe: Record<MqStatus, number>;
+  pipeA: Record<MqStatus, number>;
+  /** 損益分岐点売上高（年間固定費 ÷ 粗利率） */
+  bepSales: number | null;
+  /** 累計MQ が 年間固定費 に達した月（0〜11）。まだなら null */
+  bepMonth: number | null;
+}
+
+export function computeData(projects: MqProject[], mf: Record<number, FixedCosts>): Computed {
+  const md = MS.map((label, i) => {
+    const ps = projects.filter((p) => p.month === i);
+    const pq = ps.reduce((s, p) => s + p.p, 0);
+    const vq = ps.reduce((s, p) => s + totalV(p.v), 0);
+    const mq = pq - vq;
+    const q = ps.length;
+    const f = totalF(mf[i] ?? defaultFixedCosts());
+    const vBreak = newV();
+    for (const k of VK) vBreak[k] = ps.reduce((s, p) => s + (p.v[k] || 0), 0);
+    return {
+      pq, vq, mq, q, f, g: mq - f,
+      avgP: q ? pq / q : 0,
+      avgM: q ? mq / q : 0,
+      mRate: pq > 0 ? (mq / pq) * 100 : 0,
+      fmRatio: mq > 0 ? (f / mq) * 100 : 0,
+      vBreak,
+      label: label.replace("月", ""),
+    };
+  });
+  let cPQ = 0, cMQ = 0, cF = 0, cQ = 0;
+  const cum = md.map((d) => {
+    cPQ += d.pq; cMQ += d.mq; cF += d.f; cQ += d.q;
+    return { cumPQ: cPQ, cumMQ: cMQ, cumF: cF };
+  });
+  // 損益分岐点の到達月：累計の粗利で「1年分の固定費」を回収した月（以降の粗利はすべて利益）
+  const bi = cF > 0 ? cum.findIndex((x) => x.cumMQ >= cF) : -1;
+  const bepMonth = bi >= 0 ? bi : null;
+  const tVQ = md.reduce((s, d) => s + d.vq, 0);
+  const tMRate = cPQ > 0 ? cMQ / cPQ : 0;
+  const pipe = { 見積中: 0, 契約済: 0, 施工中: 0, 完了: 0 } as Record<MqStatus, number>;
+  const pipeA = { 見積中: 0, 契約済: 0, 施工中: 0, 完了: 0 } as Record<MqStatus, number>;
+  for (const p of projects) {
+    pipe[p.status] = (pipe[p.status] ?? 0) + 1;
+    pipeA[p.status] = (pipeA[p.status] ?? 0) + p.p;
+  }
+  return {
+    md, cum,
+    totalPQ: cPQ, totalVQ: tVQ, totalMQ: cMQ, totalF: cF, totalG: cMQ - cF, totalQ: cQ,
+    avgP: cQ ? cPQ / cQ : 0,
+    avgV: cQ ? tVQ / cQ : 0,
+    avgM: cQ ? cMQ / cQ : 0,
+    totalMRate: tMRate * 100,
+    totalFMRatio: cMQ > 0 ? (cF / cMQ) * 100 : 0,
+    activeMonths: md.filter((d) => d.q > 0).length,
+    pipe, pipeA,
+    bepSales: tMRate > 0 ? cF / tMRate : null,
+    bepMonth,
+  };
+}
+
+// ───────── AIヒント（ルールベース。判断は人が行う） ─────────
+
+export interface Hint { t: "good" | "warn" | "bad" | "info"; s: string }
+
+export function hintsProject(p: MqProject, targetRate = 48): Hint[] {
+  const tv = totalV(p.v);
+  const mr = p.p > 0 ? ((p.p - tv) / p.p) * 100 : 0;
+  const o: Hint[] = [];
+  if (mr >= targetRate + 4) o.push({ t: "good", s: `粗利率${mr.toFixed(1)}%は優秀` });
+  else if (mr >= targetRate) o.push({ t: "good", s: `粗利率${mr.toFixed(1)}%で目標圏内` });
+  else if (mr >= 40) o.push({ t: "warn", s: `粗利率${mr.toFixed(1)}% 目標${targetRate}%に${(targetRate - mr).toFixed(1)}pt不足` });
+  else o.push({ t: "bad", s: `粗利率${mr.toFixed(1)}% 要改善` });
+  if (tv > 0 && p.v.scaffold / tv > 0.2) o.push({ t: "warn", s: "足場代比率高め 相見積もり推奨" });
+  if (p.p >= 250) o.push({ t: "good", s: "高単価案件 MQ最大化に貢献" });
+  if (p.provisional) o.push({ t: "info", s: "発注書が未作成のため、見積の原価で仮計上中" });
+  return o;
+}
+
+export function hintsMonth(d: MonthData | null): Hint[] {
+  if (!d || d.q === 0) return [{ t: "info", s: "データなし" }];
+  const o: Hint[] = [];
+  if (d.mRate >= 50) o.push({ t: "good", s: `粗利率${d.mRate.toFixed(1)}% 高収益月` });
+  else if (d.mRate < 45) o.push({ t: "warn", s: `粗利率${d.mRate.toFixed(1)}% 低下` });
+  o.push(d.g < 0 ? { t: "bad", s: `月次赤字${fmt1(Math.abs(d.g))}万` } : { t: "good", s: `月次黒字${fmt1(d.g)}万` });
+  if (d.fmRatio > 100) o.push({ t: "bad", s: `f/m比率${d.fmRatio.toFixed(0)}% 赤字水域` });
+  return o;
+}
+
+export function hintsOverall(c: Computed, tgt: Targets, prev: PrevPeriod, elapsedMonths: number): Hint[] {
+  const o: Hint[] = [];
+  const rem = tgt.pq - c.totalPQ;
+  const ml = 12 - elapsedMonths;
+  if (rem > 0 && ml > 0) o.push({ t: "info", s: `目標まであと${fmt1(rem)}万 残${ml}ヶ月で月${fmt1(rem / ml)}万必要` });
+  else if (rem <= 0) o.push({ t: "good", s: "PQ売上目標を達成！" });
+  if (tgt.g - c.totalG > 0) o.push({ t: "warn", s: `利益G目標まであと${fmt1(tgt.g - c.totalG)}万` });
+  else o.push({ t: "good", s: "利益G目標を達成！" });
+  if (prev.pq > 0) {
+    const gr = ((c.totalPQ - prev.pq) / prev.pq) * 100;
+    o.push(gr > 0 ? { t: "good", s: `前期比+${gr.toFixed(1)}%` } : { t: "warn", s: `前期比${gr.toFixed(1)}%` });
+  }
+  if (c.totalMQ > 0) {
+    if (c.totalFMRatio <= 59) o.push({ t: "good", s: `f/m比率${c.totalFMRatio.toFixed(1)}% Sランク` });
+    else if (c.totalFMRatio <= 79) o.push({ t: "good", s: `f/m比率${c.totalFMRatio.toFixed(1)}% Aランク` });
+    else if (c.totalFMRatio > 90) o.push({ t: "bad", s: `f/m比率${c.totalFMRatio.toFixed(1)}% 危険水域` });
+  }
+  if (c.bepMonth !== null) o.push({ t: "good", s: `${MS[c.bepMonth]}に損益分岐点を突破（累計の粗利で1年分の固定費を回収）` });
+  else if (c.bepSales) o.push({ t: "info", s: `損益分岐点売上高は約${fmt1(c.bepSales)}万（あと${fmt1(Math.max(0, c.bepSales - c.totalPQ))}万）` });
+  return o;
+}
+
+export type Rank = { label: string; rank: string; color: string };
+export function fmRank(ratio: number): Rank {
+  if (ratio <= 59) return { label: "超優良", rank: "S", color: "#1d4ed8" };
+  if (ratio <= 79) return { label: "優良", rank: "A", color: "#059669" };
+  if (ratio <= 89) return { label: "普通", rank: "B", color: "#3b82f6" };
+  if (ratio <= 99) return { label: "危険", rank: "C", color: "#d97706" };
+  if (ratio <= 199) return { label: "赤字", rank: "D", color: "#dc2626" };
+  return { label: "倒産路線", rank: "DD", color: "#7f1d1d" };
+}
+
+export function fmt1(v: number): string {
+  return r1(v).toLocaleString("ja-JP", { maximumFractionDigits: 1 });
+}
+export const fmtPct = (v: number) => r1(v).toFixed(1);
+
+// ───────── 山梨県 市町村（戸建て棟数） ─────────
+
+export interface Municipality { id: string; name: string; homes: number }
+export const YAMANASHI: Municipality[] = [
+  { id: "kofu", name: "甲府市", homes: 48977 },
+  { id: "fujiyoshida", name: "富士吉田市", homes: 13379 },
+  { id: "tsuru", name: "都留市", homes: 8285 },
+  { id: "yamanashi", name: "山梨市", homes: 10666 },
+  { id: "otsuki", name: "大月市", homes: 7885 },
+  { id: "nirasaki", name: "韮崎市", homes: 8565 },
+  { id: "minami-alps", name: "南アルプス市", homes: 21312 },
+  { id: "hokuto", name: "北杜市", homes: 16136 },
+  { id: "kai", name: "甲斐市", homes: 21854 },
+  { id: "fuefuki", name: "笛吹市", homes: 19908 },
+  { id: "uenohara", name: "上野原市", homes: 7775 },
+  { id: "koshu", name: "甲州市", homes: 9601 },
+  { id: "chuo", name: "中央市", homes: 8768 },
+  { id: "ichikawamisato", name: "市川三郷町", homes: 5099 },
+  { id: "hayakawa", name: "早川町", homes: 410 },
+  { id: "minobu", name: "身延町", homes: 3983 },
+  { id: "nanbu", name: "南部町", homes: 2576 },
+  { id: "fujikawa", name: "富士川町", homes: 4494 },
+  { id: "showa", name: "昭和町", homes: 4732 },
+  { id: "nishikatsura", name: "西桂町", homes: 1269 },
+  { id: "fujikawaguchiko", name: "富士河口湖町", homes: 7350 },
+  { id: "doushi", name: "道志村", homes: 565 },
+  { id: "oshino", name: "忍野村", homes: 1800 },
+  { id: "yamanakako", name: "山中湖村", homes: 1527 },
+  { id: "narusawa", name: "鳴沢村", homes: 988 },
+  { id: "kosuge", name: "小菅村", homes: 298 },
+  { id: "tabayama", name: "丹波山村", homes: 223 },
+];
+/** 年間の塗装需要（戸建て棟数 × 0.8%） */
+export const demandOf = (homes: number) => Math.max(1, Math.round(homes * 0.008));
+
+/** 住所から市町村を判定（見つからなければ undefined） */
+export function areaFromAddress(address: string | undefined): string | undefined {
+  if (!address) return undefined;
+  const a = address.replace(/\s/g, "").replace(/^〒?[\d-]+/, "").replace(/^山梨県/, "");
+  const hit = [...YAMANASHI].sort((x, y) => y.name.length - x.name.length).find((m) => a.includes(m.name));
+  if (hit) return hit.id;
+  if (/河口湖|勝山|足和田|上九一色/.test(a)) return "fujikawaguchiko";
+  return undefined;
+}
+export const areaName = (id?: string) => YAMANASHI.find((m) => m.id === id)?.name;
+
+export interface ShareStat { done: number; forecast: number; contract: number }
+/** シェア率の集計（完工済み＝完了、完工見込み＝登録全件、契約＝今期に契約年月がある案件） */
+export function shareStats(projects: MqProject[], fy: number): Map<string, ShareStat> {
+  const m = new Map<string, ShareStat>();
+  for (const p of projects) {
+    if (!p.area) continue;
+    const s = m.get(p.area) ?? { done: 0, forecast: 0, contract: 0 };
+    if (p.fy === fy) {
+      s.forecast++;
+      if (p.status === "完了") s.done++;
+    }
+    if (p.contractDate && fyOf(p.contractDate) === fy) s.contract++;
+    m.set(p.area, s);
+  }
+  return m;
+}
+
+// ───────── 工事種別 ─────────
+
+interface PlanLike { name: string; lines: { category: string; name: string; spec?: string[] }[] }
+
+export function workTypeOf(plan: PlanLike | undefined, estimateWorkType?: string): WorkType {
+  const text = (estimateWorkType ?? "") + " " + (plan?.name ?? "");
+  const lines = plan?.lines ?? [];
+  const has = (re: RegExp, cats?: string[]) => lines.some((l) => (!cats || cats.includes(l.category)) && re.test(l.name + (l.spec ?? []).join("")));
+  const cover = has(/カバー/) || /カバー/.test(text);
+  if (cover) return "屋根カバー工法";
+  if (has(/葺き?替/) || /葺き?替/.test(text)) return "屋根葺き替え";
+  const wall = has(/塗|クリヤー|クリアー/, ["外壁工事"]);
+  const roof = has(/塗|クリヤー|クリアー/, ["屋根工事"]);
+  if (wall && roof) return "外壁・屋根塗装";
+  if (wall) return "外壁塗装";
+  if (roof) return "屋根塗装";
+  if (/外壁/.test(text) && /屋根/.test(text)) return "外壁・屋根塗装";
+  if (/外壁/.test(text)) return "外壁塗装";
+  if (/屋根/.test(text)) return "屋根塗装";
+  if (has(/防水/) || /防水/.test(text)) return "防水工事";
+  if (has(/給湯|エコキュート|太陽光|蓄電池|ユニットバス|IH/) || /給湯|エコキュート|設備/.test(text)) return "設備・その他";
+  return "付帯・部分工事";
+}
+
+// ───────── 契約からの自動計上 ─────────
+
+export interface LinkContext {
+  cases: Case[];
+  contracts: Contract[];
+  estimates: Estimate[];
+  subOrders: SubOrder[];
+  properties: Property[];
+  customers: { id: string; name: string }[];
+  paints: Paint[];
+  settings: EstimateSettings;
+}
+
+/** 発注書の工種から、どのVに入れるか */
+export function vKeyOfOrder(o: Pick<SubOrder, "trades">): VKey {
+  if (o.trades.length && o.trades.every((t) => t === "足場")) return "scaffold";
+  if (o.trades.includes("塗装")) return "paint";
+  return "sub";
+}
+
+/** 契約1件から、MQ案件の自動の値を求める */
+export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRules): Omit<MqProject, "id" | "createdAt" | "updatedAt" | "manual"> {
+  const cs = ctx.cases.find((c) => c.id === ct.caseId);
+  const est = ctx.estimates.find((e) => e.id === ct.estimateId);
+  const plan = est?.plans.find((p) => p.id === ct.planId);
+  const prop = ctx.properties.find((p) => p.id === cs?.propertyId);
+  const cust = ctx.customers.find((c) => c.id === cs?.customerId);
+  const salesDate = ct.endDate || ct.startDate || ct.contractDate;
+  const p = man(ct.subtotal);
+
+  const v = newV();
+  const orders = ctx.subOrders.filter((o) => o.caseId === ct.caseId && o.status !== "取消" && (!o.contractId || o.contractId === ct.id));
+  for (const o of orders) v[vKeyOfOrder(o)] += subOrderTotals(o.lines, ctx.settings.taxRate).subtotal;
+  if (plan) {
+    const byId = new Map(ctx.paints.map((x) => [x.id, x]));
+    for (const m of materialsFromPlan(plan, ctx.paints)) v.material += m.orderCans * (byId.get(m.paintId)?.costPerCan ?? 0);
+  }
+  let provisional = false;
+  if (!orders.length && rules.provisionalFromEstimate && ct.cost !== null && ct.cost > 0) {
+    v.sub = Math.max(0, ct.cost - v.material);
+    provisional = true;
+  }
+  for (const k of ["scaffold", "paint", "sub", "material"] as const) v[k] = man(v[k]);
+  v.fee = r1((p * rules.feeRate) / 100);
+  v.fixRoy = r1(rules.fixRoy);
+  v.varRoy = r1((p * rules.varRoyRate) / 100);
+
+  const status: MqStatus = cs?.status === "完工" ? "完了" : cs?.status === "施工中" ? "施工中" : "契約済";
+  const name = `${cust?.name ?? cs?.title ?? "お客様"}様邸 ${workTypeOf(plan, est?.workType || cs?.title)}`.replace("様様", "様");
+  return {
+    fy: fyOf(salesDate),
+    name,
+    month: monthIndexOf(salesDate),
+    p,
+    v,
+    status,
+    area: areaFromAddress(prop?.address),
+    contractDate: ct.contractDate.slice(0, 7),
+    workType: workTypeOf(plan, est?.workType || cs?.title),
+    caseId: ct.caseId,
+    contractId: ct.id,
+    provisional,
+  };
+}
+
+/**
+ * 締結済みの契約をMQ案件に反映する（追加・更新・取消の削除）。
+ * 手で直した項目（manual）はそのまま残す。変更が無ければ同じ配列を返す。
+ */
+export function syncProjects(projects: MqProject[], ctx: LinkContext, rulesFor: (fy: number) => AutoRules, now: string, newId: () => string): { projects: MqProject[]; added: number; updated: number; removed: number } {
+  const live = ctx.contracts.filter((c) => c.status === "締結済");
+  const liveIds = new Set(live.map((c) => c.id));
+  let added = 0, updated = 0, removed = 0;
+  const out: MqProject[] = [];
+  const byContract = new Map(projects.filter((p) => p.contractId).map((p) => [p.contractId!, p]));
+  for (const p of projects) {
+    if (p.contractId && !liveIds.has(p.contractId)) {
+      // 契約が取消・削除された：手入力が無ければ外す
+      if (!p.manual || !Object.keys(p.manual).length) {
+        removed++;
+        continue;
+      }
+    }
+    out.push(p);
+  }
+  for (const ct of live) {
+    const cur = byContract.get(ct.id);
+    const fy0 = cur?.fy ?? fyOf(ct.endDate || ct.startDate || ct.contractDate);
+    const auto = deriveFromContract(ct, ctx, rulesFor(fy0));
+    if (!cur) {
+      out.push({ ...auto, id: newId(), createdAt: now, updatedAt: now });
+      added++;
+      continue;
+    }
+    const next = mergeAuto(cur, auto);
+    if (JSON.stringify(next) !== JSON.stringify(cur)) {
+      const i = out.findIndex((x) => x.id === cur.id);
+      if (i >= 0) out[i] = { ...next, updatedAt: now };
+      updated++;
+    }
+  }
+  if (!added && !updated && !removed) return { projects, added, updated, removed };
+  return { projects: out, added, updated, removed };
+}
+
+/** 自動の値を、手で直していない項目だけに当てる */
+export function mergeAuto(cur: MqProject, auto: ReturnType<typeof deriveFromContract>): MqProject {
+  const m = cur.manual ?? {};
+  const next: MqProject = { ...cur, v: { ...cur.v } };
+  const keep = <K extends keyof MqProject>(k: K & MqField) => {
+    if (!m[k]) (next as unknown as Record<string, unknown>)[k] = auto[k as keyof typeof auto];
+  };
+  keep("name");
+  keep("p");
+  keep("status");
+  keep("area");
+  keep("contractDate");
+  keep("workType");
+  if (!m.month && !m.fy) {
+    next.month = auto.month;
+    next.fy = auto.fy;
+  }
+  for (const k of VK) if (!m[k]) next.v[k] = auto.v[k];
+  next.provisional = auto.provisional && !m.sub ? true : undefined;
+  if (!next.provisional) delete next.provisional;
+  if (next.area === undefined) delete next.area;
+  return next;
+}
+
+/** 手入力した項目を記録して値を更新する */
+export function editProject(cur: MqProject, patch: Partial<Omit<MqProject, "v">> & { v?: Partial<VBreak> }, now: string): MqProject {
+  const next: MqProject = { ...cur, ...patch, v: { ...cur.v, ...(patch.v ?? {}) }, updatedAt: now };
+  if (cur.contractId) {
+    const manual = { ...(cur.manual ?? {}) };
+    for (const k of Object.keys(patch) as (keyof typeof patch)[]) {
+      if (k === "v") continue;
+      if (k === "memo") continue;
+      if (JSON.stringify(patch[k]) !== JSON.stringify(cur[k as keyof MqProject])) manual[k as MqField] = true;
+    }
+    for (const k of Object.keys(patch.v ?? {}) as VKey[]) if (patch.v![k] !== cur.v[k]) manual[k] = true;
+    next.manual = manual;
+    if (manual.sub || manual.paint || manual.scaffold) delete next.provisional;
+  }
+  return next;
+}
+
+// ───────── 前期実績を作る ─────────
+
+export function toPrev(c: Computed): PrevPeriod {
+  return { pq: r1(c.totalPQ), vq: r1(c.totalVQ), mq: r1(c.totalMQ), f: r1(c.totalF), g: r1(c.totalG), q: c.totalQ, avgP: r1(c.avgP) };
+}
+
+/** 販促計画を F3（広告費）に反映した月別固定費を返す */
+export function applyPromoToF3(mf: Record<number, FixedCosts>, promo: PromoPlan): Record<number, FixedCosts> {
+  const next: Record<number, FixedCosts> = {};
+  for (let i = 0; i < 12; i++) {
+    const base = structuredClone(mf[i] ?? defaultFixedCosts());
+    const item = promo.monthly[i] ?? defaultPromoItem();
+    for (const c of PROMO_CATS) if (c.f3) (base.f3 as unknown as Record<string, number>)[c.f3] = item[c.key] ?? 0;
+    next[i] = base;
+  }
+  return next;
+}

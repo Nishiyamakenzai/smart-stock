@@ -6,12 +6,14 @@ import { update, useAppState, useSaveStatus } from "@/lib/store/state";
 import { boot, signOut, syncNow, useSession, useSyncStatus } from "@/lib/store/cloud";
 import { BootError, LoginScreen, PendingScreen } from "./AuthScreen";
 import { ROLE_LABEL } from "@/lib/domain/types";
+import { can } from "@/lib/domain/permissions";
 import { cx } from "./ui";
 import { SoraAssistant } from "./SoraAssistant";
 
 const NAV = [
   { href: "/", label: "ホーム", icon: "⌂" },
   { href: "/dashboard", label: "ダッシュボード", icon: "▥" },
+  { href: "/mq", label: "経営管理", icon: "∑" },
   { href: "/follow", label: "追客ボード", icon: "☎" },
   { href: "/customers", label: "顧客管理", icon: "◉" },
   { href: "/surveys", label: "現地調査", icon: "✎" },
@@ -23,7 +25,7 @@ const NAV = [
   { href: "/settings", label: "設定", icon: "⚙" },
 ];
 
-const MOBILE_NAV = [NAV[0], NAV[2], NAV[3], NAV[6], NAV[1]];
+const MOBILE_NAV = [NAV[0], NAV[3], NAV[4], NAV[7], NAV[1]];
 
 function useTheme() {
   const [dark, setDark] = useState(false);
@@ -110,7 +112,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="mt-0.5 text-sm font-semibold">{state?.company.brandName ?? "プロタイムズ富士吉田店"}</div>
         </div>
         <nav className="flex-1 space-y-0.5 px-3">
-          {NAV.map((n) => (
+          {NAV.filter((n) => n.href !== "/mq" || can(state?.users.find((u) => u.id === state.currentUserId)?.role, "mq.view")).map((n) => (
             <Link
               key={n.href}
               href={n.href}

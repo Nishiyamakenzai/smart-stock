@@ -64,6 +64,8 @@ export async function createSeedState(): Promise<AppState> {
   addSalesSamples(base);
   const { SAMPLE_SUBCONTRACTORS } = await import("./seed-orders");
   base.subcontractors = structuredClone(SAMPLE_SUBCONTRACTORS);
+  const { addMqSamples } = await import("./seed-mq");
+  addMqSamples(base);
   return base;
 }
 
@@ -243,5 +245,7 @@ async function createBaseSeed(): Promise<AppState> {
     subcontractors: [],
     subOrders: [],
     siteSheets: [],
+    mqProjects: [],
+    mqBooks: [],
   };
 }
