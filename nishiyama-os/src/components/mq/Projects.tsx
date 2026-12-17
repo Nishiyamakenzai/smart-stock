@@ -1,20 +1,39 @@
 "use client";
 import Link from "next/link";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Field, Input, Modal, Select, Textarea, cx } from "@/components/ui";
-import { addMqProject, deleteMqProject, resetMqProject, saveMqProject } from "@/lib/store/actions-mq";
+import { createMqProjects, deleteMqProject, resetMqProject, saveMqProject } from "@/lib/store/actions-mq";
 import { todayIso } from "@/lib/util/id";
-import { areaName, fmt1, monthIndexOf, hintsProject, MQ_STATUSES, MS, r1, royaltyOf, type AutoRules, totalV, VK, VL, WORK_TYPES, YAMANASHI, type MqProject, type MqStatus, type Targets, type VBreak, type WorkType } from "@/lib/domain/mq";
+import { areaFromAddress, areaName, autoCosts, blankDraft, BULK_HEADER, fyLabel, parseMqBulk, type MqDraft, fmt1, monthIndexOf, hintsProject, MQ_STATUSES, MS, r1, royaltyOf, type AutoRules, totalV, VK, VL, WORK_TYPES, YAMANASHI, type MqProject, type MqStatus, type Targets, type VBreak, type WorkType } from "@/lib/domain/mq";
 import { Hints, Man, ManInput, STATUS_COLOR } from "./common";
 
-export function Projects({ fy, projects, targets, rules, focusMonth }: { fy: number; projects: MqProject[]; targets: Targets; rules: AutoRules; focusMonth?: number | null }) {
+type Src = "all" | "auto" | "manual";
+export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, onAddHandled }: { fy: number; projects: MqProject[]; targets: Targets; rules: AutoRules; focusMonth?: number | null; addSignal?: number; onAddHandled?: () => void }) {
   const [status, setStatus] = useState<MqStatus | "all">("all");
+  const [src, setSrc] = useState<Src>("all");
   const [q, setQ] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
+  const [draft, setDraft] = useState<MqDraft | null>(null);
+  const [bulk, setBulk] = useState(false);
+  const newDraft = () => setDraft(blankDraft(fy, focusMonth ?? (fy === fyOfToday() ? monthIndexOf(todayIso()) : 0), rules));
+  useEffect(() => {
+    if (!addSignal) return;
+    newDraft();
+    onAddHandled?.();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addSignal]);
+  const isManual = (p: MqProject) => !p.contractId;
   const list = useMemo(
-    () => projects.filter((p) => (status === "all" || p.status === status) && (!q || p.name.includes(q) || (areaName(p.area) ?? "").includes(q) || (p.workType ?? "").includes(q))),
-    [projects, status, q],
+    () =>
+      projects.filter(
+        (p) =>
+          (status === "all" || p.status === status) &&
+          (src === "all" || (src === "manual") === isManual(p)) &&
+          (!q || p.name.includes(q) || (areaName(p.area) ?? "").includes(q) || (p.workType ?? "").includes(q)),
+      ),
+    [projects, status, src, q],
   );
+  const manualCount = projects.filter(isManual).length;
   const byMonth = MS.map((_, i) => list.filter((p) => p.month === i));
   const editing = projects.find((p) => p.id === editId) ?? null;
 
@@ -33,11 +52,31 @@ export function Projects({ fy, projects, targets, rules, focusMonth }: { fy: num
             </button>
           ))}
         </div>
-        <Button variant="primary" className="ml-auto" onClick={() => setEditId(addMqProject(fy, focusMonth ?? monthIndexOf(todayIso())))}>
-          ＋ 案件を追加
-        </Button>
       </div>
-      <p className="text-xs text-muted">契約（締結済）になった案件は自動で入ります。金額は万円・税抜。発注書を作ると外注費（足場・塗装・その他外注）が自動で入り、手で直した項目はそのまま残ります。</p>
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface p-3">
+        <div className="flex gap-1">
+          {(
+            [
+              ["all", `すべて ${projects.length}`],
+              ["auto", `システム連動 ${projects.length - manualCount}`],
+              ["manual", `手入力 ${manualCount}`],
+            ] as [Src, string][]
+          ).map(([k, l]) => (
+            <button key={k} onClick={() => setSrc(k)} className={cx("h-9 rounded-full border px-3 text-sm", src === k ? "border-fg bg-fg text-bg" : "border-line text-muted")}>
+              {l}
+            </button>
+          ))}
+        </div>
+        <div className="ml-auto flex flex-wrap gap-2">
+          <Button onClick={() => setBulk(true)}>⇪ まとめて入力（Excel貼り付け）</Button>
+          <Button variant="primary" onClick={newDraft}>
+            ＋ 手入力で案件を追加
+          </Button>
+        </div>
+      </div>
+      <p className="text-xs text-muted">
+        NISHIYAMA OSで契約（締結済）になった案件は自動で入ります。それ以外の工事（他のシステムで見積した案件、過去の案件、紹介・下請けの工事など）は「手入力で案件を追加」か「まとめて入力」で入れてください。金額は万円・税抜。
+      </p>
 
       {byMonth.map((ps, i) =>
         ps.length === 0 ? null : (
@@ -59,7 +98,7 @@ export function Projects({ fy, projects, targets, rules, focusMonth }: { fy: num
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="truncate font-medium">{p.name || "（名前なし）"}</span>
-                          {p.contractId && <Badge tone="info">契約から自動</Badge>}
+                          {p.contractId ? <Badge tone="info">契約から自動</Badge> : <Badge>手入力</Badge>}
                           {p.provisional && <Badge tone="warn">仮計上</Badge>}
                         </div>
                         <div className="text-xs text-muted">
@@ -83,27 +122,50 @@ export function Projects({ fy, projects, targets, rules, focusMonth }: { fy: num
       )}
       {list.length === 0 && <p className="rounded-2xl border border-dashed border-line py-10 text-center text-sm text-muted">該当する案件がありません</p>}
       {editing && <ProjectEditor key={editing.id} p={editing} targets={targets} rules={rules} onClose={() => setEditId(null)} />}
+      {draft && <ProjectEditor key="new" p={{ ...draft, id: "", createdAt: "", updatedAt: "" }} isNew targets={targets} rules={rules} onClose={() => setDraft(null)} />}
+      {bulk && <BulkInput fy={fy} rules={rules} onClose={() => setBulk(false)} />}
     </div>
   );
 }
 
-function ProjectEditor({ p, targets, rules, onClose }: { p: MqProject; targets: Targets; rules: AutoRules; onClose: () => void }) {
+function fyOfToday() {
+  const t = todayIso();
+  const m = Number(t.slice(5, 7));
+  return m === 12 ? Number(t.slice(0, 4)) + 1 : Number(t.slice(0, 4));
+}
+
+function ProjectEditor({ p, targets, rules, onClose, isNew }: { p: MqProject; targets: Targets; rules: AutoRules; onClose: () => void; isNew?: boolean }) {
   const [d, setD] = useState<MqProject>(p);
-  // ロイヤリティを手で触っていなければ、売価・工事種別に合わせて自動で計算し直す
+  const [addr, setAddr] = useState("");
+  // ロイヤリティ・手数料を手で触っていなければ、売価・工事種別に合わせて自動で計算し直す
   const [royTouched, setRoyTouched] = useState(!!p.manual?.varRoy);
+  const [feeTouched, setFeeTouched] = useState(!isNew);
   const set = (patch: Partial<MqProject>) =>
     setD((x) => {
       const n = { ...x, ...patch };
-      if (!royTouched && ("p" in patch || "workType" in patch)) n.v = { ...n.v, varRoy: royaltyOf(n.p, n.workType, rules.varRoyRate) };
+      if ("p" in patch || "workType" in patch) {
+        const a = autoCosts(n.p, n.workType, rules);
+        n.v = { ...n.v, ...(royTouched ? {} : { varRoy: a.varRoy }), ...(feeTouched ? {} : { fee: a.fee }) };
+      }
       return n;
     });
   const setV = (k: keyof VBreak, v: number) => {
     if (k === "varRoy") setRoyTouched(true);
+    if (k === "fee") setFeeTouched(true);
     setD((x) => ({ ...x, v: { ...x.v, [k]: v } }));
   };
   const tv = totalV(d.v);
   const m = d.p - tv;
   const save = () => {
+    if (isNew) {
+      const { id: _i, createdAt: _c, updatedAt: _u, ...rest } = d;
+      void _i;
+      void _c;
+      void _u;
+      createMqProjects([{ ...rest, name: rest.name.trim(), v: Object.fromEntries(VK.map((k) => [k, r1(rest.v[k])])) as VBreak }]);
+      onClose();
+      return;
+    }
     const patch: Parameters<typeof saveMqProject>[1] = {};
     for (const k of ["name", "fy", "month", "p", "status", "area", "contractDate", "workType", "memo"] as const) {
       if (JSON.stringify(d[k]) !== JSON.stringify(p[k])) (patch as Record<string, unknown>)[k] = d[k];
@@ -120,10 +182,10 @@ function ProjectEditor({ p, targets, rules, onClose }: { p: MqProject; targets: 
       open
       wide
       onClose={onClose}
-      title={p.name ? "案件を編集" : "案件を追加"}
+      title={isNew ? "手入力で案件を追加" : "案件を編集"}
       footer={
         <>
-          <Button
+          {!isNew && <Button
             variant="ghost"
             className="mr-auto text-danger"
             onClick={() => {
@@ -134,10 +196,10 @@ function ProjectEditor({ p, targets, rules, onClose }: { p: MqProject; targets: 
             }}
           >
             削除
-          </Button>
+          </Button>}
           <Button onClick={onClose}>やめる</Button>
-          <Button variant="primary" onClick={save}>
-            保存
+          <Button variant="primary" onClick={save} disabled={isNew && !d.name.trim()}>
+            {isNew ? "追加する" : "保存"}
           </Button>
         </>
       }
@@ -168,6 +230,11 @@ function ProjectEditor({ p, targets, rules, onClose }: { p: MqProject; targets: 
               手で直した {manual}項目を自動の値に戻す
             </button>
           )}
+        </div>
+      )}
+      {isNew && (
+        <div className="mb-4 rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted">
+          NISHIYAMA OSの見積・契約に無い工事も入れられます。変動ロイヤリティと手数料は、売価と工事種別から自動で計算します（手で直すこともできます）。
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2">
@@ -209,7 +276,19 @@ function ProjectEditor({ p, targets, rules, onClose }: { p: MqProject; targets: 
             ))}
           </Select>
         </Field>
-        <Field label="エリア（市町村）">
+        <Field label="エリア（市町村）" hint={
+            <input
+              value={addr}
+              onChange={(e) => {
+                setAddr(e.target.value);
+                const a = areaFromAddress(e.target.value);
+                if (a) set({ area: a });
+              }}
+              placeholder="住所を入れると自動で選びます"
+              className="mt-1 h-8 w-full rounded-lg border border-line bg-surface px-2 text-xs"
+              aria-label="住所からエリア"
+            />
+          }>
           <Select value={d.area ?? ""} onChange={(e) => set({ area: e.target.value || undefined })}>
             <option value="">（未設定）</option>
             {YAMANASHI.map((a) => (
@@ -258,6 +337,109 @@ function ProjectEditor({ p, targets, rules, onClose }: { p: MqProject; targets: 
       <Field label="メモ" className="mt-4">
         <Textarea value={d.memo ?? ""} onChange={(e) => set({ memo: e.target.value })} className="min-h-16" />
       </Field>
+    </Modal>
+  );
+}
+
+const BULK_EXAMPLE = `${BULK_HEADER}
+2027-03\t架空 様邸 外壁・屋根塗装\t180\t18\t60\t0\t22\t3\t外壁・屋根塗装\t富士吉田市\t完了
+4月\t架空 様邸 エコキュート交換\t55\t0\t0\t30\t0\t0\t給湯器・電気設備\t都留市\t契約済`;
+
+function BulkInput({ fy, rules, onClose }: { fy: number; rules: AutoRules; onClose: () => void }) {
+  const [text, setText] = useState("");
+  const { rows, errors } = useMemo(() => parseMqBulk(text, fy, rules), [text, fy, rules]);
+  const sum = rows.reduce((a, r) => a + r.p, 0);
+  const msum = rows.reduce((a, r) => a + r.p - totalV(r.v), 0);
+  return (
+    <Modal
+      open
+      wide
+      onClose={onClose}
+      title="まとめて入力（Excel・スプレッドシートから貼り付け）"
+      footer={
+        <>
+          <Button onClick={onClose}>やめる</Button>
+          <Button
+            variant="primary"
+            disabled={!rows.length}
+            onClick={() => {
+              createMqProjects(rows);
+              onClose();
+            }}
+          >
+            {rows.length}件を追加する
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        <p className="text-muted">
+          Excelで表を選んでコピーし、下に貼り付けてください。1行目が見出しなら列の並びは自由です（見出しが無い場合は下の並び）。売上・原価は万円（1650000のように円で入れても万円に直します）。計上月は「2027-03」や「3月」。変動ロイヤリティ・手数料は自動で計算します。
+        </p>
+        <div className="overflow-x-auto rounded-xl bg-surface-2 px-3 py-2 text-xs whitespace-nowrap text-muted">{BULK_HEADER.split("\t").join(" ｜ ")}</div>
+        <div className="flex gap-2">
+          <Button size="sm" variant="ghost" onClick={() => setText(BULK_EXAMPLE)}>
+            例を入れてみる
+          </Button>
+          <Button size="sm" variant="ghost" onClick={() => void navigator.clipboard?.writeText(BULK_HEADER)}>
+            見出し行をコピー
+          </Button>
+        </div>
+        <Textarea value={text} onChange={(e) => setText(e.target.value)} rows={7} placeholder="ここに貼り付け" className="font-mono text-xs" aria-label="貼り付け欄" />
+        {errors.length > 0 && (
+          <ul className="rounded-xl border border-warn/30 bg-warn/10 px-3 py-2 text-xs text-warn">
+            {errors.map((e) => (
+              <li key={e}>⚠ {e}（この行は追加しません）</li>
+            ))}
+          </ul>
+        )}
+        {rows.length > 0 && (
+          <div className="overflow-x-auto rounded-xl border border-line">
+            <table className="w-full text-xs">
+              <thead className="bg-surface-2 text-muted">
+                <tr>
+                  <th className="px-2 py-1.5 text-left">計上月</th>
+                  <th className="px-2 py-1.5 text-left">案件名</th>
+                  <th className="px-2 py-1.5 text-left">工事種別</th>
+                  <th className="px-2 py-1.5 text-left">エリア</th>
+                  <th className="px-2 py-1.5 text-right">P</th>
+                  <th className="px-2 py-1.5 text-right">V</th>
+                  <th className="px-2 py-1.5 text-right">うちロイ</th>
+                  <th className="px-2 py-1.5 text-right">M 粗利</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r, i) => (
+                  <tr key={i} className="border-t border-line">
+                    <td className="px-2 py-1.5 whitespace-nowrap">
+                      {r.fy !== fy && <span className="text-warn">{fyLabel(r.fy)} </span>}
+                      {MS[r.month]}
+                    </td>
+                    <td className="px-2 py-1.5">{r.name}</td>
+                    <td className="px-2 py-1.5 whitespace-nowrap">{r.workType ?? "―"}</td>
+                    <td className="px-2 py-1.5 whitespace-nowrap">{areaName(r.area) ?? "―"}</td>
+                    <td className="num px-2 py-1.5 text-right">{fmt1(r.p)}</td>
+                    <td className="num px-2 py-1.5 text-right">{fmt1(totalV(r.v))}</td>
+                    <td className="num px-2 py-1.5 text-right">{fmt1(r.v.varRoy)}</td>
+                    <td className="num px-2 py-1.5 text-right font-semibold">{fmt1(r.p - totalV(r.v))}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot className="border-t border-line bg-surface-2 font-semibold">
+                <tr>
+                  <td className="px-2 py-1.5" colSpan={4}>
+                    合計 {rows.length}件
+                  </td>
+                  <td className="num px-2 py-1.5 text-right">{fmt1(sum)}</td>
+                  <td />
+                  <td />
+                  <td className="num px-2 py-1.5 text-right">{fmt1(msum)}</td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        )}
+      </div>
     </Modal>
   );
 }

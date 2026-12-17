@@ -16,6 +16,7 @@ import {
   editProject,
   newBook,
   newV,
+  type MqDraft,
   syncProjects,
   toPrev,
   type LinkContext,
@@ -131,6 +132,14 @@ export function addMqProject(fy: number, month: number): string {
   const p: MqProject = { id, fy, name: "", month, p: 0, v: newV(), status: "見積中", createdAt: t, updatedAt: t };
   update((d) => void d.mqProjects.unshift(p), { action: "経営管理の案件を追加", entity: "mqProject", entityId: id });
   return id;
+}
+
+/** 手入力の案件を登録（システムの見積・契約に無い工事も入れられる） */
+export function createMqProjects(drafts: MqDraft[]): string[] {
+  const t = nowIso();
+  const ps: MqProject[] = drafts.map((d) => ({ ...d, id: uid("mq"), createdAt: t, updatedAt: t }));
+  update((d) => void d.mqProjects.unshift(...ps), { action: "経営管理に手入力で案件を追加", entity: "mqProject", detail: ps.length === 1 ? ps[0].name : `${ps.length}件` });
+  return ps.map((p) => p.id);
 }
 
 export function saveMqProject(id: string, patch: Parameters<typeof editProject>[1]) {

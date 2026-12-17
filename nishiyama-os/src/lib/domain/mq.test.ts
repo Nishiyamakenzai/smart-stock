@@ -15,6 +15,7 @@ import {
   royaltyOf,
   shareStats,
   syncProjects,
+  parseMqBulk,
   toPrev,
   totalF,
   vKeyOfOrder,
@@ -290,5 +291,25 @@ describe("契約からの自動計上", () => {
     const r = syncProjects(first, ctx({ contracts: [{ ...ct, status: "取消" }] }), () => rules, T, id);
     expect(r.removed).toBe(1);
     expect(r.projects).toHaveLength(0);
+  });
+});
+
+describe("手入力（まとめて貼り付け）", () => {
+  const rules = { ...DEFAULT_RULES };
+  it("見出し付きのExcel貼り付けを読み、ロイヤリティは外装だけ自動", () => {
+    const text = "計上月\t案件名\t売上\t足場代\t材料代\t工事種別\tエリア\n2027-03\t架空 A様邸\t180\t18\t22\t外壁・屋根塗装\t富士吉田市\n4月\t架空 B様邸 給湯器\t550,000\t\t\t給湯器・電気設備\t山梨県都留市サンプル1";
+    const { rows, errors } = parseMqBulk(text, 2027, rules);
+    expect(errors).toEqual([]);
+    expect(rows).toHaveLength(2);
+    expect(rows[0]).toMatchObject({ fy: 2027, month: 3, name: "架空 A様邸", p: 180, workType: "外壁・屋根塗装", area: "fujiyoshida", status: "完了" });
+    expect(rows[0].v).toMatchObject({ scaffold: 18, material: 22, varRoy: 2.2 });
+    expect(rows[1]).toMatchObject({ month: 4, p: 55, area: "tsuru" });
+    expect(rows[1].v.varRoy).toBe(0);
+  });
+  it("見出しが無ければ決まった並び、読めない行はエラー", () => {
+    const { rows, errors } = parseMqBulk("2026-12\t架空 C様邸\t100\n\t名前なし\t10\nあ\t架空 D\t10", 2027, rules);
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ fy: 2027, month: 0, p: 100 });
+    expect(errors).toHaveLength(2);
   });
 });

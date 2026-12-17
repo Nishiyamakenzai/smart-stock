@@ -630,3 +630,109 @@ export function applyPromoToF3(mf: Record<number, FixedCosts>, promo: PromoPlan)
   }
   return next;
 }
+
+// ───────── 手入力（まとめて貼り付け） ─────────
+
+export type MqDraft = Omit<MqProject, "id" | "createdAt" | "updatedAt">;
+
+/** 手入力の新しい案件（システムの見積・契約と関係ないもの） */
+export function blankDraft(fy: number, month: number, rules: AutoRules): MqDraft {
+  return { fy, name: "", month, p: 0, v: { ...newV(), fixRoy: rules.fixRoy }, status: "完了" };
+}
+
+/** 売価・工事種別から自動で決まる原価（手数料・ロイヤリティ） */
+export function autoCosts(p: number, wt: WorkType | undefined, rules: AutoRules): Pick<VBreak, "fee" | "varRoy" | "fixRoy"> {
+  return { fee: r1((p * rules.feeRate) / 100), varRoy: royaltyOf(p, wt, rules.varRoyRate), fixRoy: rules.fixRoy };
+}
+
+const BULK_COLS: { key: string; labels: RegExp }[] = [
+  { key: "month", labels: /計上|月|完工/ },
+  { key: "name", labels: /案件|お客様|顧客|名/ },
+  { key: "p", labels: /売上|売価|金額|P/ },
+  { key: "scaffold", labels: /足場/ },
+  { key: "paint", labels: /塗装/ },
+  { key: "sub", labels: /外注/ },
+  { key: "material", labels: /材料/ },
+  { key: "other", labels: /その他|諸経費|経費/ },
+  { key: "workType", labels: /種別|工事内容|工種/ },
+  { key: "area", labels: /エリア|地域|住所|市町村/ },
+  { key: "status", labels: /状況|ステータス/ },
+];
+export const BULK_HEADER = "計上月\t案件名\t売上(万円・税抜)\t足場代\t塗装工事\tその他外注\t材料代\tその他\t工事種別\tエリア・住所\t状況";
+
+const num = (s: string | undefined) => {
+  if (!s) return 0;
+  const t = s.replace(/[,，円¥￥\s]/g, "").replace(/[０-９．]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  const man = t.endsWith("万");
+  const n = Number(man ? t.slice(0, -1) : t);
+  if (!Number.isFinite(n)) return NaN;
+  // 1万円単位で入れていなければ（例 1650000）、万円に直す
+  return r1(!man && Math.abs(n) >= 10000 ? n / 10000 : n);
+};
+
+/** 「2027-03」「3月」「3」などを期・月に。分からなければ null */
+function parseMonth(s: string, fy: number): { fy: number; month: number } | null {
+  const t = s.trim().replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0));
+  const ym = t.match(/^(\d{4})[-/年.](\d{1,2})/);
+  if (ym) {
+    const iso = `${ym[1]}-${ym[2].padStart(2, "0")}`;
+    return { fy: fyOf(iso), month: monthIndexOf(iso) };
+  }
+  const m = t.match(/^(\d{1,2})月?$/);
+  if (m) {
+    const mm = Number(m[1]);
+    if (mm >= 1 && mm <= 12) return { fy, month: mm === 12 ? 0 : mm };
+  }
+  return null;
+}
+
+/**
+ * Excel・スプレッドシートからコピーした表（タブ区切り）や、カンマ区切りを読み取る。
+ * 1行目が見出しなら列を見出しで判断し、無ければ BULK_HEADER の並びとみなす。
+ */
+export function parseMqBulk(text: string, fy: number, rules: AutoRules): { rows: MqDraft[]; errors: string[] } {
+  const lines = text.split(/\r?\n/).filter((l) => l.trim());
+  if (!lines.length) return { rows: [], errors: [] };
+  const split = (l: string) => (l.includes("\t") ? l.split("\t") : l.split(/[,，]/)).map((x) => x.trim());
+  let order = BULK_COLS.map((c) => c.key);
+  const head = split(lines[0]);
+  const isHead = head.some((h) => /案件|売上|計上|お客様/.test(h)) && !head.some((h) => parseMonth(h, fy));
+  if (isHead) {
+    const used = new Set<string>();
+    order = head.map((h) => {
+      const c = BULK_COLS.find((x) => !used.has(x.key) && x.labels.test(h));
+      if (c) used.add(c.key);
+      return c?.key ?? "";
+    });
+  }
+  const rows: MqDraft[] = [];
+  const errors: string[] = [];
+  lines.slice(isHead ? 1 : 0).forEach((l, i) => {
+    const cells = split(l);
+    const get = (k: string) => {
+      const j = order.indexOf(k);
+      return j >= 0 ? cells[j] : undefined;
+    };
+    const lineNo = i + (isHead ? 2 : 1);
+    const name = get("name") ?? "";
+    const when = parseMonth(get("month") ?? "", fy);
+    const p = num(get("p"));
+    if (!name) return void errors.push(`${lineNo}行目：案件名がありません`);
+    if (!when) return void errors.push(`${lineNo}行目：計上月が読めません（例 2027-03 / 3月）`);
+    if (Number.isNaN(p)) return void errors.push(`${lineNo}行目：売上が数字ではありません`);
+    const wtRaw = get("workType") ?? "";
+    const workType = (WORK_TYPES as readonly string[]).includes(wtRaw) ? (wtRaw as WorkType) : wtRaw ? workTypeOf(undefined, wtRaw) : undefined;
+    const areaRaw = get("area") ?? "";
+    const area = YAMANASHI.find((a) => a.id === areaRaw || a.name === areaRaw)?.id ?? areaFromAddress(areaRaw);
+    const stRaw = get("status") ?? "";
+    const status = (MQ_STATUSES as readonly string[]).includes(stRaw) ? (stRaw as MqStatus) : "完了";
+    const v = newV();
+    for (const k of ["scaffold", "paint", "sub", "material", "other"] as const) {
+      const n = num(get(k));
+      v[k] = Number.isNaN(n) ? 0 : n;
+    }
+    Object.assign(v, autoCosts(p, workType, rules));
+    rows.push({ fy: when.fy, month: when.month, name, p, v, status, workType, area });
+  });
+  return { rows, errors };
+}

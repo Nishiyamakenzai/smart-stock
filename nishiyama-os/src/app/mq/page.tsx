@@ -44,6 +44,7 @@ export default function MqPage() {
   const [fy, setFy] = useState(curFy);
   const [tab, setTab] = useState<Tab>("dash");
   const [month, setMonth] = useState<number | null>(null);
+  const [addSignal, setAddSignal] = useState(0);
 
   useEffect(() => {
     const t = new URLSearchParams(window.location.search).get("tab") as Tab | null;
@@ -99,6 +100,17 @@ export default function MqPage() {
             </select>
             <Button size="sm" variant="ghost" onClick={() => setFy(fy + 1)} aria-label="次の期">
               ›
+            </Button>
+            <Button
+              size="sm"
+              variant="primary"
+              className="whitespace-nowrap"
+              onClick={() => {
+                setTab("proj");
+                setAddSignal((n) => n + 1);
+              }}
+            >
+              ＋ 手入力
             </Button>
             <Button size="sm" className="whitespace-nowrap" onClick={() => downloadMqExcel(book, s.mqProjects)}>
               Excel
@@ -165,7 +177,7 @@ export default function MqPage() {
           onGo={(t) => setTab(t)}
         />
       )}
-      {tab === "proj" && <Projects fy={fy} projects={projects} targets={book.targets} rules={book.rules} focusMonth={month} />}
+      {tab === "proj" && <Projects fy={fy} projects={projects} targets={book.targets} rules={book.rules} focusMonth={month} addSignal={addSignal} onAddHandled={() => setAddSignal(0)} />}
       {tab === "month" && <Monthly c={c} book={book} projects={projects} month={month} setMonth={setMonth} />}
       {tab === "analysis" && <Analysis c={c} targets={book.targets} projects={projects} />}
       {tab === "fixed" && <Fixed book={book} />}
