@@ -46,10 +46,11 @@ export const MATCH_RULES: Record<MatchRule, { label: string; test: (n: string, l
   wash: { label: "高圧洗浄（外壁・屋根）", test: (n) => has(n, /洗浄/) },
   "wall-prep": { label: "外壁 養生・下地処理", test: (n, l) => l.category !== "屋根工事" && ((has(n, /養生/) && !has(n, /シート/)) || has(n, /下地/)) },
   "wall-paint": { label: "外壁 塗装（施工費）", test: (n, l) => (l.category === "外壁工事" && has(n, /施工費|塗装|塗り|手間/)) || has(n, /外壁.*塗/) },
-  "roof-paint": { label: "屋根 塗装（施工費）", test: (n, l) => (l.category === "屋根工事" && has(n, /施工費|塗装|塗り|手間|ケレン/)) || has(n, /屋根.*塗/) },
+  "roof-prep": { label: "屋根 下地処理（ケレン・目荒らし）", test: (n, l) => l.category === "屋根工事" && has(n, /ケレン|目荒|下地/) && !has(n, /洗浄/) },
+  "roof-paint": { label: "屋根 塗装（施工費）", test: (n, l) => (l.category === "屋根工事" && has(n, /施工費|塗装|塗り|手間/) && !has(n, /洗浄|ケレン|目荒/)) || has(n, /屋根.*塗/) },
   accessory: {
     label: "付帯部（軒天・樋・破風・水切など）",
-    test: (n, l) => !has(n, /基礎/) && (l.category === "付帯塗装工事" || has(n, /軒天|樋|破風|鼻隠|水切|シャッター|雨戸|戸袋|庇|幕板|霧除|ダクト|配管|笠木|胴差/)),
+    test: (n, l) => !has(n, /基礎|防水|トップコート/) && (l.category === "付帯塗装工事" || has(n, /軒天|樋|破風|鼻隠|水切|シャッター|雨戸|戸袋|庇|幕板|霧除|ダクト|配管|笠木|胴差/)),
   },
   foundation: { label: "基礎塗装", test: (n) => has(n, /基礎/) },
   waterproof: { label: "防水", test: (n, l) => l.category === "防水工事" || has(n, /防水|ウレタン|FRP|トップコート/) },
@@ -67,6 +68,7 @@ export function guessRule(name: string): MatchRule {
   if (has(n, /シーリング|コーキング/) && has(n, /増|打増/)) return "sealing-overlay";
   if (has(n, /シーリング|コーキング/)) return "sealing-replace";
   if (has(n, /洗浄/)) return "wash";
+  if (has(n, /屋根/) && has(n, /下地|目荒|ケレン/)) return "roof-prep";
   if (has(n, /下地|養生/) && !has(n, /シート/)) return "wall-prep";
   if (has(n, /基礎/)) return "foundation";
   if (has(n, /付帯/)) return "accessory";
@@ -79,10 +81,21 @@ export function guessRule(name: string): MatchRule {
   return "keywords";
 }
 
+/** 塗装の回数（見積の「ローラー4回塗り」「3回塗り」など）。書いていなければ標準の3回 */
+export function coatsOf(line: Pick<LineLike, "name" | "spec">): number {
+  const t = normalizeJa(`${line.name} ${line.spec.join(" ")}`).replace(/二回/g, "2回").replace(/三回/g, "3回").replace(/四回/g, "4回");
+  const m = t.match(/(\d)\s*回\s*塗/);
+  if (m) return Number(m[1]);
+  if (/下塗り?\s*[→>＞・]\s*中塗り?\s*[→>＞・]\s*上塗/.test(t)) return 3;
+  return 3;
+}
+
 function matches(item: VendorPriceItem, line: LineLike): boolean {
   const n = normalizeJa(line.name);
   if (item.rule === "keywords") return item.keywords.some((k) => k.trim() && n.includes(normalizeJa(k)));
-  return MATCH_RULES[item.rule].test(n, line);
+  if (!MATCH_RULES[item.rule].test(n, line)) return false;
+  if (item.coats && (item.rule === "wall-paint" || item.rule === "roof-paint")) return coatsOf(line) === item.coats;
+  return true;
 }
 
 const sameUnit = (a: string, b: string) => {
@@ -269,18 +282,41 @@ export function nextSubOrderNumber(issueDate: string, existing: string[]): strin
 }
 
 /** 新しい業者の単価表の初期値（塗装業者向けのひな形。単価は0にしておき、業者ごとに入れる） */
+/**
+ * 塗装業者の単価表のひな形（単価は0。業者ごとに入れる）
+ * 上から順に見積の行を拾うので、細かい項目（グラインダー・タスペーサー・雨戸）を先に置く
+ */
 export function painterTemplate(uid: (p: string) => string): VendorPriceItem[] {
-  const t = (name: string, rule: MatchRule, unit: string, mode: "sum" | "lump" = "sum"): VendorPriceItem => ({ id: uid("vp"), name, rule, keywords: [], unit, unitPrice: 0, mode });
+  const t = (name: string, rule: MatchRule, unit: string, o: { mode?: "sum" | "lump"; keywords?: string[]; coats?: 2 | 3 | 4 } = {}): VendorPriceItem => ({
+    id: uid("vp"),
+    name,
+    rule,
+    keywords: o.keywords ?? [],
+    unit,
+    unitPrice: 0,
+    mode: o.mode ?? "sum",
+    ...(o.coats ? { coats: o.coats } : {}),
+  });
   return [
     t("シーリング打替（目地部撤去打替）", "sealing-replace", "m"),
     t("シーリング打増（コーナー/サッシ廻り）", "sealing-overlay", "m"),
+    t("シリコン処理", "keywords", "m", { keywords: ["シリコン処理"] }),
     t("高圧洗浄（屋根/外壁）", "wash", "㎡"),
     t("外壁下地処理（養生含む）", "wall-prep", "㎡"),
-    t("外壁塗装（下塗り→中塗り→上塗り）", "wall-paint", "㎡"),
-    t("屋根塗装（下塗り→中塗り→上塗り）", "roof-paint", "㎡"),
-    t("付帯部一式（軒天/樋/破風/水切/シャッターボックス/庇など）", "accessory", "式", "lump"),
-    t("基礎塗装工事一式", "foundation", "式", "lump"),
-    t("諸経費（現場管理費・廃材処分費・運搬費）", "always", "式", "lump"),
+    t("屋根下地処理（グラインダー）", "keywords", "㎡", { keywords: ["グラインダー"] }),
+    t("タスペーサー挿入", "keywords", "㎡", { keywords: ["タスペーサー"] }),
+    t("屋根下地処理（目荒らし）", "roof-prep", "㎡"),
+    t("外壁塗装（2回塗り）", "wall-paint", "㎡", { coats: 2 }),
+    t("外壁塗装（下塗り→中塗り→上塗り）", "wall-paint", "㎡", { coats: 3 }),
+    t("外壁塗装（4回塗り）", "wall-paint", "㎡", { coats: 4 }),
+    t("屋根塗装（2回塗り）", "roof-paint", "㎡", { coats: 2 }),
+    t("屋根塗装（下塗り→中塗り→上塗り）", "roof-paint", "㎡", { coats: 3 }),
+    t("屋根塗装（4回塗り）", "roof-paint", "㎡", { coats: 4 }),
+    t("雨戸・戸袋", "keywords", "枚", { keywords: ["雨戸", "戸袋"] }),
+    t("ベランダ防水一式", "waterproof", "式", { mode: "lump" }),
+    t("基礎塗装工事一式", "foundation", "式", { mode: "lump" }),
+    t("付帯部一式（軒天/樋/破風/水切/シャッターボックス/庇など）", "accessory", "式", { mode: "lump" }),
+    t("諸経費（現場管理費・廃材処分費・運搬費）", "always", "式", { mode: "lump" }),
   ];
 }
 

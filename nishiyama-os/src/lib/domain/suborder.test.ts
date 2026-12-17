@@ -179,3 +179,33 @@ describe("現場シートのプラン変更", () => {
     expect(changed.paints.find((p) => p.part === "屋根 中・上塗り")?.product).toBe("");
   });
 });
+
+describe("塗り回数ごとの単価", () => {
+  const vendor = {
+    ...SAMPLE_SUBCONTRACTORS[0],
+    priceList: [
+      { id: "a", name: "外壁塗装（2回塗り）", rule: "wall-paint" as const, keywords: [], unit: "㎡", unitPrice: 700, mode: "sum" as const, coats: 2 as const },
+      { id: "b", name: "外壁塗装（3回塗り）", rule: "wall-paint" as const, keywords: [], unit: "㎡", unitPrice: 1050, mode: "sum" as const, coats: 3 as const },
+      { id: "c", name: "外壁塗装（4回塗り）", rule: "wall-paint" as const, keywords: [], unit: "㎡", unitPrice: 1350, mode: "sum" as const, coats: 4 as const },
+      { id: "d", name: "屋根下地処理（目荒らし）", rule: "roof-prep" as const, keywords: [], unit: "㎡", unitPrice: 100, mode: "sum" as const },
+      { id: "e", name: "屋根塗装（2回塗り）", rule: "roof-paint" as const, keywords: [], unit: "㎡", unitPrice: 700, mode: "sum" as const, coats: 2 as const },
+    ],
+  };
+  const mk = (lines: EstimateLine[]): EstimatePlan => ({ ...plan, lines });
+  it("見積の「ローラー4回塗り」で4回の単価を使う", () => {
+    const p = mk([L("外壁工事", "施工費", 100, "㎡", 2400, ["ローラー4回塗り"]), L("屋根工事", "ケレン作業", 50, "㎡", 350), L("屋根工事", "施工費", 50, "㎡", 1600, ["ローラー2回塗り"])]);
+    const r = buildDrafts(p, { lineTrade: Object.fromEntries(p.lines.map((l) => [l.id, "塗装"])), tradeVendor: { 塗装: vendor.id } }, [vendor]);
+    expect(r.drafts[0].lines.map((l) => [l.name, l.qty, l.unitPrice])).toEqual([
+      ["外壁塗装（4回塗り）", 100, 1350],
+      ["屋根下地処理（目荒らし）", 50, 100],
+      ["屋根塗装（2回塗り）", 50, 700],
+    ]);
+    // 屋根を塗るので「洗浄のみ」の注意は付かない
+    expect(r.drafts[0].notes.some((x) => x.includes("洗浄のみ"))).toBe(false);
+  });
+  it("回数の書いていない見積は3回塗り", () => {
+    const p = mk([L("外壁工事", "施工費", 80, "㎡", 2400)]);
+    const r = buildDrafts(p, { lineTrade: { [p.lines[0].id]: "塗装" }, tradeVendor: { 塗装: vendor.id } }, [vendor]);
+    expect(r.drafts[0].lines[0].unitPrice).toBe(1050);
+  });
+});

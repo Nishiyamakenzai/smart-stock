@@ -653,6 +653,7 @@ export type MatchRule =
   | "wash"
   | "wall-prep"
   | "wall-paint"
+  | "roof-prep"
   | "roof-paint"
   | "accessory"
   | "foundation"
@@ -675,6 +676,8 @@ export interface VendorPriceItem {
   unitPrice: number;
   /** sum = 拾った行の数量を合計 ／ lump = 1式（金額固定） */
   mode: "sum" | "lump";
+  /** 外壁・屋根の塗装：何回塗りの単価か（見積の「ローラー4回塗り」等で選ぶ。未設定ならどの回数にも使う） */
+  coats?: 2 | 3 | 4;
 }
 
 export interface Subcontractor {

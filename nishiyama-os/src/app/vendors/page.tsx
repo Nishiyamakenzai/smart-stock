@@ -8,7 +8,7 @@ import { readDocumentFile } from "@/lib/client/read-document";
 import { useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useMe } from "@/lib/store/selectors";
-import { addSubcontractor, moveSubcontractor, patchSubcontractor } from "@/lib/store/actions-orders";
+import { addSubcontractor, importSubcontractors, moveSubcontractor, patchSubcontractor, type VendorFileEntry } from "@/lib/store/actions-orders";
 import { DEFAULT_ORDER_NOTES, MATCH_RULES, guessRule, painterTemplate, scaffoldTemplate } from "@/lib/domain/suborder";
 import type { ImportedDoc } from "@/lib/domain/doc-import";
 import { TRADES, type MatchRule, type Subcontractor, type Trade } from "@/lib/domain/types";
@@ -24,19 +24,43 @@ export default function VendorsPage() {
   const v = list.find((x) => x.id === sel);
   if (!can("order.view")) return <Empty title="協力業者を見る権限がありません">施工管理・店長・管理者が使えます。</Empty>;
 
-  const add = (kind: "painter" | "scaffold" | "blank") => {
-    const name = prompt("業者名を入力してください");
+  const add = (kind: "painter" | "scaffold" | "blank", from?: Subcontractor) => {
+    const name = prompt(from ? `「${from.name}」の単価表をコピーして、新しい業者をつくります。業者名を入力してください` : "業者名を入力してください");
     if (!name) return;
+    // 塗装業者は、登録済みの塗装業者の単価表をひな形にする（あとで単価だけ直せばよい）
+    const base = from ?? (kind === "painter" ? list.find((x) => x.active && x.trades.includes("塗装") && x.priceList.some((p) => p.unitPrice > 0)) : undefined);
     const id = addSubcontractor({
       name,
-      trades: kind === "painter" ? ["塗装", "シーリング"] : kind === "scaffold" ? ["足場"] : [],
-      paymentTerms: "月末締め　翌月末払い",
-      rate: 0,
-      priceList: kind === "painter" ? painterTemplate(uid) : kind === "scaffold" ? scaffoldTemplate(uid) : [],
-      standardNotes: kind === "scaffold" ? [] : [...DEFAULT_ORDER_NOTES],
+      trades: base ? [...base.trades] : kind === "painter" ? ["塗装", "シーリング", "防水"] : kind === "scaffold" ? ["足場"] : [],
+      paymentTerms: base?.paymentTerms ?? "月末締め　翌月末払い",
+      rate: base?.rate ?? 0,
+      priceList: base ? base.priceList.map((p) => ({ ...p, id: uid("vp"), keywords: [...p.keywords] })) : kind === "painter" ? painterTemplate(uid) : kind === "scaffold" ? scaffoldTemplate(uid) : [],
+      standardNotes: base ? [...base.standardNotes] : kind === "scaffold" ? [] : [...DEFAULT_ORDER_NOTES],
       active: true,
     });
     setSel(id);
+    if (base && !from) alert(`「${base.name}」の単価表をひな形にしました。単価が違うところだけ直してください。`);
+  };
+
+  const exportFile = () => {
+    const data = { kind: "nishiyama-os/vendors", version: 1, exportedAt: new Date().toISOString(), vendors: list.map(({ id: _id, ...v }) => v) };
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: "application/json" }));
+    a.download = `協力業者_単価表_${new Date().toISOString().slice(0, 10)}.json`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+  const importFile = async (f: File) => {
+    try {
+      const j = JSON.parse(await f.text()) as { kind?: string; vendors?: VendorFileEntry[] };
+      if (j.kind !== "nishiyama-os/vendors" || !Array.isArray(j.vendors)) throw new Error("協力業者のファイルではありません");
+      const names = j.vendors.map((v) => v.name).join("、");
+      if (!confirm(`${j.vendors.length}社（${names}）を登録します。同じ名前の業者は単価表・注意事項・支払条件を置き換えます。よろしいですか？`)) return;
+      const r = importSubcontractors(j.vendors);
+      alert(`登録しました（新規 ${r.added}社・更新 ${r.updated}社）`);
+    } catch (e) {
+      alert(`読み込めませんでした：${e instanceof Error ? e.message : String(e)}`);
+    }
   };
 
   return (
@@ -72,16 +96,31 @@ export default function VendorsPage() {
             <Button className="w-full" variant="ghost" onClick={() => add("blank")}>
               ＋ その他の業者
             </Button>
-            <p className="text-xs text-muted">並び順が上の業者が、その工種の標準の発注先になります。</p>
+            <p className="text-xs text-muted">並び順が上の業者が、その工種の標準の発注先になります。発注書をつくる画面で、業者は毎回選び直せます。</p>
+            <div className="flex gap-2 border-t border-line pt-3">
+              <label className="inline-flex h-9 flex-1 cursor-pointer items-center justify-center rounded-xl border border-line px-2 text-xs hover:bg-surface-2">
+                ファイルから登録
+                <input type="file" accept="application/json,.json" className="hidden" onChange={(e) => {
+                    const input = e.target;
+                    const f = input.files?.[0];
+                    // 同じファイルをもう一度選べるように、読み終わってから空にする
+                    if (f) void importFile(f).finally(() => (input.value = ""));
+                  }}
+                />
+              </label>
+              <Button size="sm" variant="ghost" className="flex-1 text-xs" disabled={!list.length} onClick={exportFile}>
+                ファイルに保存
+              </Button>
+            </div>
           </div>
         </Card>
-        {v ? <VendorEditor key={v.id} v={v} /> : <Empty title="業者を追加してください">過去の発注書PDFを読み込むと、単価表が自動でできます。</Empty>}
+        {v ? <VendorEditor key={v.id} v={v} onCopy={() => add("blank", v)} /> : <Empty title="業者を追加してください">過去の発注書PDFを読み込むと、単価表が自動でできます。</Empty>}
       </div>
     </div>
   );
 }
 
-function VendorEditor({ v }: { v: Subcontractor }) {
+function VendorEditor({ v, onCopy }: { v: Subcontractor; onCopy: () => void }) {
   const set = (fn: (x: Subcontractor) => void, audit?: string) => patchSubcontractor(v.id, fn, audit);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ tone: "ok" | "danger"; text: string } | null>(null);
@@ -119,7 +158,7 @@ function VendorEditor({ v }: { v: Subcontractor }) {
 
   return (
     <div className="space-y-4">
-      <Card title="基本情報" action={<Toggle checked={v.active} onChange={(x) => set((y) => void (y.active = x), x ? "業者を有効化" : "業者を無効化")} label={v.active ? "使用中" : "使用停止"} />}>
+      <Card title="基本情報" action={<div className="flex items-center gap-3"><Button size="sm" variant="ghost" onClick={onCopy}>この業者をコピーして新規</Button><Toggle checked={v.active} onChange={(x) => set((y) => void (y.active = x), x ? "業者を有効化" : "業者を無効化")} label={v.active ? "使用中" : "使用停止"} /></div>}>
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label="業者名（発注書の宛名）">
             <Input value={v.name} onChange={(e) => set((x) => void (x.name = e.target.value))} />
@@ -195,6 +234,14 @@ function VendorEditor({ v }: { v: Subcontractor }) {
                         </option>
                       ))}
                     </Select>
+                    {(p.rule === "wall-paint" || p.rule === "roof-paint") && (
+                      <Select className="mt-1 h-9 text-sm" value={String(p.coats ?? "")} onChange={(e) => set((x) => void (x.priceList[i].coats = e.target.value ? (Number(e.target.value) as 2 | 3 | 4) : undefined))}>
+                        <option value="">何回塗りでも</option>
+                        <option value="2">2回塗りのとき</option>
+                        <option value="3">3回塗り（標準）のとき</option>
+                        <option value="4">4回塗りのとき</option>
+                      </Select>
+                    )}
                     {p.rule === "keywords" && <Input className="mt-1 h-9 text-sm" placeholder="拾う言葉（、区切り）例：雨戸、戸袋" value={p.keywords.join("、")} onChange={(e) => set((x) => void (x.priceList[i].keywords = e.target.value.split(/[、,]/).map((k) => k.trim())))} />}
                   </td>
                   <td className="pr-1">

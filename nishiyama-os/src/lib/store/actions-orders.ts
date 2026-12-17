@@ -30,6 +30,34 @@ export function addSubcontractor(v: Omit<Subcontractor, "id" | "sortOrder">) {
   return id;
 }
 
+/** 協力業者のファイル（まとめて登録・控え用）。同じ名前の業者は単価表などを上書き */
+export type VendorFileEntry = Omit<Subcontractor, "id" | "sortOrder"> & { sortOrder?: number };
+export function importSubcontractors(list: VendorFileEntry[]) {
+  let added = 0;
+  let updated = 0;
+  const norm = (x: string) => x.replace(/[\s　]+/g, "").replace(/株式会社|有限会社|\(株\)|（株）/g, "");
+  update(
+    (d) => {
+      let max = d.subcontractors.reduce((m, x) => Math.max(m, x.sortOrder), 0);
+      for (const v of list) {
+        if (!v?.name || !Array.isArray(v.priceList)) continue;
+        const priceList = v.priceList.map((p) => ({ ...p, id: uid("vp"), keywords: p.keywords ?? [] }));
+        const cur = d.subcontractors.find((x) => norm(x.name) === norm(v.name));
+        if (cur) {
+          // 連絡先など、ファイルに無い項目は今の値を残す
+          Object.assign(cur, { ...v, id: cur.id, sortOrder: cur.sortOrder, priceList, person: v.person || cur.person, phone: v.phone || cur.phone, fax: v.fax || cur.fax, email: v.email || cur.email, address: v.address || cur.address });
+          updated++;
+        } else {
+          d.subcontractors.push({ ...v, priceList, id: uid("sub"), sortOrder: ++max, active: v.active ?? true, rate: v.rate ?? 0, standardNotes: v.standardNotes ?? [], trades: v.trades ?? [] });
+          added++;
+        }
+      }
+    },
+    { action: "協力業者をファイルから登録", entity: "subcontractor", detail: `${list.length}社` },
+  );
+  return { added, updated };
+}
+
 export function patchSubcontractor(id: string, fn: (v: Subcontractor) => void, audit?: string) {
   update(
     (d) => {

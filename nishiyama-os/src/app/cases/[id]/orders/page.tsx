@@ -186,6 +186,32 @@ function Builder({
             </a>
           </Callout>
         )}
+        {subs.length > 1 && (
+          <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-surface-2 p-3">
+            <span className="text-sm font-semibold">塗装業者をまとめて選ぶ</span>
+            <Select
+              className="h-10 w-auto min-w-[14rem]"
+              value={a.tradeVendor["塗装"] ?? ""}
+              onChange={(e) => {
+                const v = subs.find((x) => x.id === e.target.value);
+                if (!v) return;
+                const tv = { ...a.tradeVendor };
+                for (const t of trades) if (v.trades.includes(t)) tv[t] = v.id;
+                setA({ ...a, tradeVendor: tv });
+              }}
+            >
+              <option value="">選んでください</option>
+              {subs
+                .filter((v) => v.trades.includes("塗装"))
+                .map((v) => (
+                  <option key={v.id} value={v.id}>
+                    {v.name}
+                  </option>
+                ))}
+            </Select>
+            <span className="text-xs text-muted">選んだ業者が受け持つ工種（塗装・シーリング・防水など）をまとめて切り替えます</span>
+          </div>
+        )}
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {trades.map((t) => (
             <Field key={t} label={`${t}（${plan.lines.filter((l) => a.lineTrade[l.id] === t).length}行）`}>
