@@ -30,8 +30,30 @@ export const VL: Record<VKey, string> = {
 export const MQ_STATUSES = ["見積中", "契約済", "施工中", "完了"] as const;
 export type MqStatus = (typeof MQ_STATUSES)[number];
 
-export const WORK_TYPES = ["外壁・屋根塗装", "外壁塗装", "屋根塗装", "屋根カバー工法", "屋根葺き替え", "防水工事", "付帯・部分工事", "設備・その他"] as const;
+export const WORK_TYPES = [
+  "外壁・屋根塗装",
+  "外壁塗装",
+  "屋根塗装",
+  "屋根カバー工法",
+  "外壁カバー工法",
+  "屋根葺き替え",
+  "防水工事",
+  "付帯・部分工事",
+  "外構工事",
+  "給湯器・電気設備",
+  "水回り・内装",
+  "その他（外装以外）",
+] as const;
 export type WorkType = (typeof WORK_TYPES)[number];
+
+/** 変動ロイヤリティがかかる工事種別（塗装・屋根・外壁・カバー・防水など外装の工事） */
+export const ROYALTY_WORK_TYPES: ReadonlySet<string> = new Set<WorkType>(["外壁・屋根塗装", "外壁塗装", "屋根塗装", "屋根カバー工法", "外壁カバー工法", "屋根葺き替え", "防水工事", "付帯・部分工事"]);
+
+/** 変動ロイヤリティ（万円）：外装の工事だけ、税抜売上 × 率 */
+export function royaltyOf(p: number, workType: string | undefined, ratePct: number): number {
+  if (!workType || !ROYALTY_WORK_TYPES.has(workType)) return 0;
+  return r1((p * ratePct) / 100);
+}
 
 /** 自動計上の対象になる項目（手で直すとロックされる） */
 export type MqField = "name" | "month" | "fy" | "p" | "status" | "area" | "contractDate" | "workType" | VKey;
@@ -121,6 +143,8 @@ export interface AutoRules {
   varRoyRate: number;
   /** 発注書がまだ無いとき、見積の原価で仮計上する */
   provisionalFromEstimate: boolean;
+  /** ルールの版（古い既定値を新しい既定値に置き換えるため） */
+  rv?: number;
 }
 
 /** 1期分の経営数値（固定費・目標・B/S・前期・販促計画・シェア率のお気に入り） */
@@ -152,7 +176,9 @@ export const defaultFixedCosts = (): FixedCosts => ({
 export const defaultPromoItem = (): PromoItem => ({ adWeb: 0, adFlyer: 0, adPortal: 0, adSign: 0, adYoutube: 0, event: 0, other: 0 });
 export const emptyPrev = (): PrevPeriod => ({ pq: 0, vq: 0, mq: 0, f: 0, g: 0, q: 0, avgP: 0 });
 export const DEFAULT_TARGETS: Targets = { pq: 12000, mq: 5760, g: 1500, q: 80, avgP: 150, mRate: 48 };
-export const DEFAULT_RULES: AutoRules = { feeRate: 0, fixRoy: 0, varRoyRate: 0, provisionalFromEstimate: true };
+export const RULES_VERSION = 2;
+/** ロイヤリティ：固定0、変動は外装の工事のみ税抜売上の1.2% */
+export const DEFAULT_RULES: AutoRules = { feeRate: 0, fixRoy: 0, varRoyRate: 1.2, provisionalFromEstimate: true, rv: RULES_VERSION };
 
 export function newBook(fy: number, base?: MqBook): MqBook {
   const mf: Record<number, FixedCosts> = {};
@@ -415,8 +441,8 @@ export function workTypeOf(plan: PlanLike | undefined, estimateWorkType?: string
   const text = (estimateWorkType ?? "") + " " + (plan?.name ?? "");
   const lines = plan?.lines ?? [];
   const has = (re: RegExp, cats?: string[]) => lines.some((l) => (!cats || cats.includes(l.category)) && re.test(l.name + (l.spec ?? []).join("")));
-  const cover = has(/カバー/) || /カバー/.test(text);
-  if (cover) return "屋根カバー工法";
+  if (has(/カバー/, ["外壁工事"]) || has(/外壁.{0,4}カバー/) || /外壁.{0,6}カバー|サイディング.{0,4}(張|貼)/.test(text)) return "外壁カバー工法";
+  if (has(/カバー/) || /カバー/.test(text)) return "屋根カバー工法";
   if (has(/葺き?替/) || /葺き?替/.test(text)) return "屋根葺き替え";
   const wall = has(/塗|クリヤー|クリアー/, ["外壁工事"]);
   const roof = has(/塗|クリヤー|クリアー/, ["屋根工事"]);
@@ -427,8 +453,14 @@ export function workTypeOf(plan: PlanLike | undefined, estimateWorkType?: string
   if (/外壁/.test(text)) return "外壁塗装";
   if (/屋根/.test(text)) return "屋根塗装";
   if (has(/防水/) || /防水/.test(text)) return "防水工事";
-  if (has(/給湯|エコキュート|太陽光|蓄電池|ユニットバス|IH/) || /給湯|エコキュート|設備/.test(text)) return "設備・その他";
-  return "付帯・部分工事";
+  const exterior = lines.some((l) => ["外壁工事", "屋根工事", "付帯塗装工事", "シーリング工事", "防水工事", "カバー工事"].includes(l.category)) || /塗装|塗り|雨樋|破風|雨漏|板金|シーリング|コーキング/.test(text);
+  if (exterior) return "付帯・部分工事";
+  const all = text + lines.map((l) => l.name + (l.spec ?? []).join("")).join(" ");
+  if (/給湯|エコキュート|太陽光|蓄電池|電気|IH|照明|エアコン|コンセント|分電盤/.test(all)) return "給湯器・電気設備";
+  if (/ユニットバス|浴室|風呂|キッチン|トイレ|洗面|内装|クロス|フローリング|水回り/.test(all)) return "水回り・内装";
+  if (/外構|フェンス|カーポート|門扉|ブロック|土間|ウッドデッキ|駐車場|物置|テラス/.test(all)) return "外構工事";
+  if (!lines.length && !text.trim()) return "付帯・部分工事";
+  return "その他（外装以外）";
 }
 
 // ───────── 契約からの自動計上 ─────────
@@ -475,8 +507,9 @@ export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRu
   }
   for (const k of ["scaffold", "paint", "sub", "material"] as const) v[k] = man(v[k]);
   v.fee = r1((p * rules.feeRate) / 100);
-  v.fixRoy = r1(rules.fixRoy);
-  v.varRoy = r1((p * rules.varRoyRate) / 100);
+  const wt = workTypeOf(plan, est?.workType || cs?.title);
+  v.fixRoy = ROYALTY_WORK_TYPES.has(wt) ? r1(rules.fixRoy) : 0;
+  v.varRoy = royaltyOf(p, wt, rules.varRoyRate);
 
   const status: MqStatus = cs?.status === "完工" ? "完了" : cs?.status === "施工中" ? "施工中" : "契約済";
   const name = `${cust?.name ?? cs?.title ?? "お客様"}様邸 ${workTypeOf(plan, est?.workType || cs?.title)}`.replace("様様", "様");
@@ -525,7 +558,7 @@ export function syncProjects(projects: MqProject[], ctx: LinkContext, rulesFor: 
       added++;
       continue;
     }
-    const next = mergeAuto(cur, auto);
+    const next = mergeAuto(cur, auto, rulesFor(fy0));
     if (JSON.stringify(next) !== JSON.stringify(cur)) {
       const i = out.findIndex((x) => x.id === cur.id);
       if (i >= 0) out[i] = { ...next, updatedAt: now };
@@ -537,7 +570,7 @@ export function syncProjects(projects: MqProject[], ctx: LinkContext, rulesFor: 
 }
 
 /** 自動の値を、手で直していない項目だけに当てる */
-export function mergeAuto(cur: MqProject, auto: ReturnType<typeof deriveFromContract>): MqProject {
+export function mergeAuto(cur: MqProject, auto: ReturnType<typeof deriveFromContract>, rules?: AutoRules): MqProject {
   const m = cur.manual ?? {};
   const next: MqProject = { ...cur, v: { ...cur.v } };
   const keep = <K extends keyof MqProject>(k: K & MqField) => {
@@ -554,6 +587,9 @@ export function mergeAuto(cur: MqProject, auto: ReturnType<typeof deriveFromCont
     next.fy = auto.fy;
   }
   for (const k of VK) if (!m[k]) next.v[k] = auto.v[k];
+  // 売価・工事種別を手で直した場合も、ロイヤリティは直した値で計算する
+  if (rules && !m.varRoy) next.v.varRoy = royaltyOf(next.p, next.workType, rules.varRoyRate);
+  if (rules && !m.fixRoy) next.v.fixRoy = next.workType && ROYALTY_WORK_TYPES.has(next.workType) ? r1(rules.fixRoy) : 0;
   next.provisional = auto.provisional && !m.sub ? true : undefined;
   if (!next.provisional) delete next.provisional;
   if (next.area === undefined) delete next.area;

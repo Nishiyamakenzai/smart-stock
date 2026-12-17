@@ -4,10 +4,10 @@ import { useMemo, useState } from "react";
 import { Badge, Button, Field, Input, Modal, Select, Textarea, cx } from "@/components/ui";
 import { addMqProject, deleteMqProject, resetMqProject, saveMqProject } from "@/lib/store/actions-mq";
 import { todayIso } from "@/lib/util/id";
-import { areaName, fmt1, monthIndexOf, hintsProject, MQ_STATUSES, MS, r1, totalV, VK, VL, WORK_TYPES, YAMANASHI, type MqProject, type MqStatus, type Targets, type VBreak, type WorkType } from "@/lib/domain/mq";
+import { areaName, fmt1, monthIndexOf, hintsProject, MQ_STATUSES, MS, r1, royaltyOf, type AutoRules, totalV, VK, VL, WORK_TYPES, YAMANASHI, type MqProject, type MqStatus, type Targets, type VBreak, type WorkType } from "@/lib/domain/mq";
 import { Hints, Man, ManInput, STATUS_COLOR } from "./common";
 
-export function Projects({ fy, projects, targets, focusMonth }: { fy: number; projects: MqProject[]; targets: Targets; focusMonth?: number | null }) {
+export function Projects({ fy, projects, targets, rules, focusMonth }: { fy: number; projects: MqProject[]; targets: Targets; rules: AutoRules; focusMonth?: number | null }) {
   const [status, setStatus] = useState<MqStatus | "all">("all");
   const [q, setQ] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
@@ -82,15 +82,25 @@ export function Projects({ fy, projects, targets, focusMonth }: { fy: number; pr
         ),
       )}
       {list.length === 0 && <p className="rounded-2xl border border-dashed border-line py-10 text-center text-sm text-muted">該当する案件がありません</p>}
-      {editing && <ProjectEditor key={editing.id} p={editing} targets={targets} onClose={() => setEditId(null)} />}
+      {editing && <ProjectEditor key={editing.id} p={editing} targets={targets} rules={rules} onClose={() => setEditId(null)} />}
     </div>
   );
 }
 
-function ProjectEditor({ p, targets, onClose }: { p: MqProject; targets: Targets; onClose: () => void }) {
+function ProjectEditor({ p, targets, rules, onClose }: { p: MqProject; targets: Targets; rules: AutoRules; onClose: () => void }) {
   const [d, setD] = useState<MqProject>(p);
-  const set = (patch: Partial<MqProject>) => setD((x) => ({ ...x, ...patch }));
-  const setV = (k: keyof VBreak, v: number) => setD((x) => ({ ...x, v: { ...x.v, [k]: v } }));
+  // ロイヤリティを手で触っていなければ、売価・工事種別に合わせて自動で計算し直す
+  const [royTouched, setRoyTouched] = useState(!!p.manual?.varRoy);
+  const set = (patch: Partial<MqProject>) =>
+    setD((x) => {
+      const n = { ...x, ...patch };
+      if (!royTouched && ("p" in patch || "workType" in patch)) n.v = { ...n.v, varRoy: royaltyOf(n.p, n.workType, rules.varRoyRate) };
+      return n;
+    });
+  const setV = (k: keyof VBreak, v: number) => {
+    if (k === "varRoy") setRoyTouched(true);
+    setD((x) => ({ ...x, v: { ...x.v, [k]: v } }));
+  };
   const tv = totalV(d.v);
   const m = d.p - tv;
   const save = () => {
@@ -224,6 +234,7 @@ function ProjectEditor({ p, targets, onClose }: { p: MqProject; targets: Targets
             <span className="mb-1 flex items-center gap-1 text-xs text-muted">
               {VL[k]}
               {p.manual?.[k] && <span className="text-[10px] text-warn">手入力</span>}
+              {k === "varRoy" && !royTouched && <span className="text-[10px] text-info">自動</span>}
             </span>
             <ManInput value={d.v[k]} onChange={(v) => setV(k, v)} ariaLabel={VL[k]} />
           </label>

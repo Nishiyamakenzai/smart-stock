@@ -68,10 +68,13 @@ export function MqSettings({ book, onExcel }: { book: MqBook; onExcel: () => voi
             <ManInput value={book.rules.fixRoy} onChange={(v) => upd((b) => void (b.rules.fixRoy = v))} ariaLabel="固定ロイヤリティ" />
           </label>
           <label className="block">
-            <span className="mb-1 block text-xs text-muted">変動ロイ（売価の%）</span>
+            <span className="mb-1 block text-xs text-muted">変動ロイ（税抜売上の%）</span>
             <ManInput value={book.rules.varRoyRate} onChange={(v) => upd((b) => void (b.rules.varRoyRate = v))} ariaLabel="変動ロイヤリティ率" />
           </label>
         </div>
+        <p className="mt-2 rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted">
+          ロイヤリティがかかるのは、塗装・屋根・外壁・カバー工法・葺き替え・防水・付帯などの外装工事だけです。外構工事・給湯器（エコキュート）・電気工事・ユニットバスなどの水回り・内装の工事には入れません（案件の「工事種別」で判定）。
+        </p>
         <div className="mt-3">
           <Toggle checked={book.rules.provisionalFromEstimate} onChange={(v) => upd((b) => void (b.rules.provisionalFromEstimate = v))} label="発注書がまだ無い案件は、見積の原価で仮計上する" />
         </div>

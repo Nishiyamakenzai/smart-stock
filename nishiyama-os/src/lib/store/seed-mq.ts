@@ -3,7 +3,7 @@
  * 前期は1年分の実績、今期は見込みを含む案件を入れる。
  */
 import type { AppState } from "./state";
-import { applyPromoToF3, computeData, defaultPromoItem, fyOf, newBook, toPrev, type FixedCosts, type MqProject, type MqStatus, type VBreak, type WorkType } from "../domain/mq";
+import { royaltyOf, applyPromoToF3, computeData, defaultPromoItem, fyOf, newBook, toPrev, type FixedCosts, type MqProject, type MqStatus, type VBreak, type WorkType } from "../domain/mq";
 import { nowIso, todayIso } from "../util/id";
 
 const NAMES = ["青木", "石川", "上田", "江藤", "大野", "加藤", "木村", "久保", "小松", "斉藤", "清水", "高田", "千葉", "土屋", "中村", "野口", "橋本", "藤井", "松本", "宮田", "村上", "森", "山口", "吉村"];
@@ -15,11 +15,12 @@ const TYPES: { t: WorkType; p: number }[] = [
   { t: "屋根カバー工法", p: 185 },
   { t: "外壁・屋根塗装", p: 215 },
   { t: "防水工事", p: 38 },
+  { t: "給湯器・電気設備", p: 58 },
 ];
 
 function v(p: number, k: number): VBreak {
   const r = (x: number) => Math.round(p * x * 10) / 10;
-  return { scaffold: r(0.1 + (k % 3) * 0.01), paint: r(0.22 + (k % 4) * 0.01), sub: r(0.04), material: r(0.08), fee: 0, fixRoy: 2, varRoy: r(0.02), other: k % 5 === 0 ? 1 : 0 };
+  return { scaffold: r(0.1 + (k % 3) * 0.01), paint: r(0.22 + (k % 4) * 0.01), sub: r(0.04), material: r(0.08), fee: 0, fixRoy: 0, varRoy: 0, other: k % 5 === 0 ? 1 : 0 };
 }
 
 const FIXED: FixedCosts = {
@@ -47,7 +48,7 @@ export function addMqSamples(s: AppState) {
       name: `【サンプル】${NAMES[k % NAMES.length]}様邸 ${ty.t}`,
       month,
       p,
-      v: v(p, k),
+      v: { ...v(p, k), varRoy: royaltyOf(p, ty.t, 1.2) },
       status,
       area: AREAS[k % AREAS.length],
       contractDate: `${cy}-${String(cm === 0 ? 12 : cm).padStart(2, "0")}`,

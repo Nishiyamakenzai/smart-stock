@@ -165,7 +165,7 @@ export default function MqPage() {
           onGo={(t) => setTab(t)}
         />
       )}
-      {tab === "proj" && <Projects fy={fy} projects={projects} targets={book.targets} focusMonth={month} />}
+      {tab === "proj" && <Projects fy={fy} projects={projects} targets={book.targets} rules={book.rules} focusMonth={month} />}
       {tab === "month" && <Monthly c={c} book={book} projects={projects} month={month} setMonth={setMonth} />}
       {tab === "analysis" && <Analysis c={c} targets={book.targets} projects={projects} />}
       {tab === "fixed" && <Fixed book={book} />}

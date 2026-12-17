@@ -10,6 +10,8 @@ import {
   applyPromoToF3,
   computeData,
   DEFAULT_RULES,
+  RULES_VERSION,
+  royaltyOf,
   deriveFromContract,
   editProject,
   newBook,
@@ -85,10 +87,33 @@ export function savePromo(fy: number, promo: PromoPlan) {
   });
 }
 
+/** ロイヤリティの既定値（固定0・変動1.2%）を古い期の帳簿に当てる（1回だけ） */
+function migrateRules() {
+  const s0 = getState();
+  if (!s0.mqBooks.some((b) => (b.rules.rv ?? 1) < RULES_VERSION)) return;
+  update(
+    (d) => {
+      for (const b of d.mqBooks) {
+        if ((b.rules.rv ?? 1) >= RULES_VERSION) continue;
+        b.rules = { ...b.rules, fixRoy: 0, varRoyRate: 1.2, rv: RULES_VERSION };
+        b.updatedAt = nowIso();
+      }
+      // 手入力の案件も、外装の工事は1.2%・それ以外は0に揃える（手でロイヤリティを直した案件は除く）
+      for (const p of d.mqProjects) {
+        if (p.contractId || p.manual?.varRoy) continue;
+        p.v.fixRoy = 0;
+        p.v.varRoy = royaltyOf(p.p, p.workType, 1.2);
+      }
+    },
+    { action: "ロイヤリティの設定を更新（固定0・変動1.2%）", entity: "mqBook" },
+  );
+}
+
 /** 契約（締結済）を MQ 案件に反映する。変化が無ければ何もしない */
 export function syncMqFromContracts(): { added: number; updated: number; removed: number } {
   const s = getState();
   if (!can(s.users.find((u) => u.id === s.currentUserId)?.role, "mq.view")) return { added: 0, updated: 0, removed: 0 };
+  migrateRules();
   const rulesFor = (fy: number) => s.mqBooks.find((b) => b.fy === fy)?.rules ?? [...s.mqBooks].sort((a, b) => b.fy - a.fy)[0]?.rules ?? DEFAULT_RULES;
   const r = syncProjects(s.mqProjects, ctxOf(s), rulesFor, nowIso(), () => uid("mq"));
   if (r.added || r.updated || r.removed) {

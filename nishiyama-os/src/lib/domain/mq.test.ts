@@ -12,6 +12,7 @@ import {
   monthIndexOf,
   newBook,
   newV,
+  royaltyOf,
   shareStats,
   syncProjects,
   toPrev,
@@ -140,6 +141,23 @@ describe("工事種別", () => {
     expect(workTypeOf({ name: "", lines: [line("防水工事", "ベランダ防水")] })).toBe("防水工事");
     expect(workTypeOf(undefined, "外壁・屋根塗装工事")).toBe("外壁・屋根塗装");
   });
+  it("外装以外の工事", () => {
+    expect(workTypeOf(undefined, "架空様邸 エコキュート交換工事")).toBe("給湯器・電気設備");
+    expect(workTypeOf(undefined, "架空様邸 ユニットバス交換")).toBe("水回り・内装");
+    expect(workTypeOf(undefined, "架空様邸 カーポート設置")).toBe("外構工事");
+    expect(workTypeOf({ name: "", lines: [line("諸経費", "分電盤 交換")] })).toBe("給湯器・電気設備");
+    expect(workTypeOf({ name: "", lines: [line("付帯塗装工事", "雨樋塗装")] })).toBe("付帯・部分工事");
+    expect(workTypeOf({ name: "", lines: [line("カバー工事", "外壁カバー工法")] })).toBe("外壁カバー工法");
+  });
+  it("変動ロイヤリティは外装の工事だけ税抜売上の1.2%", () => {
+    expect(royaltyOf(150, "外壁・屋根塗装", 1.2)).toBe(1.8);
+    expect(royaltyOf(200, "屋根カバー工法", 1.2)).toBe(2.4);
+    expect(royaltyOf(40, "防水工事", 1.2)).toBe(0.5);
+    expect(royaltyOf(60, "給湯器・電気設備", 1.2)).toBe(0);
+    expect(royaltyOf(120, "水回り・内装", 1.2)).toBe(0);
+    expect(royaltyOf(80, "外構工事", 1.2)).toBe(0);
+    expect(royaltyOf(80, undefined, 1.2)).toBe(0);
+  });
   it("発注書の工種 → V の区分", () => {
     expect(vKeyOfOrder({ trades: ["足場"] })).toBe("scaffold");
     expect(vKeyOfOrder({ trades: ["塗装", "シーリング"] })).toBe("paint");
@@ -218,7 +236,7 @@ describe("契約からの自動計上", () => {
   });
   let k = 0;
   const id = () => `mq${++k}`;
-  const rules = { ...DEFAULT_RULES, fixRoy: 3, varRoyRate: 2 };
+  const rules = { ...DEFAULT_RULES };
 
   it("締結済の契約が自動で入る（見積原価で仮計上）", () => {
     const r = syncProjects([], ctx(), () => rules, T, id);
@@ -226,7 +244,7 @@ describe("契約からの自動計上", () => {
     const p = r.projects[0];
     expect(p).toMatchObject({ fy: 2027, month: 2, p: 150, status: "契約済", area: "tsuru", contractDate: "2026-12", workType: "外壁塗装", contractId: "ct", provisional: true });
     expect(p.name).toBe("架空 太郎様邸 外壁塗装");
-    expect(p.v).toMatchObject({ sub: 70, fixRoy: 3, varRoy: 3 });
+    expect(p.v).toMatchObject({ sub: 70, fixRoy: 0, varRoy: 1.8 });
     // 2回目は何も変わらない
     const r2 = syncProjects(r.projects, ctx(), () => rules, T, id);
     expect(r2.projects).toBe(r.projects);
@@ -249,6 +267,22 @@ describe("契約からの自動計上", () => {
     const r = syncProjects([edited], ctx({ cases: [{ ...cs, status: "完工" }] }), () => rules, T, id);
     expect(r.projects[0]).toMatchObject({ p: 160, area: "otsuki", status: "完了" });
     expect(r.projects[0].v.other).toBe(4);
+    // 売価を160に直したので、ロイヤリティも 160 × 1.2%
+    expect(r.projects[0].v.varRoy).toBe(1.9);
+  });
+
+  it("工事種別を外装以外に直すとロイヤリティは0", () => {
+    const first = syncProjects([], ctx(), () => rules, T, id).projects;
+    const edited = editProject(first[0], { workType: "給湯器・電気設備" }, T);
+    const r = syncProjects([edited], ctx(), () => rules, T, id);
+    expect(r.projects[0].v.varRoy).toBe(0);
+  });
+
+  it("エコキュートの契約はロイヤリティなし", () => {
+    const c2 = { ...ct, id: "ct2", caseId: "cs2", estimateId: "none" };
+    const r = syncProjects([], ctx({ cases: [cs, { ...cs, id: "cs2", title: "架空 様邸 エコキュート交換" }], contracts: [c2] }), () => rules, T, id);
+    expect(r.projects[0]).toMatchObject({ workType: "給湯器・電気設備" });
+    expect(r.projects[0].v.varRoy).toBe(0);
   });
 
   it("契約が取消になったら外す（手で直していなければ）", () => {
