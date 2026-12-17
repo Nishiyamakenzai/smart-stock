@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { buildDrafts, classifyLine, guessRule, initialAssignment, nextSubOrderNumber, subOrderTotals, defaultWorkName } from "./suborder";
 import { autoFillSiteSheet, blankSiteSheet } from "./site-sheet";
-import { parseDocument, parseJaDate, parseQtyUnit, type PosItem } from "./doc-import";
+import { parseDocument, parseDocuments, parseJaDate, parseQtyUnit, type PosItem } from "./doc-import";
 import { SAMPLE_SUBCONTRACTORS } from "../store/seed-orders";
 import type { EstimateLine, EstimatePlan, WorkCategory } from "./types";
 
@@ -136,5 +136,46 @@ describe("書類の読み取り", () => {
     ]);
     expect(d.subtotal).toBe(270000);
     expect(d.total).toBe(297000);
+  });
+});
+
+describe("複数プランの見積書", () => {
+  const row = (page: number, y: number, cells: [number, string][]): PosItem[] => cells.map(([x, str]) => ({ page, x, y, w: str.length * 8, str }));
+  const planPages = (page: number, no: string, plan: string, price: number): PosItem[] => [
+    ...row(page, 50, [[600, "見積番号"], [660, no]]),
+    ...row(page, 70, [[40, plan]]),
+    ...row(page, 120, [[40, "No."], [80, "名称"], [300, "数量"], [360, "単位"], [400, "単価"], [470, "金額"]]),
+    ...row(page, 140, [[40, "1"], [80, "外壁塗装 施工費"], [300, "100"], [360, "m2"], [400, String(price)], [470, (price * 100).toLocaleString()]]),
+    ...row(page, 200, [[300, "合計"], [470, (price * 110).toLocaleString()]]),
+  ];
+  const items: PosItem[] = [
+    ...row(1, 300, [[300, "お見積書"]]),
+    ...row(1, 340, [[300, "山田 太郎"], [380, "様邸 外装リフォーム工事"]]),
+    ...planPages(2, "0001-1", "ホワイトプラン", 2000),
+    ...planPages(3, "0001-2", "ゴールドプラン", 3000),
+    ...row(4, 50, [[40, "塗装用語の解説"]]),
+  ];
+  it("見積番号ごとにプランを分ける", () => {
+    const docs = parseDocuments(items);
+    expect(docs.map((d) => [d.number, d.lines[0].unitPrice, d.total])).toEqual([
+      ["0001-1", 2000, 220000],
+      ["0001-2", 3000, 330000],
+    ]);
+  });
+  it("1プランだけの書類はそのまま", () => {
+    expect(parseDocuments(planPages(1, "0002", "テストプラン", 2500))).toHaveLength(1);
+  });
+});
+
+describe("現場シートのプラン変更", () => {
+  const roofPlan: EstimatePlan = { ...plan, id: "pl2", lines: [...plan.lines, L("屋根工事", "屋根塗装 施工費", 60, "㎡", 2000), L("屋根工事", "テスト屋根塗料", 2, "缶", 30000)] };
+  const first = autoFillSiteSheet(blankSiteSheet("ss2", "c1", "2027-01-05", "2027-01-05T00:00:00Z"), { plan: roofPlan });
+  it("プランを変えると対象外の工程と塗料を入れ直す", () => {
+    expect(first.noRoof).toBe(false);
+    expect(first.paints.find((p) => p.part === "屋根 中・上塗り")?.product).toContain("テスト屋根塗料");
+    const changed = autoFillSiteSheet(first, { plan }, false, true);
+    expect(changed.noRoof).toBe(true);
+    expect(changed.steps.find((x) => x.no === "8")?.excluded).toBe(true);
+    expect(changed.paints.find((p) => p.part === "屋根 中・上塗り")?.product).toBe("");
   });
 });

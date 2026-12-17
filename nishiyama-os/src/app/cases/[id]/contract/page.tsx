@@ -326,7 +326,7 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
   const [planId, setPlanId] = useState("");
   const [pattern, setPattern] = useState("2回（着手金30%）");
   const [err, setErr] = useState<string | null>(null);
-  const chosen = est?.plans.find((p) => p.id === planId) ?? est?.plans[0];
+  const chosen = est?.plans.find((p) => p.id === planId) ?? est?.plans.find((p) => p.id === est.chosenPlanId) ?? est?.plans[0];
 
   if (!ests.length) {
     return (

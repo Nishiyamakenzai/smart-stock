@@ -2,8 +2,8 @@
 /** 現場管理マスターシート（案件ごと）：画面で書き込み → 印刷・PDF保存 */
 import { useParams } from "next/navigation";
 import { useAppState } from "@/lib/store/state";
-import { ensureSiteSheet, refillSiteSheet } from "@/lib/store/actions-orders";
-import { Button, Callout, Empty } from "@/components/ui";
+import { ensureSiteSheet, refillSiteSheet, setSiteSheetPlan, sourcePlan } from "@/lib/store/actions-orders";
+import { Button, Callout, Empty, Select } from "@/components/ui";
 import { SiteSheetView } from "@/components/orders/SiteSheetView";
 import { jpDateTime } from "@/lib/util/id";
 
@@ -23,8 +23,34 @@ export default function SitePage() {
       </Empty>
     );
   }
+  const ct = s.contracts.find((c) => c.caseId === id && c.status !== "取消");
+  const ests = s.estimates.filter((e) => e.caseId === id && e.status !== "失効").sort((a, z) => z.createdAt.localeCompare(a.createdAt));
+  const options = ests.flatMap((e) => e.plans.map((p) => ({ key: `${e.id}|${p.id}`, label: `${e.plans.length > 1 ? "" : `${e.number} `}${p.name}${ct && ct.estimateId === e.id && ct.planId === p.id ? "（契約したプラン）" : ""}`, e, p })));
+  const cur = sourcePlan(id, sheet.source);
+  const curKey = cur.est && cur.plan ? `${cur.est.id}|${cur.plan.id}` : "";
   return (
     <div className="space-y-3">
+      {options.length > 1 && (
+        <div className="no-print flex flex-wrap items-center gap-2 rounded-2xl border border-line bg-surface p-3">
+          <span className="text-sm font-semibold">どのプランで作りますか</span>
+          <Select
+            className="h-10 w-auto min-w-[16rem]"
+            value={curKey}
+            onChange={(e) => {
+              const [eid, pid] = e.target.value.split("|");
+              const o = options.find((x) => x.key === e.target.value);
+              if (o && confirm(`「${o.p.name}」の内容で、保証・対象外の工程・塗料と缶数を入れ直します（手で書いた欄はそのまま）。よろしいですか？`)) setSiteSheetPlan(sheet.id, eid, pid);
+            }}
+          >
+            {options.map((o) => (
+              <option key={o.key} value={o.key}>
+                {o.label}
+              </option>
+            ))}
+          </Select>
+          {ct && cur.plan && ct.planId !== cur.plan.id && <span className="text-sm text-warn">契約したプランと違うプランです</span>}
+        </div>
+      )}
       <div className="no-print flex flex-wrap items-center gap-2">
         <Button variant="primary" onClick={() => window.print()}>
           印刷・PDF保存

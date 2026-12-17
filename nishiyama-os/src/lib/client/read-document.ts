@@ -3,10 +3,10 @@
  * - 文字の入ったPDFは、この端末の中で読む（大きいPDFでも送信不要・AI不要）
  * - 写真・スキャンPDFだけサーバー（AI）へ送る。サーバーが受け取れるのは 4MB まで
  */
-import { parseDocument, type ImportedDoc } from "@/lib/domain/doc-import";
+import { parseDocuments, type ImportedDoc } from "@/lib/domain/doc-import";
 import { pdfItems } from "@/lib/pdf-items";
 
-export type ReadResult = { doc: ImportedDoc; mode: "claude" | "rule"; usage?: { model: string; inputTokens: number; outputTokens: number; costUsd: number } };
+export type ReadResult = { doc: ImportedDoc; /** 1つの書類に入っていたプランすべて（1つなら [doc]） */ docs: ImportedDoc[]; mode: "claude" | "rule"; usage?: { model: string; inputTokens: number; outputTokens: number; costUsd: number } };
 
 const SERVER_LIMIT = 4 * 1024 * 1024;
 
@@ -15,8 +15,8 @@ export async function readDocumentFile(f: File): Promise<ReadResult> {
   if (!isPdf && !f.type.startsWith("image/")) throw new Error("PDFまたは画像（写真）を選んでください");
   if (isPdf) {
     try {
-      const doc = parseDocument(await pdfItems(new Uint8Array(await f.arrayBuffer())));
-      if (doc.lines.length) return { doc, mode: "rule" };
+      const docs = parseDocuments(await pdfItems(new Uint8Array(await f.arrayBuffer())));
+      if (docs.length && docs[0].lines.length) return { doc: docs[0], docs, mode: "rule" };
     } catch {
       // 読めなければ AI へ
     }
@@ -39,5 +39,5 @@ export async function readDocumentFile(f: File): Promise<ReadResult> {
   const j = (await res.json().catch(() => null)) as (Partial<ReadResult> & { error?: string }) | null;
   if (!j) throw new Error(`読み取りに失敗しました（${res.status}）`);
   if (!res.ok || !j.doc) throw new Error(j.error ?? "読み取れませんでした");
-  return { doc: j.doc, mode: j.mode ?? "claude", usage: j.usage };
+  return { doc: j.doc, docs: j.docs?.length ? j.docs : [j.doc], mode: j.mode ?? "claude", usage: j.usage };
 }

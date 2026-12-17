@@ -267,8 +267,11 @@ export function parseDocument(items: PosItem[]): ImportedDoc {
     for (const r of rows) {
       const idx = r.items.findIndex((i) => re.test(flat(i.str)));
       if (idx < 0) continue;
-      const nums = r.items
-        .slice(idx + 1)
+      const label = r.items[idx];
+      // 数字が少し上下にずれて別の行になっていることがあるので、近い行の右側も見る
+      const near = rows.filter((o) => o.page === r.page && Math.abs(o.y - r.y) <= 4).flatMap((o) => o.items);
+      const right = [...r.items.slice(idx + 1), ...near.filter((i) => !r.items.includes(i) && i.x > label.x + label.w && i.x - label.x < 320)].sort((a, b) => a.x - b.x);
+      const nums = right
         .map((i) => parseNum(i.str))
         .filter((n): n is number => n !== null);
       if (!nums.length) {
@@ -302,7 +305,7 @@ export function parseDocument(items: PosItem[]): ImportedDoc {
   doc.subtotal = amountOf(/^工事金額[(（]税抜[)）]$/) ?? totalsBy(/^小計$/, true);
   doc.tax = amountOf(/^消費税/) ?? totalsBy(/^消費税/);
   doc.total = amountOf(/^工事金額[(（]税込[)）]$|^(御見積金額|総額|合計金額)$/) ?? totalsBy(/^合計$/, true);
-  doc.gross = amountOf(/^工事金額$/);
+  doc.gross = amountOf(/^工事金額$/) ?? totalsBy(/^工事金額$/);
   const disc = amountOf(/^(値引き?|出精値引)$/);
   doc.discount = disc === null ? null : Math.abs(disc);
 
@@ -438,4 +441,39 @@ export function parseDocument(items: PosItem[]): ImportedDoc {
 /** 読み取った明細の合計（照合表示用） */
 export function importedSum(doc: Pick<ImportedDoc, "lines">): number {
   return doc.lines.reduce((s, l) => s + (l.amount ?? 0), 0);
+}
+
+/**
+ * 1つのPDFに複数のプラン（ホワイト・ゴールド…）が入っているとき、プランごとに分けて読む。
+ * ページ右上の見積番号（…-001-1, …-001-2 …）が同じページを1プランとみなす。
+ * 明細のないページ（表紙・プラン一覧・解説書など）は除く。
+ */
+export function parseDocuments(items: PosItem[]): ImportedDoc[] {
+  const pages = [...new Set(items.map((i) => i.page))].sort((a, b) => a - b);
+  const numberOf = (p: number): string => {
+    const its = items.filter((i) => i.page === p && i.y < 90);
+    const label = its.find((i) => /^(見積番号|見積No\.?)$/.test(cleanText(i.str).replace(/\s+/g, "")));
+    if (!label) return "";
+    const v = its.filter((i) => i.x > label.x + label.w - 1 && Math.abs(i.y - label.y) < 3).sort((a, b) => a.x - b.x)[0];
+    return v ? cleanText(v.str).trim() : "";
+  };
+  const groups: { key: string; pages: number[] }[] = [];
+  for (const p of pages) {
+    const key = numberOf(p);
+    const last = groups.at(-1);
+    if (last && last.key === key) last.pages.push(p);
+    else groups.push({ key, pages: [p] });
+  }
+  if (groups.length <= 1) return [parseDocument(items)];
+  const docs = groups.map((g) => parseDocument(items.filter((i) => g.pages.includes(i.page)))).filter((d) => d.lines.length > 0);
+  if (!docs.length) return [parseDocument(items)];
+  // 表紙など、プランのページにない情報（お客様名・住所・工事名）を補う
+  const whole = parseDocument(items);
+  for (const d of docs) {
+    d.customerName ||= whole.customerName;
+    d.siteAddress ||= whole.siteAddress;
+    d.title ||= whole.title;
+    d.unreadable ||= d.customerName.includes(UNREADABLE);
+  }
+  return docs;
 }

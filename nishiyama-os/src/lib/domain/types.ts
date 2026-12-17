@@ -578,6 +578,8 @@ export interface Estimate {
   linkedReportId?: ID;
   /** 外部の見積書（他システムで作ったPDF・Excel）から取り込んだもの */
   imported?: { mediaId?: ID; fileName: string; importedAt: ISODateTime; mode: "claude" | "rule"; originalTotal?: number | null };
+  /** 複数プランのうち、進めるプラン（発注書・現場シートの元になる。契約があれば契約のプランが優先） */
+  chosenPlanId?: ID;
   createdBy: ID;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
@@ -771,6 +773,8 @@ export type SiteFlag = (typeof SITE_FLAGS)[number];
 
 /** 現場管理マスターシート（NKK-現場-01）。分かる所だけ自動で埋め、残りは現場で書き足す */
 export interface SiteSheet {
+  /** どの見積・プランを元に自動入力するか（未設定なら 契約 → 採用プラン の順） */
+  source?: { estimateId: ID; planId: ID };
   id: ID;
   caseId: ID;
   siteNo: string;

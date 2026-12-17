@@ -113,7 +113,7 @@ export function planFacts(plan: EstimatePlan | undefined) {
  * 自動で埋める。overwrite=false のときは空欄と、前回自動で入れた項目だけを入れ直す
  * （現場で書き換えた内容は消さない）
  */
-export function autoFillSiteSheet(sheet: SiteSheet, ctx: SiteContext, overwrite = false): SiteSheet {
+export function autoFillSiteSheet(sheet: SiteSheet, ctx: SiteContext, overwrite = false, replan = false): SiteSheet {
   const s = structuredClone(sheet);
   const auto = new Set(s.auto);
   const put = <K extends keyof SiteSheet>(key: K, value: SiteSheet[K] | undefined) => {
@@ -137,13 +137,16 @@ export function autoFillSiteSheet(sheet: SiteSheet, ctx: SiteContext, overwrite 
 
   if (ctx.plan) {
     const f = planFacts(ctx.plan);
-    put("warranty", f.warranty);
-    if (overwrite || auto.has("noRoof") || !s.auto.length) {
+    // replan = プランを選び直したとき。プランから決まる欄（保証・対象外・塗料）を入れ直す
+    const po = overwrite || replan;
+    if (po) s.warranty = f.warranty;
+    else put("warranty", f.warranty);
+    if (po || auto.has("noRoof") || !s.auto.length) {
       s.noRoof = !f.roofPaint;
       auto.add("noRoof");
     }
     // 契約に無い工程は「対象外」に（現場で外したものは触らない）
-    if (overwrite || !auto.has("excluded")) {
+    if (po || !auto.has("excluded")) {
       const ex: Record<string, boolean> = {
         "2": !f.scaffold,
         "6": !f.sealing,
@@ -164,16 +167,19 @@ export function autoFillSiteSheet(sheet: SiteSheet, ctx: SiteContext, overwrite 
     // 塗料名と必要缶数
     s.paints = s.paints.map((row: SitePaintRow) => {
       const p = f.paints[row.part];
-      if (!p) return row;
-      const fill = overwrite || !row.product || auto.has(`paint:${row.part}`);
+      const fill = po || !row.product || auto.has(`paint:${row.part}`);
       if (!fill) return row;
+      if (!p) {
+        if (!auto.has(`paint:${row.part}`)) return row;
+        auto.delete(`paint:${row.part}`);
+        return { ...row, product: "", cans: "" };
+      }
       auto.add(`paint:${row.part}`);
       return { ...row, product: p.product.join("・"), cans: `${p.cans}缶` };
     });
-    if (f.photocat && (overwrite || !s.notes.includes("光触媒"))) {
-      const line = "・外壁には光触媒コーティングを施工します。";
-      if (!s.notes.includes(line)) s.notes = s.notes ? `${s.notes}\n${line}` : line;
-    }
+    const line = "・外壁には光触媒コーティングを施工します。";
+    if (f.photocat && !s.notes.includes(line)) s.notes = s.notes ? `${s.notes}\n${line}` : line;
+    if (!f.photocat && replan && s.notes.includes(line)) s.notes = s.notes.split("\n").filter((x) => x !== line).join("\n");
   }
   s.auto = [...auto];
   return s;

@@ -8,7 +8,7 @@ import { useParams } from "next/navigation";
 import { useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle, useMe } from "@/lib/store/selectors";
-import { approveSubOrder, createSubOrders, deleteSubOrder, ensureSiteSheet, patchSubOrder } from "@/lib/store/actions-orders";
+import { approveSubOrder, createSubOrders, deleteSubOrder, ensureSiteSheet, patchSubOrder, chooseEstimatePlan } from "@/lib/store/actions-orders";
 import { buildDrafts, initialAssignment, subLineAmount, subOrderTotals, type Assignment } from "@/lib/domain/suborder";
 import { lineAmount, yen } from "@/lib/domain/estimate-calc";
 import { TRADES, type SubOrder, type Trade } from "@/lib/domain/types";
@@ -28,9 +28,24 @@ export default function OrdersPage() {
 
   const contract = s.contracts.filter((c) => c.caseId === id && c.status !== "取消").sort((a, z) => z.createdAt.localeCompare(a.createdAt))[0];
   const ests = s.estimates.filter((e) => e.caseId === id && e.status !== "失効").sort((a, z) => z.createdAt.localeCompare(a.createdAt));
-  const options = ests.flatMap((e) => e.plans.map((p) => ({ key: `${e.id}|${p.id}`, label: `${e.number} ${p.name}`, est: e, plan: p })));
-  const defKey = contract ? `${contract.estimateId}|${contract.planId}` : (options[0]?.key ?? "");
-  const [srcKey, setSrcKey] = useState(defKey);
+  const isContractPlan = (e: { id: string }, p: { id: string }) => !!contract && contract.estimateId === e.id && contract.planId === p.id;
+  const options = ests.flatMap((e) =>
+    e.plans.map((p) => ({
+      key: `${e.id}|${p.id}`,
+      label: `${e.number} ${p.name}${isContractPlan(e, p) ? "（契約したプラン）" : !contract && e.chosenPlanId === p.id && e.plans.length > 1 ? "（進めるプラン）" : ""}`,
+      est: e,
+      plan: p,
+    })),
+  );
+  const chosen = ests.find((e) => e.chosenPlanId && e.plans.some((p) => p.id === e.chosenPlanId));
+  const defKey = contract ? `${contract.estimateId}|${contract.planId}` : chosen ? `${chosen.id}|${chosen.chosenPlanId}` : (options[0]?.key ?? "");
+  const [srcKey, setSrcKeyRaw] = useState(defKey);
+  const setSrcKey = (k: string) => {
+    setSrcKeyRaw(k);
+    // 契約前は、選んだプランを「進めるプラン」として覚えておく（現場シートもこのプランで作る）
+    const [eid, pid] = k.split("|");
+    if (!contract && eid && pid) chooseEstimatePlan(eid, pid);
+  };
   const src = options.find((o) => o.key === srcKey) ?? options.find((o) => o.key === defKey);
   const orders = s.subOrders.filter((o) => o.caseId === id).sort((a, z) => z.createdAt.localeCompare(a.createdAt));
 
@@ -126,6 +141,7 @@ function Builder({
   const [a, setA] = useState<Assignment>(() => initialAssignment(plan, subs));
   const [open, setOpen] = useState(false);
   const contract = contractId ? s.contracts.find((c) => c.id === contractId) : undefined;
+  const caseContract = s.contracts.find((c) => c.caseId === caseId && c.status !== "取消");
   const [issueDate, setIssueDate] = useState(todayIso());
   const [start, setStart] = useState(contract?.startDate ?? "");
   const [end, setEnd] = useState(contract?.endDate ?? "");
@@ -157,7 +173,8 @@ function Builder({
           </Field>
         </div>
       </div>
-      {!contract && <Callout tone="warn">まだ契約していない見積です。通常は契約後に発注します。</Callout>}
+      {!caseContract && <Callout tone="warn">まだ契約していない見積です。通常は契約後に発注します。</Callout>}
+      {caseContract && !contract && <Callout tone="warn">契約したプランとは別のプランを選んでいます。発注内容が契約と合っているか確認してください。</Callout>}
 
       <div className="mt-4">
         <div className="mb-2 text-sm font-semibold">工種ごとの発注先</div>
@@ -262,7 +279,19 @@ function Builder({
                 </tbody>
               </table>
               {d.lines.some((l) => l.needsCheck) && <p className="mt-1 text-xs text-warn">黄色の行は単価表にない項目です。発注書をつくった後に確認・修正してください。</p>}
-              {d.skipped.length > 0 && <p className="mt-1 text-xs text-muted">載せなかった行：{d.skipped.map((x) => x.name).join("、")}</p>}
+              {d.skipped.length > 0 && (
+                <div className="mt-2 rounded-xl bg-warn/10 p-2 text-xs">
+                  <span className="font-semibold">この業者の単価表にないため載せなかった見積の行：</span>
+                  {d.skipped.map((x) => x.name).join("、")}
+                  <div className="mt-1 text-muted">
+                    発注する場合は、
+                    <a href="/vendors" className="text-accent underline">
+                      協力業者・単価表
+                    </a>
+                    で「{d.vendor.name}」に行を追加してください（例：屋根塗装の単価）。作った後の発注書を直接直すこともできます。
+                  </div>
+                </div>
+              )}
             </div>
           );
         })}

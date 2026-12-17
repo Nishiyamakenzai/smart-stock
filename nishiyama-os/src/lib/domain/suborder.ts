@@ -25,6 +25,7 @@ export function classifyLine(line: LineLike): LineClass {
   const name = normalizeJa(line.name);
   const all = normalizeJa(`${line.category} ${line.name} ${line.spec.join(" ")}`);
   if (has(name, /値引|出精|端数調整/)) return { trade: null, material: false, reason: "値引" };
+  if (has(name, /エコキュート|給湯器|電気温水器|IH|太陽光|蓄電池/)) return { trade: "電気・設備", material: false, reason: "設備" };
   if (line.category === "諸経費" || has(name, /諸経費|管理費|運搬|産廃|廃材|いえかるて|保険|瑕疵|保証料|交通費|駐車場代|HOME ?SHI?E?I?LD/i))
     return { trade: null, material: false, reason: "自社経費" };
   if (line.paintId || line.unit === "缶" || line.unit === "kg" || has(name, /^アステックペイント|塗料代|材料費/))
@@ -238,6 +239,8 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[]): Omit
   // 「毎回載せる」行は最後に回す（諸経費が最後に来る発注書の並びに合わせる）
   lines.sort((x, y) => Number(x.basis === "単価表（毎回）") - Number(y.basis === "単価表（毎回）"));
   const notes = [...vendor.standardNotes];
+  // 単価表に屋根塗装の行がなくても、見積に屋根の塗装があれば「洗浄のみ」とは書かない
+  if (!roofPaint) roofPaint = est.some((l) => MATCH_RULES["roof-paint"].test(normalizeJa(l.name), l) && !has(normalizeJa(l.name), /洗浄/));
   if (roofWash > 0 && !roofPaint) notes.push(`屋根は高圧洗浄のみ（屋根面積${roofWash}㎡）。屋根塗装は含まない。`);
   return { lines, notes, skipped };
 }

@@ -9,7 +9,7 @@ import { aiGuard } from "@/lib/server/guard";
 import { z } from "zod";
 import { pdfItems } from "@/lib/pdf-items";
 import { aiEnabled, callStructured, errorResponse } from "@/lib/ai/server";
-import { categoryOf, normalizeUnit, parseDocument, type ImportedDoc } from "@/lib/domain/doc-import";
+import { categoryOf, normalizeUnit, parseDocuments, type ImportedDoc } from "@/lib/domain/doc-import";
 
 const MAX = 20 * 1024 * 1024;
 
@@ -61,14 +61,14 @@ export async function POST(req: Request) {
   const type = file.type || (file.name.toLowerCase().endsWith(".pdf") ? "application/pdf" : "");
   const buf = new Uint8Array(await file.arrayBuffer());
 
-  let ruleDoc: ImportedDoc | null = null;
   if (type === "application/pdf") {
+    let docs: ImportedDoc[] = [];
     try {
-      ruleDoc = parseDocument(await pdfItems(buf));
+      docs = parseDocuments(await pdfItems(buf));
     } catch {
-      ruleDoc = null;
+      docs = [];
     }
-    if (ruleDoc && ruleDoc.lines.length) return Response.json({ mode: "rule", doc: ruleDoc });
+    if (docs.length && docs[0].lines.length) return Response.json({ mode: "rule", doc: docs[0], docs });
   } else if (!type.startsWith("image/")) {
     return Response.json({ error: "PDFまたは画像（写真）を選んでください" }, { status: 415 });
   }

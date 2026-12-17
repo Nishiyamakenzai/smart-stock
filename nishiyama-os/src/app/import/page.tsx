@@ -35,7 +35,12 @@ function ImportInner() {
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
-  const [doc, setDoc] = useState<ImportedDoc | null>(null);
+  const [docs, setDocs] = useState<ImportedDoc[]>([]);
+  const [sel, setSel] = useState<number | null>(null);
+  const doc = sel !== null ? (docs[sel] ?? null) : null;
+  // お客様名・工事名・住所の修正は、全部のプランにそろえる
+  const setDoc = (d: ImportedDoc) =>
+    setDocs((ds) => ds.map((x, i) => (i === sel ? d : { ...x, customerName: d.customerName, title: d.title, siteAddress: d.siteAddress })));
   const [mode, setMode] = useState<"claude" | "rule">("rule");
   const [target, setTarget] = useState<string>(fixedCase ?? "new");
   const [done, setDone] = useState<Done | null>(null);
@@ -45,13 +50,15 @@ function ImportInner() {
   const read = async (f: File) => {
     setFile(f);
     setErr(null);
-    setDoc(null);
+    setDocs([]);
+    setSel(null);
     setBusy(true);
     try {
       const j = await readDocumentFile(f);
       if (j.usage) logAiUsage({ feature: "estimate-import", mode: "claude", ...j.usage });
       setMode(j.mode);
-      setDoc(j.doc);
+      setDocs(j.docs);
+      setSel(j.docs.length > 1 ? null : 0);
       if (!fixedCase) {
         // 同じお名前のお客様がいれば候補にする
         const name = j.doc.customerName.replace(/[\s〓]/g, "");
@@ -84,13 +91,54 @@ function ImportInner() {
           </div>
         )}
       </Card>
-      {doc && file && <Review doc={doc} setDoc={setDoc} mode={mode} file={file} target={target} setTarget={setTarget} fixed={fixed} cases={cases} onDone={setDone} />}
+      {docs.length > 1 && <PlanChooser docs={docs} sel={sel} onSelect={setSel} taxRate={s.settings.taxRate} />}
+      {doc && file && <Review key={sel ?? 0} doc={doc} allPlans={docs} setDoc={setDoc} mode={mode} file={file} target={target} setTarget={setTarget} fixed={fixed} cases={cases} onDone={setDone} />}
     </div>
+  );
+}
+
+/** 1つの見積書に複数のプランがあるとき、進めるプランを選ぶ */
+function PlanChooser({ docs, sel, onSelect, taxRate }: { docs: ImportedDoc[]; sel: number | null; onSelect: (i: number) => void; taxRate: number }) {
+  const totalOf = (d: ImportedDoc) => {
+    if (d.total !== null) return d.total;
+    const sub = importedSum(d) - (d.discount ?? 0);
+    return sub + Math.floor(sub * taxRate);
+  };
+  return (
+    <Card title={`この見積書には ${docs.length} つのプランがあります。どのプランで進めますか？`}>
+      <p className="mb-3 text-sm text-muted">選んだプランで契約・外注発注書・現場管理シートをつくります。ほかのプランも見積の中に残るので、あとから変えられます。</p>
+      <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
+        {docs.map((d, i) => (
+          <button
+            key={i}
+            onClick={() => onSelect(i)}
+            className={cx("rounded-2xl border-2 p-4 text-left transition", sel === i ? "border-accent bg-accent/5 ring-2 ring-accent/20" : "border-line hover:bg-surface-2")}
+          >
+            <div className="flex items-center justify-between gap-2">
+              <span className="font-bold">{d.planName || `プラン${i + 1}`}</span>
+              {sel === i && <Badge tone="ok">このプランで進める</Badge>}
+            </div>
+            <div className="num mt-1 text-xl font-bold">¥{yen(totalOf(d))}</div>
+            <div className="text-xs text-muted">
+              税込 ・ {d.lines.length}行{d.warranty.length ? ` ・ 保証 ${d.warranty.map((w) => `${w.label.replace(/工事$/, "")}${w.years}年`).join("/")}` : ""}
+            </div>
+            <div className="mt-1 line-clamp-2 text-xs text-muted">
+              {d.lines
+                .filter((l) => l.unit === "缶")
+                .map((l) => l.name)
+                .join("、")}
+            </div>
+          </button>
+        ))}
+      </div>
+      {sel === null && <p className="mt-3 text-center text-sm font-semibold text-warn">プランを1つ選ぶと、中身の確認に進みます</p>}
+    </Card>
   );
 }
 
 function Review({
   doc,
+  allPlans,
   setDoc,
   mode,
   file,
@@ -101,6 +149,7 @@ function Review({
   onDone,
 }: {
   doc: ImportedDoc;
+  allPlans: ImportedDoc[];
   setDoc: (d: ImportedDoc) => void;
   mode: "claude" | "rule";
   file: File;
@@ -277,6 +326,7 @@ function Review({
             try {
               const r = await importEstimate({
                 doc,
+                allPlans,
                 file,
                 mode,
                 caseId: target === "new" ? undefined : target,

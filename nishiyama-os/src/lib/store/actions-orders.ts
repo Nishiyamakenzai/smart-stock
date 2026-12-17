@@ -62,6 +62,15 @@ const toUnit = (u: string): { unit: Unit; note?: string } => {
   return { unit: "式", note: `元の単位：${u}` };
 };
 
+const PLAN_COLORS: [RegExp, string][] = [
+  [/ホワイト/, "#9aa0a6"],
+  [/ブロンズ/, "#a0612b"],
+  [/シルバー/, "#6b7a8f"],
+  [/ゴールド/, "#b8901a"],
+  [/プラチナ/, "#8e1b8e"],
+];
+const planColor = (name: string) => PLAN_COLORS.find(([re]) => re.test(name))?.[1] ?? "#8e1b8e";
+
 export function planFromImport(doc: ImportedDoc): EstimatePlan {
   const lines: EstimateLine[] = doc.lines.map((l) => {
     const u = toUnit(l.unit);
@@ -82,7 +91,7 @@ export function planFromImport(doc: ImportedDoc): EstimatePlan {
   return {
     id: uid("pl"),
     name: doc.planName || "取込プラン",
-    color: "#8e1b8e",
+    color: planColor(doc.planName),
     lines,
     discount: doc.discount ? { mode: "amount", amount: doc.discount, unit: 10000 } : { mode: "none", amount: 0, unit: 10000 },
     warranty: doc.warranty.map((w) => ({ label: w.label, years: w.years })),
@@ -90,7 +99,10 @@ export function planFromImport(doc: ImportedDoc): EstimatePlan {
 }
 
 export async function importEstimate(input: {
+  /** 進めるプラン */
   doc: ImportedDoc;
+  /** 同じ見積書に入っていた全部のプラン（doc を含む・書類の順）。1プランなら省略 */
+  allPlans?: ImportedDoc[];
   file?: File;
   mode: "claude" | "rule";
   caseId?: string;
@@ -112,7 +124,9 @@ export async function importEstimate(input: {
     mediaId = m?.id;
   }
   const s = getState();
-  const plan = planFromImport(doc);
+  const docs = input.allPlans && input.allPlans.length > 1 ? input.allPlans : [doc];
+  const plans = docs.map((x) => planFromImport(x));
+  const plan = plans[Math.max(0, docs.indexOf(doc))];
   const id = uid("es");
   const t = nowIso();
   const issue = doc.issueDate ?? todayIso();
@@ -126,7 +140,8 @@ export async function importEstimate(input: {
     workType: "外部見積取込",
     issueDate: issue,
     validUntil: doc.validUntil ?? addDays(issue, s.settings.validDays),
-    plans: [plan],
+    plans,
+    chosenPlanId: plan.id,
     parseNotes: doc.warnings,
     imported: { mediaId, fileName: input.file?.name ?? "", importedAt: t, mode: input.mode, originalTotal: doc.total },
     createdBy: s.currentUserId,
@@ -146,7 +161,7 @@ export async function importEstimate(input: {
       if (pr && !pr.address && doc.siteAddress) pr.address = doc.siteAddress;
       if (cu && !cu.address && doc.siteAddress) cu.address = doc.siteAddress;
     },
-    { action: "外部の見積書を取り込み", entity: "estimate", entityId: id, detail: `${input.file?.name ?? ""} ${plan.lines.length}行` },
+    { action: "外部の見積書を取り込み", entity: "estimate", entityId: id, detail: `${input.file?.name ?? ""} ${plans.length > 1 ? `${plans.length}プランのうち「${plan.name}」で進める` : `${plan.lines.length}行`}` },
   );
   return { caseId: cid, estimateId: id, planId: plan.id };
 }
@@ -250,15 +265,34 @@ export function deleteSubOrder(id: string) {
 }
 
 // ───── 現場管理シート ─────
-export function siteContext(caseId: string): SiteContext {
+/** 現場シート・発注書の元にする見積とプラン：シートで選んだもの → 契約 → 採用プラン → 最新の見積の1つ目 */
+export function sourcePlan(caseId: string, pick?: { estimateId: string; planId: string }) {
+  const s = getState();
+  const ct = s.contracts.filter((x) => x.caseId === caseId && x.status !== "取消").sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
+  const ests = s.estimates.filter((e) => e.caseId === caseId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
+  const ref = pick ?? (ct ? { estimateId: ct.estimateId, planId: ct.planId } : undefined);
+  const est = ref ? s.estimates.find((e) => e.id === ref.estimateId) : ests.find((e) => e.status !== "失効");
+  const plan = (ref && est?.plans.find((p) => p.id === ref.planId)) || est?.plans.find((p) => p.id === est.chosenPlanId) || est?.plans[0];
+  return { ct, est, plan };
+}
+
+/** 見積のうち、進めるプランを選ぶ */
+export function chooseEstimatePlan(estimateId: string, planId: string) {
+  update(
+    (d) => {
+      const e = d.estimates.find((x) => x.id === estimateId);
+      if (e && e.plans.some((p) => p.id === planId)) e.chosenPlanId = planId;
+    },
+    { action: "進めるプランを選択", entity: "estimate", entityId: estimateId, detail: planId },
+  );
+}
+
+export function siteContext(caseId: string, pick?: { estimateId: string; planId: string }): SiteContext {
   const s = getState();
   const c = s.cases.find((x) => x.id === caseId);
   const cu = c && s.customers.find((x) => x.id === c.customerId);
   const pr = c && s.properties.find((x) => x.id === c.propertyId);
-  const ct = s.contracts.filter((x) => x.caseId === caseId && x.status !== "取消").sort((a, b) => b.createdAt.localeCompare(a.createdAt))[0];
-  const ests = s.estimates.filter((e) => e.caseId === caseId).sort((a, b) => b.createdAt.localeCompare(a.createdAt));
-  const est = ct ? s.estimates.find((e) => e.id === ct.estimateId) : ests.find((e) => e.status !== "失効");
-  const plan = ct ? est?.plans.find((p) => p.id === ct.planId) : est?.plans[0];
+  const { ct, est, plan } = sourcePlan(caseId, pick);
   return {
     siteNo: est?.number,
     customerName: cu?.name,
@@ -278,6 +312,8 @@ export function ensureSiteSheet(caseId: string): string {
   if (found) return found.id;
   const id = uid("ss");
   const sheet = autoFillSiteSheet(blankSiteSheet(id, caseId, todayIso(), nowIso()), siteContext(caseId));
+  const src = sourcePlan(caseId);
+  if (src.est && src.plan) sheet.source = { estimateId: src.est.id, planId: src.plan.id };
   update((d) => void d.siteSheets.push(sheet), { action: "現場管理シートを作成", entity: "siteSheet", entityId: id });
   return id;
 }
@@ -291,12 +327,26 @@ export function patchSiteSheet(id: string, fn: (s: SiteSheet) => void) {
   });
 }
 
+/** 現場シートの元にするプランを変えて、プランから決まる欄を入れ直す（手で書いた欄はそのまま） */
+export function setSiteSheetPlan(id: string, estimateId: string, planId: string) {
+  update(
+    (d) => {
+      const i = d.siteSheets.findIndex((y) => y.id === id);
+      if (i < 0) return;
+      const sh = d.siteSheets[i];
+      const source = { estimateId, planId };
+      d.siteSheets[i] = { ...autoFillSiteSheet({ ...sh, source }, siteContext(sh.caseId, source), false, true), source, updatedAt: nowIso() };
+    },
+    { action: "現場シートのプランを変更", entity: "siteSheet", entityId: id },
+  );
+}
+
 export function refillSiteSheet(id: string) {
   update(
     (d) => {
       const i = d.siteSheets.findIndex((y) => y.id === id);
       if (i < 0) return;
-      d.siteSheets[i] = { ...autoFillSiteSheet(d.siteSheets[i], siteContext(d.siteSheets[i].caseId)), updatedAt: nowIso() };
+      d.siteSheets[i] = { ...autoFillSiteSheet(d.siteSheets[i], siteContext(d.siteSheets[i].caseId, d.siteSheets[i].source)), updatedAt: nowIso() };
     },
     { action: "現場管理シートを自動で入れ直し", entity: "siteSheet", entityId: id },
   );
