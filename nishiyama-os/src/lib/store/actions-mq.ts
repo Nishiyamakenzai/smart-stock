@@ -205,3 +205,42 @@ export function importMq(data: unknown): { projects: number; books: number } {
   );
   return { projects: d.projects.length, books: d.books.length };
 }
+
+/**
+ * COATEX のデータを写す。前に取り込んだ COATEX の案件は置き換える（二重にしない）。
+ * システム連動（契約から自動）の案件はそのまま残す。
+ */
+export function applyCoatexImport(
+  plan: import("../domain/mq-coatex").CoatexPlan,
+  opts: { projectIds: Set<string>; parts: Partial<Record<keyof import("../domain/mq-coatex").CoatexPlan["has"] | "favorites", boolean>>; removeOtherManual: boolean },
+) {
+  const { fy } = plan;
+  const pick = plan.projects.filter((p) => opts.projectIds.has(p.id));
+  update(
+    (d) => {
+      d.mqProjects = d.mqProjects.filter((p) => {
+        if (p.id.startsWith(`coatex-${fy}-`)) return false;
+        if (opts.removeOtherManual && p.fy === fy && !p.contractId) return false;
+        return true;
+      });
+      d.mqProjects.unshift(...pick);
+      let b = d.mqBooks.find((x) => x.fy === fy);
+      if (!b) {
+        b = makeBook(d, fy);
+        d.mqBooks.push(b);
+      }
+      const src = plan.book;
+      if (opts.parts.mf) b.mf = src.mf;
+      if (opts.parts.ab) b.ab = src.ab;
+      if (opts.parts.targets) b.targets = src.targets;
+      if (opts.parts.bs) b.bs = src.bs;
+      if (opts.parts.prev) b.prev = src.prev;
+      if (opts.parts.prev2) b.prev2 = src.prev2;
+      if (opts.parts.promo) b.promo = src.promo;
+      if (opts.parts.favorites && src.favorites?.length) b.favorites = src.favorites;
+      b.updatedAt = nowIso();
+    },
+    { action: "COATEXのデータを経営管理に取り込み", entity: "mqBook", entityId: `fy-${fy}`, detail: `案件${pick.length}件` },
+  );
+  return pick.length;
+}

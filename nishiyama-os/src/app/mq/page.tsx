@@ -184,7 +184,7 @@ export default function MqPage() {
       {tab === "bs" && <BalanceSheet book={book} />}
       {tab === "share" && <Share book={book} projects={s.mqProjects} />}
       {tab === "promo" && <Promo book={book} c={c} />}
-      {tab === "settings" && <MqSettings book={book} onExcel={() => downloadMqExcel(book, s.mqProjects)} />}
+      {tab === "settings" && <MqSettings book={book} onExcel={() => downloadMqExcel(book, s.mqProjects)} onFy={setFy} />}
     </div>
   );
 }
