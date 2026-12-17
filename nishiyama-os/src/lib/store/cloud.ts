@@ -385,23 +385,48 @@ class SyncEngine {
 
   private async uploadBlobs() {
     const s = getState();
+    let failed = "";
     for (const m of s.media) {
       for (const key of [m.blobKey, m.annotatedBlobKey]) {
         if (!key || this.meta.uploaded[key]) continue;
         const blob = await idb.getBlob(key);
         if (!blob) continue; // 他の端末で撮った写真（表示時に取り寄せる）
-        const res = await fetch(`/api/media/${encodeURIComponent(key)}`, { method: "PUT", headers: { "Content-Type": blob.type || m.mimeType }, body: blob });
-        if (!res.ok) throw new Error(`写真のアップロードに失敗しました (${res.status})`);
+        try {
+          await putBlob(key, blob, blob.type || m.mimeType);
+        } catch (e) {
+          failed = e instanceof Error ? e.message : String(e);
+          continue; // 1つ失敗しても、ほかのファイルは送る（失敗したものは次回もう一度）
+        }
         this.meta.uploaded[key] = 1;
         await this.saveMeta();
       }
     }
+    if (failed) throw new Error(failed);
   }
 
   markUploaded(key: string) {
     this.meta.uploaded[key] = 1;
     void this.saveMeta();
   }
+}
+
+/** サーバーの関数が受け取れる大きさ（Vercel は 4.5MB まで）。これより大きいファイルはブラウザから直接保存する */
+const DIRECT_LIMIT = 4 * 1024 * 1024;
+let uploadPrefix: string | null = null;
+
+async function putBlob(key: string, blob: Blob, type: string) {
+  if (blob.size <= DIRECT_LIMIT) {
+    const res = await fetch(`/api/media/${encodeURIComponent(key)}`, { method: "PUT", headers: { "Content-Type": type }, body: blob });
+    if (!res.ok) throw new Error(`ファイルの保存に失敗しました (${res.status})`);
+    return;
+  }
+  if (!uploadPrefix) {
+    const r = await fetch("/api/media-upload");
+    if (!r.ok) throw new Error(`ファイルの保存に失敗しました (${r.status})`);
+    uploadPrefix = ((await r.json()) as { prefix: string }).prefix;
+  }
+  const { upload } = await import("@vercel/blob/client");
+  await upload(`${uploadPrefix}${key}`, blob, { access: "private", handleUploadUrl: "/api/media-upload", contentType: type, multipart: blob.size > 8 * 1024 * 1024 });
 }
 
 /** 手元にない写真をクラウドから取り寄せる */

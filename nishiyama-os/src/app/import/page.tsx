@@ -1,4 +1,5 @@
 "use client";
+import { readDocumentFile } from "@/lib/client/read-document";
 /**
  * 外部の見積書を取り込む（ペイントブレイン等で作ったPDF）
  * PDFを選ぶ → 読み取り結果を確認・修正 → 見積として登録 → そのまま契約 → 外注発注・現場シートへ
@@ -47,13 +48,9 @@ function ImportInner() {
     setDoc(null);
     setBusy(true);
     try {
-      const fd = new FormData();
-      fd.append("file", f);
-      const res = await fetch("/api/ai/import-document", { method: "POST", body: fd });
-      const j = (await res.json().catch(() => ({ error: "サーバーに接続できませんでした" }))) as { error?: string; doc?: ImportedDoc; mode?: "claude" | "rule"; usage?: { model: string; inputTokens: number; outputTokens: number; costUsd: number } };
-      if (!res.ok || !j.doc) throw new Error(j.error ?? `読み取れませんでした (${res.status})`);
+      const j = await readDocumentFile(f);
       if (j.usage) logAiUsage({ feature: "estimate-import", mode: "claude", ...j.usage });
-      setMode(j.mode ?? "rule");
+      setMode(j.mode);
       setDoc(j.doc);
       if (!fixedCase) {
         // 同じお名前のお客様がいれば候補にする

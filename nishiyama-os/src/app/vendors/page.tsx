@@ -1,4 +1,5 @@
 "use client";
+import { readDocumentFile } from "@/lib/client/read-document";
 /**
  * 協力業者と単価表
  * - 業者ごとに「発注書の1行の作り方（品名・拾う見積行・単位・単価・数量合計／1式）」を持つ
@@ -89,11 +90,7 @@ function VendorEditor({ v }: { v: Subcontractor }) {
     setBusy(true);
     setMsg(null);
     try {
-      const fd = new FormData();
-      fd.append("file", f);
-      const res = await fetch("/api/ai/import-document", { method: "POST", body: fd });
-      const j = (await res.json().catch(() => ({}))) as { error?: string; doc?: ImportedDoc };
-      if (!res.ok || !j.doc) throw new Error(j.error ?? "読み取れませんでした");
+      const j = await readDocumentFile(f);
       const d = j.doc;
       if (!d.lines.length) throw new Error("発注書の明細が読み取れませんでした");
       if (!confirm(`${d.vendorName || "この業者"}の発注書から、単価表${d.lines.length}行・注意事項${d.notes.length}件を読み込みます。今の単価表は置き換わります。よろしいですか？`)) return;

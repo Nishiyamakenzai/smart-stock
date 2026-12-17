@@ -7,26 +7,11 @@
  */
 import { aiGuard } from "@/lib/server/guard";
 import { z } from "zod";
-import { getDocumentProxy } from "unpdf";
+import { pdfItems } from "@/lib/pdf-items";
 import { aiEnabled, callStructured, errorResponse } from "@/lib/ai/server";
-import { categoryOf, normalizeUnit, parseDocument, type ImportedDoc, type PosItem } from "@/lib/domain/doc-import";
+import { categoryOf, normalizeUnit, parseDocument, type ImportedDoc } from "@/lib/domain/doc-import";
 
 const MAX = 20 * 1024 * 1024;
-
-async function pdfItems(buf: Uint8Array): Promise<PosItem[]> {
-  const pdf = await getDocumentProxy(buf);
-  const items: PosItem[] = [];
-  for (let p = 1; p <= Math.min(pdf.numPages, 30); p++) {
-    const page = await pdf.getPage(p);
-    const vp = page.getViewport({ scale: 1 });
-    const tc = await page.getTextContent();
-    for (const it of tc.items) {
-      if (!("str" in it) || !it.str.trim()) continue;
-      items.push({ page: p, x: it.transform[4], y: vp.height - it.transform[5], w: it.width, str: it.str });
-    }
-  }
-  return items;
-}
 
 const AiLine = z.object({
   section: z.string().describe("見出し（例：仮設工事・外壁工事）"),
