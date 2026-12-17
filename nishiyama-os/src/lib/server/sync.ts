@@ -11,7 +11,7 @@ import { HttpError, type Member } from "./auth";
 import { can } from "@/lib/domain/permissions";
 import { computePlanTotals } from "@/lib/domain/estimate-calc";
 import { DEFAULT_SETTINGS } from "@/lib/domain/masters-seed";
-import { adminOnly, KINDS, type Change, type RemoteRow } from "@/lib/sync/spec";
+import { adminOnly, KINDS, ORDER_KINDS, type Change, type RemoteRow } from "@/lib/sync/spec";
 import type { Contract, Estimate, EstimateSettings, Paint, WorkItem } from "@/lib/domain/types";
 
 const PAGE = 1500;
@@ -45,8 +45,9 @@ export async function pull(m: Member, since: number) {
     [m.store_id, since],
   );
   const hide = !can(m.role, "estimate.viewProfit");
-  const out = rows.map((r) => ({ kind: r.kind, id: r.id, deleted: r.deleted, rev: Number(r.rev), data: hide ? stripCosts(r.kind, r.data) : r.data }));
-  return { rows: out, rev: out.length ? out[out.length - 1].rev : since, more: rows.length === PAGE };
+  const orders = can(m.role, "order.view");
+  const out = rows.filter((r) => orders || !ORDER_KINDS.has(r.kind)).map((r) => ({ kind: r.kind, id: r.id, deleted: r.deleted, rev: Number(r.rev), data: hide ? stripCosts(r.kind, r.data) : r.data }));
+  return { rows: out, rev: rows.length ? Number(rows[rows.length - 1].rev) : since, more: rows.length === PAGE };
 }
 
 async function existing(kind: string, ids: string[], store: string): Promise<Map<string, Obj>> {
@@ -113,6 +114,10 @@ export async function push(m: Member, changes: Change[]) {
     }
     if (adminOnly(c.kind, c.id) && m.role !== "admin") {
       rejected.push({ kind: c.kind, id: c.id, reason: "管理者のみ変更できます" });
+      continue;
+    }
+    if (ORDER_KINDS.has(c.kind) && !can(m.role, "order.view")) {
+      rejected.push({ kind: c.kind, id: c.id, reason: "発注の権限がありません" });
       continue;
     }
     ok.push(c);

@@ -1,0 +1,297 @@
+/**
+ * 外注発注書の自動作成
+ *
+ * 1. 見積の各行を工種（足場・塗装・シーリング…）に振り分ける。諸経費・保険・値引は自社分、塗料（缶）は支給材料として除く
+ * 2. 工種ごとに発注先の協力業者を決める（業者マスターの並び順が上の業者が標準）
+ * 3. 業者の「単価表」に沿って見積の行を拾い、発注書の行をつくる
+ *    例）外壁と屋根の高圧洗浄 → 「高圧洗浄（屋根/外壁）」260.45㎡ × 50円 にまとめる／付帯部は 1式 50,000円
+ * 4. 単価表にない行は、業者の掛け率（販売単価×掛け率）で仮に載せて「要確認」にする
+ * 金額はすべてプログラムで計算する。発注の確定には必ず人の承認を通す。
+ */
+import type { EstimateLine, EstimatePlan, MatchRule, Subcontractor, SubOrderLine, Trade, VendorPriceItem } from "./types";
+
+export function normalizeJa(s: string): string {
+  return s.normalize("NFKC").replace(/[\s　]+/g, " ").trim();
+}
+
+const has = (s: string, re: RegExp) => re.test(s);
+
+export type LineClass = { trade: Trade | null; material: boolean; reason: string };
+
+type LineLike = Pick<EstimateLine, "category" | "name" | "spec" | "unit"> & { paintId?: string };
+
+/** 見積の1行を工種に振り分ける（trade=null は自社分で発注しない） */
+export function classifyLine(line: LineLike): LineClass {
+  const name = normalizeJa(line.name);
+  const all = normalizeJa(`${line.category} ${line.name} ${line.spec.join(" ")}`);
+  if (has(name, /値引|出精|端数調整/)) return { trade: null, material: false, reason: "値引" };
+  if (line.category === "諸経費" || has(name, /諸経費|管理費|運搬|産廃|廃材|いえかるて|保険|瑕疵|保証料|交通費|駐車場代|HOME ?SHI?E?I?LD/i))
+    return { trade: null, material: false, reason: "自社経費" };
+  if (line.paintId || line.unit === "缶" || line.unit === "kg" || has(name, /^アステックペイント|塗料代|材料費/))
+    return { trade: "塗装", material: true, reason: "材料（自社手配）" };
+  if (has(all, /足場|養生シート|飛散防止|メッシュシート|昇降階段|仮設/)) return { trade: "足場", material: false, reason: "仮設" };
+  if (has(name, /防水|ウレタン|FRP|トップコート/)) return { trade: "防水", material: false, reason: "防水" };
+  if (has(name, /カバー工法|ガルバ|板金|棟包|ルーフィング|葺き|屋根材交換|金属サイディング|胴縁/) && !has(name, /塗装|釘打/)) return { trade: "板金・屋根", material: false, reason: "板金" };
+  if (has(name, /雨樋(交換|取替|修理)|樋(交換|取替|修理)/)) return { trade: "雨樋", material: false, reason: "雨樋" };
+  if (has(name, /シーリング|コーキング/)) return { trade: "シーリング", material: false, reason: "シーリング" };
+  if (has(name, /電気|アンテナ|エアコン|給湯/)) return { trade: "電気・設備", material: false, reason: "設備" };
+  return { trade: "塗装", material: false, reason: "塗装" };
+}
+
+/** 単価表の拾い方（見積のどの行が当てはまるか） */
+export const MATCH_RULES: Record<MatchRule, { label: string; test: (n: string, l: LineLike) => boolean }> = {
+  "sealing-replace": { label: "シーリング打替", test: (n) => has(n, /シーリング|コーキング/) && has(n, /打替|打ち替|打換|撤去/) },
+  "sealing-overlay": { label: "シーリング増打", test: (n) => has(n, /シーリング|コーキング/) && has(n, /増打|増し打|打増|打ち増/) },
+  wash: { label: "高圧洗浄（外壁・屋根）", test: (n) => has(n, /洗浄/) },
+  "wall-prep": { label: "外壁 養生・下地処理", test: (n, l) => l.category !== "屋根工事" && ((has(n, /養生/) && !has(n, /シート/)) || has(n, /下地/)) },
+  "wall-paint": { label: "外壁 塗装（施工費）", test: (n, l) => (l.category === "外壁工事" && has(n, /施工費|塗装|塗り|手間/)) || has(n, /外壁.*塗/) },
+  "roof-paint": { label: "屋根 塗装（施工費）", test: (n, l) => (l.category === "屋根工事" && has(n, /施工費|塗装|塗り|手間|ケレン/)) || has(n, /屋根.*塗/) },
+  accessory: {
+    label: "付帯部（軒天・樋・破風・水切など）",
+    test: (n, l) => !has(n, /基礎/) && (l.category === "付帯塗装工事" || has(n, /軒天|樋|破風|鼻隠|水切|シャッター|雨戸|戸袋|庇|幕板|霧除|ダクト|配管|笠木|胴差/)),
+  },
+  foundation: { label: "基礎塗装", test: (n) => has(n, /基礎/) },
+  waterproof: { label: "防水", test: (n, l) => l.category === "防水工事" || has(n, /防水|ウレタン|FRP|トップコート/) },
+  scaffold: { label: "足場", test: (n) => has(n, /足場/) },
+  "scaffold-sheet": { label: "養生シート・ネット", test: (n) => has(n, /シート|ネット|メッシュ/) },
+  stairs: { label: "昇降階段", test: (n) => has(n, /階段/) },
+  always: { label: "毎回載せる（諸経費など）", test: () => false },
+  keywords: { label: "言葉で指定", test: () => false },
+};
+
+/** 発注書の品名から拾い方を推定（過去の発注書PDFから単価表をつくるとき） */
+export function guessRule(name: string): MatchRule {
+  const n = normalizeJa(name);
+  if (has(n, /諸経費|管理費/)) return "always";
+  if (has(n, /シーリング|コーキング/) && has(n, /増|打増/)) return "sealing-overlay";
+  if (has(n, /シーリング|コーキング/)) return "sealing-replace";
+  if (has(n, /洗浄/)) return "wash";
+  if (has(n, /下地|養生/) && !has(n, /シート/)) return "wall-prep";
+  if (has(n, /基礎/)) return "foundation";
+  if (has(n, /付帯/)) return "accessory";
+  if (has(n, /屋根.*塗|屋根塗装/)) return "roof-paint";
+  if (has(n, /外壁.*塗|外壁塗装/)) return "wall-paint";
+  if (has(n, /防水/)) return "waterproof";
+  if (has(n, /階段/)) return "stairs";
+  if (has(n, /シート|ネット|メッシュ/)) return "scaffold-sheet";
+  if (has(n, /足場/)) return "scaffold";
+  return "keywords";
+}
+
+function matches(item: VendorPriceItem, line: LineLike): boolean {
+  const n = normalizeJa(line.name);
+  if (item.rule === "keywords") return item.keywords.some((k) => k.trim() && n.includes(normalizeJa(k)));
+  return MATCH_RULES[item.rule].test(n, line);
+}
+
+const sameUnit = (a: string, b: string) => {
+  const f = (u: string) => normalizeJa(u).replace(/^m2$/, "㎡").replace(/^平米$/, "㎡").replace(/^箇所$/, "ヶ所");
+  return f(a) === f(b);
+};
+const round2 = (n: number) => Math.round(n * 100) / 100;
+const floor10 = (n: number) => Math.floor(n / 10) * 10;
+
+export function subLineAmount(l: Pick<SubOrderLine, "qty" | "unitPrice">): number | null {
+  if (l.qty === null || l.unitPrice === null) return null;
+  return Math.floor(l.qty * l.unitPrice + 1e-9);
+}
+
+export function subOrderTotals(lines: SubOrderLine[], taxRate: number) {
+  let subtotal = 0;
+  let unresolved = 0;
+  for (const l of lines) {
+    const a = subLineAmount(l);
+    if (a === null) unresolved++;
+    else subtotal += a;
+  }
+  const tax = Math.floor(subtotal * taxRate);
+  return { subtotal, tax, total: subtotal + tax, unresolved };
+}
+
+/** 工種の標準の発注先 */
+export function defaultVendor(trade: Trade, subs: Subcontractor[]): Subcontractor | undefined {
+  return subs.filter((s) => s.active && s.trades.includes(trade)).sort((a, b) => a.sortOrder - b.sortOrder)[0];
+}
+
+export interface Assignment {
+  /** 見積行ID → 工種（null = 発注しない） */
+  lineTrade: Record<string, Trade | null>;
+  /** 工種 → 業者ID（"" = 未定） */
+  tradeVendor: Partial<Record<Trade, string>>;
+}
+
+export function initialAssignment(plan: EstimatePlan, subs: Subcontractor[]): Assignment {
+  const lineTrade: Record<string, Trade | null> = {};
+  const tradeVendor: Partial<Record<Trade, string>> = {};
+  for (const l of plan.lines) {
+    const c = classifyLine(l);
+    lineTrade[l.id] = c.material ? null : c.trade;
+    if (c.trade && !c.material && tradeVendor[c.trade] === undefined) tradeVendor[c.trade] = defaultVendor(c.trade, subs)?.id ?? "";
+  }
+  return { lineTrade, tradeVendor };
+}
+
+export interface VendorDraft {
+  vendor: Subcontractor;
+  trades: Trade[];
+  lines: SubOrderLine[];
+  notes: string[];
+  /** どの単価表の行にも当てはまらず、掛け率でも載せなかった見積行 */
+  skipped: { name: string; reason: string }[];
+}
+
+export interface DraftResult {
+  drafts: VendorDraft[];
+  /** 工種は決まったが業者が未定の行 */
+  unassigned: { trade: Trade; lines: EstimateLine[] }[];
+  /** 自社分・材料など、発注書に載せない行 */
+  excluded: { line: EstimateLine; reason: string }[];
+}
+
+/** 割り当てと各業者の単価表から、業者ごとの発注書の中身をつくる */
+export function buildDrafts(plan: EstimatePlan, a: Assignment, subs: Subcontractor[]): DraftResult {
+  const byVendor = new Map<string, { trades: Trade[]; lines: EstimateLine[] }>();
+  const unassigned = new Map<Trade, EstimateLine[]>();
+  const excluded: DraftResult["excluded"] = [];
+  for (const l of plan.lines) {
+    const trade = a.lineTrade[l.id] ?? null;
+    if (!trade) {
+      excluded.push({ line: l, reason: classifyLine(l).reason });
+      continue;
+    }
+    const vid = a.tradeVendor[trade] ?? "";
+    if (!vid || !subs.some((s) => s.id === vid)) {
+      unassigned.set(trade, [...(unassigned.get(trade) ?? []), l]);
+      continue;
+    }
+    const g = byVendor.get(vid) ?? { trades: [], lines: [] };
+    if (!g.trades.includes(trade)) g.trades.push(trade);
+    g.lines.push(l);
+    byVendor.set(vid, g);
+  }
+  const drafts: VendorDraft[] = [];
+  for (const [vid, g] of byVendor) {
+    const vendor = subs.find((s) => s.id === vid)!;
+    drafts.push({ vendor, trades: g.trades, ...linesForVendor(vendor, g.lines) });
+  }
+  drafts.sort((x, y) => x.vendor.sortOrder - y.vendor.sortOrder);
+  return { drafts, unassigned: [...unassigned].map(([trade, lines]) => ({ trade, lines })), excluded };
+}
+
+export function linesForVendor(vendor: Subcontractor, est: EstimateLine[]): Omit<VendorDraft, "vendor" | "trades"> {
+  const used = new Set<string>();
+  const lines: SubOrderLine[] = [];
+  const skipped: VendorDraft["skipped"] = [];
+  let roofWash = 0;
+  let roofPaint = false;
+  for (const item of vendor.priceList) {
+    if (item.rule === "always") {
+      lines.push({ id: `sol-${item.id}`, name: item.name, qty: 1, unit: item.unit || "式", unitPrice: item.unitPrice, basis: "単価表（毎回）" });
+      continue;
+    }
+    const hit = est.filter((l) => !used.has(l.id) && matches(item, l));
+    if (!hit.length) continue;
+    hit.forEach((l) => used.add(l.id));
+    const basis = `見積：${hit.map((l) => normalizeJa(l.name)).join("・")}`;
+    if (item.rule === "roof-paint") roofPaint = true;
+    if (item.mode === "lump") {
+      lines.push({ id: `sol-${item.id}`, name: item.name, qty: 1, unit: item.unit || "式", unitPrice: item.unitPrice, basis });
+      continue;
+    }
+    const counted = hit.filter((l) => l.qty !== null && sameUnit(l.unit, item.unit));
+    const qty = round2(counted.reduce((s, l) => s + (l.qty ?? 0), 0));
+    if (!counted.length) {
+      lines.push({ id: `sol-${item.id}`, name: item.name, qty: null, unit: item.unit, unitPrice: item.unitPrice, basis: `${basis}（単位が合わないため数量を入れてください）`, needsCheck: true });
+      continue;
+    }
+    let name = item.name;
+    if (item.rule === "wash") {
+      const roof = round2(counted.filter((l) => l.category === "屋根工事").reduce((s, l) => s + (l.qty ?? 0), 0));
+      const wall = counted.some((l) => l.category !== "屋根工事");
+      if (roof > 0) roofWash = roof;
+      if (roof > 0 && wall && !name.includes("※")) name = `${name}※内屋根面積${roof}${item.unit}`;
+    }
+    lines.push({ id: `sol-${item.id}`, name, qty, unit: item.unit, unitPrice: item.unitPrice, basis });
+  }
+  // 単価表にない行
+  for (const l of est) {
+    if (used.has(l.id)) continue;
+    const sale = l.unitPrice ?? 0;
+    if (!sale || !l.qty) {
+      skipped.push({ name: normalizeJa(l.name), reason: "金額0（サービス等）のため載せていません" });
+      continue;
+    }
+    if (!vendor.rate) {
+      skipped.push({ name: normalizeJa(l.name), reason: "単価表にないため載せていません" });
+      continue;
+    }
+    lines.push({
+      id: `sol-x-${l.id}`,
+      name: normalizeJa(l.name),
+      qty: l.qty,
+      unit: l.unit,
+      unitPrice: floor10(sale * vendor.rate),
+      basis: `単価表にないため 販売単価${sale.toLocaleString()}円×${Math.round(vendor.rate * 100)}%`,
+      needsCheck: true,
+    });
+  }
+  // 「毎回載せる」行は最後に回す（諸経費が最後に来る発注書の並びに合わせる）
+  lines.sort((x, y) => Number(x.basis === "単価表（毎回）") - Number(y.basis === "単価表（毎回）"));
+  const notes = [...vendor.standardNotes];
+  if (roofWash > 0 && !roofPaint) notes.push(`屋根は高圧洗浄のみ（屋根面積${roofWash}㎡）。屋根塗装は含まない。`);
+  return { lines, notes, skipped };
+}
+
+/** 発注書の工事名（例：山田太郎様邸 外壁塗装工事） */
+export function defaultWorkName(customerName: string, trades: Trade[], plan?: EstimatePlan): string {
+  const who = `${customerName.replace(/[\s　]+/g, "").replace(/様$/, "")}様邸`;
+  let work = "外装工事";
+  if (trades.includes("足場") && trades.length === 1) work = "仮設足場工事";
+  else if (trades.includes("塗装")) {
+    const roof = plan?.lines.some((l) => l.category === "屋根工事" && (l.unitPrice ?? 0) > 0 && /施工費|塗/.test(normalizeJa(l.name)));
+    const wall = plan?.lines.some((l) => l.category === "外壁工事" && (l.unitPrice ?? 0) > 0);
+    work = roof && wall ? "外壁・屋根塗装工事" : roof ? "屋根塗装工事" : "外壁塗装工事";
+  } else if (trades.includes("防水")) work = "防水工事";
+  else if (trades.includes("板金・屋根")) work = "板金工事";
+  else if (trades.includes("シーリング")) work = "シーリング工事";
+  return `${who} ${work}`;
+}
+
+/** 発注No.（発注日＋連番：20261130-01） */
+export function nextSubOrderNumber(issueDate: string, existing: string[]): string {
+  const base = issueDate.replace(/-/g, "");
+  let n = 1;
+  while (existing.includes(`${base}-${String(n).padStart(2, "0")}`)) n++;
+  return `${base}-${String(n).padStart(2, "0")}`;
+}
+
+/** 新しい業者の単価表の初期値（塗装業者向けのひな形。単価は0にしておき、業者ごとに入れる） */
+export function painterTemplate(uid: (p: string) => string): VendorPriceItem[] {
+  const t = (name: string, rule: MatchRule, unit: string, mode: "sum" | "lump" = "sum"): VendorPriceItem => ({ id: uid("vp"), name, rule, keywords: [], unit, unitPrice: 0, mode });
+  return [
+    t("シーリング打替（目地部撤去打替）", "sealing-replace", "m"),
+    t("シーリング打増（コーナー/サッシ廻り）", "sealing-overlay", "m"),
+    t("高圧洗浄（屋根/外壁）", "wash", "㎡"),
+    t("外壁下地処理（養生含む）", "wall-prep", "㎡"),
+    t("外壁塗装（下塗り→中塗り→上塗り）", "wall-paint", "㎡"),
+    t("屋根塗装（下塗り→中塗り→上塗り）", "roof-paint", "㎡"),
+    t("付帯部一式（軒天/樋/破風/水切/シャッターボックス/庇など）", "accessory", "式", "lump"),
+    t("基礎塗装工事一式", "foundation", "式", "lump"),
+    t("諸経費（現場管理費・廃材処分費・運搬費）", "always", "式", "lump"),
+  ];
+}
+
+export function scaffoldTemplate(uid: (p: string) => string): VendorPriceItem[] {
+  const t = (name: string, rule: MatchRule, unit: string): VendorPriceItem => ({ id: uid("vp"), name, rule, keywords: [], unit, unitPrice: 0, mode: "sum" });
+  return [t("足場架払い", "scaffold", "㎡"), t("養生シート（飛散防止）", "scaffold-sheet", "㎡"), t("昇降階段", "stairs", "基")];
+}
+
+export const DEFAULT_ORDER_NOTES = [
+  "工事内容は別途、仕様書で指示する。",
+  "上記内容と現場に、大きな差異がある場合は、別途協議とします。",
+  "塗料の材料のみ弊社で準備致しますが補修材、シンナー、養生備品、刷毛やローラーなどの関連する備品類は、全て準備してください。",
+  "工事の増減ほか内容に変更等が発生した場合は、別途協議と致します。",
+  "その他疑義がある場合は、遅滞なく申し出る事。",
+  "指定された缶数を必ず使用してください。",
+  "取り外しができるものは必ず取り外して塗装してください。",
+];

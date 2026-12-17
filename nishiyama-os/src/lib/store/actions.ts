@@ -178,7 +178,7 @@ async function downscaleImage(file: Blob, maxSide = 2400): Promise<{ blob: Blob;
 export async function addMediaFiles(caseId: string, files: File[], meta: Partial<Media>) {
   const created: Media[] = [];
   for (const f of files) {
-    const kind: Media["kind"] = f.type.startsWith("video/") ? "video" : f.type.startsWith("audio/") ? "audio" : "photo";
+    const kind: Media["kind"] = f.type.startsWith("video/") ? "video" : f.type.startsWith("audio/") ? "audio" : f.type.startsWith("image/") ? "photo" : "document";
     const { blob, width, height } = kind === "photo" ? await downscaleImage(f) : { blob: f as Blob, width: undefined, height: undefined };
     const id = uid("md");
     const blobKey = `blob-${id}`;

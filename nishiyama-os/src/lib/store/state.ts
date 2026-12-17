@@ -15,6 +15,9 @@ import type {
   Contract,
   Goals,
   PurchaseOrderDraft,
+  SiteSheet,
+  Subcontractor,
+  SubOrder,
   Customer,
   Estimate,
   EstimateSettings,
@@ -33,7 +36,7 @@ import type {
 import { idb } from "./idb";
 import { nowIso, uid } from "../util/id";
 
-export const SCHEMA_VERSION = 2;
+export const SCHEMA_VERSION = 3;
 
 export interface AppState {
   schemaVersion: number;
@@ -64,6 +67,10 @@ export interface AppState {
   goals: Goals;
   /** 塗料の在庫缶数（手入力。将来スマートストック連携で自動取得） */
   stock: Record<string, number>;
+  // ── v3：外注発注・現場管理 ──
+  subcontractors: Subcontractor[];
+  subOrders: SubOrder[];
+  siteSheets: SiteSheet[];
 }
 
 /** 古い形式の保存データを最新形式に移行する（入力済みのデータは消さない） */
@@ -80,6 +87,16 @@ async function migrate(s: AppState): Promise<AppState> {
       s.stock ??= {};
     }
     s.schemaVersion = 2;
+  }
+  if (s.schemaVersion === 2) {
+    s.subcontractors ??= [];
+    s.subOrders ??= [];
+    s.siteSheets ??= [];
+    if (s.env === "demo" && !s.subcontractors.length) {
+      const { SAMPLE_SUBCONTRACTORS } = await import("./seed-orders");
+      s.subcontractors = structuredClone(SAMPLE_SUBCONTRACTORS);
+    }
+    s.schemaVersion = 3;
   }
   return s;
 }
@@ -173,6 +190,8 @@ export async function hydrateWith(key: string, make: (cached: AppState | undefin
   } catch {
     cached = undefined;
   }
+  // 古い形式のキャッシュも捨てずに移行する（捨てると同期の記録と食い違うため）
+  if (cached && cached.schemaVersion < SCHEMA_VERSION) cached = await migrate(cached);
   if (cached && cached.schemaVersion !== SCHEMA_VERSION) cached = undefined;
   state = await make(cached);
   hydrating = Promise.resolve();

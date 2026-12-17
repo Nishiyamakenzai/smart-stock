@@ -7,7 +7,7 @@ import { aiStatus } from "@/lib/ai/client";
 import { ROLE_LABEL, type CompanyProfile, type Role } from "@/lib/domain/types";
 import { PERMISSION_LABEL, ROLE_PERMISSION_MATRIX, type Permission } from "@/lib/domain/permissions";
 import { INTEGRATIONS } from "@/lib/integrations/adapters";
-import { Badge, Button, Callout, Card, Field, Input, PageHeader, Select, Tabs, Textarea } from "@/components/ui";
+import { Badge, Button, Callout, Card, Field, Input, PageHeader, Select, Tabs, Textarea, cx } from "@/components/ui";
 import { jpDateTime } from "@/lib/util/id";
 import { useSession } from "@/lib/store/cloud";
 import { MembersPanel } from "@/components/MembersPanel";
@@ -84,6 +84,11 @@ export default function SettingsPage() {
             <Field label="電話"><Input value={s.company.tel} disabled={!editable} onChange={(e) => setCompany({ tel: e.target.value })} /></Field>
             <Field label="FAX"><Input value={s.company.fax} disabled={!editable} onChange={(e) => setCompany({ fax: e.target.value })} /></Field>
             <Field label="適格請求書 登録番号"><Input value={s.company.invoiceNumber} disabled={!editable} onChange={(e) => setCompany({ invoiceNumber: e.target.value })} /></Field>
+            <Field label="本社 郵便番号（発注書用・空なら上と同じ）"><Input value={s.company.hqPostalCode ?? ""} disabled={!editable} onChange={(e) => setCompany({ hqPostalCode: e.target.value })} /></Field>
+            <Field label="本社 住所（発注書用・空なら上と同じ）"><Input value={s.company.hqAddress ?? ""} disabled={!editable} onChange={(e) => setCompany({ hqAddress: e.target.value })} /></Field>
+            <Field label="代表者（例：代表取締役 〇〇 〇〇）"><Input value={s.company.representative ?? ""} disabled={!editable} onChange={(e) => setCompany({ representative: e.target.value })} /></Field>
+            <SealPicker label="社印（発注書に押す角印）" value={s.company.sealDataUrl} disabled={!editable} onChange={(v) => setCompany({ sealDataUrl: v })} />
+            <SealPicker label="代表印（発注書の「代表」欄）" value={s.company.repSealDataUrl} disabled={!editable} onChange={(v) => setCompany({ repSealDataUrl: v })} />
             <Field label="ロゴ画像">
               <div className="flex items-center gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -187,7 +192,7 @@ export default function SettingsPage() {
                 {s.aiUsage.slice(0, 100).map((u) => (
                   <tr key={u.id}>
                     <td className="py-1.5 text-xs text-muted">{jpDateTime(u.at)}</td>
-                    <td>{{ "photo-analysis": "画像解析", "report-draft": "報告書下書き", "estimate-parse": "見積指示解析", assistant: "ソラ（話しかけ）", "follow-message": "追客メッセージ" }[u.feature]}</td>
+                    <td>{{ "photo-analysis": "画像解析", "report-draft": "報告書下書き", "estimate-parse": "見積指示解析", assistant: "ソラ（話しかけ）", "follow-message": "追客メッセージ", "estimate-import": "見積書の読み取り" }[u.feature]}</td>
                     <td><Badge tone={u.mode === "claude" ? "ai" : "neutral"}>{u.mode}</Badge></td>
                     <td className="text-xs">{u.model}</td>
                     <td className="num text-right text-xs">{u.inputTokens.toLocaleString()} / {u.outputTokens.toLocaleString()}</td>
@@ -272,5 +277,33 @@ export default function SettingsPage() {
         </div>
       )}
     </div>
+  );
+}
+
+function SealPicker({ label, value, disabled, onChange }: { label: string; value?: string; disabled: boolean; onChange: (v: string | undefined) => void }) {
+  return (
+    <Field label={label}>
+      <div className="flex items-center gap-3">
+        {/* eslint-disable-next-line @next/next/no-img-element */}
+        {value && <img src={value} alt={label} className="h-12 w-12 rounded bg-white object-contain p-0.5" />}
+        <label className={cx("inline-flex h-10 cursor-pointer items-center rounded-xl border border-line px-3 text-sm hover:bg-surface-2", disabled && "pointer-events-none opacity-50")}>
+          画像を選択
+          <input
+            type="file"
+            accept="image/*"
+            className="hidden"
+            disabled={disabled}
+            onChange={(e) => {
+              const f = e.target.files?.[0];
+              if (!f) return;
+              const r = new FileReader();
+              r.onload = () => onChange(String(r.result));
+              r.readAsDataURL(f);
+            }}
+          />
+        </label>
+        {value && <Button variant="ghost" disabled={disabled} onClick={() => onChange(undefined)}>削除</Button>}
+      </div>
+    </Field>
   );
 }

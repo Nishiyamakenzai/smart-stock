@@ -11,8 +11,11 @@ export default function CaseLayout({ children }: { children: ReactNode }) {
   const { id } = useParams<{ id: string }>();
   const pathname = usePathname();
   const b = useCaseBundle(id);
+  const st = useAppState();
   if (!b) return <div className="text-muted">案件が見つかりません</div>;
-  const ct = useAppState()?.contracts.filter((c) => c.caseId === id && c.status !== "取消")[0];
+  const ct = st?.contracts.filter((c) => c.caseId === id && c.status !== "取消")[0];
+  const subOrders = st?.subOrders.filter((o) => o.caseId === id && o.status !== "取消");
+  const sheet = st?.siteSheets.find((x) => x.caseId === id);
   const partsDone = Object.values(b.survey?.parts ?? {}).filter((p) => p?.status === "調査済").length;
   const steps = [
     { href: `/cases/${id}`, label: "案件概要", done: true, exact: true },
@@ -21,6 +24,8 @@ export default function CaseLayout({ children }: { children: ReactNode }) {
     { href: `/cases/${id}/report`, label: "診断報告書", done: b.reports[0]?.status === "確定", note: b.reports[0]?.status },
     { href: `/cases/${id}/estimates`, label: "見積", done: b.estimates.some((e) => e.status === "承認済" || e.status === "提出済"), note: b.estimates[0]?.status },
     { href: `/cases/${id}/contract`, label: "契約・入金", done: ct?.status === "締結済", note: ct?.status },
+    { href: `/cases/${id}/orders`, label: "外注発注", done: !!subOrders?.some((o) => o.status === "発注済"), note: subOrders?.length ? `${subOrders.length}件` : undefined },
+    { href: `/cases/${id}/site`, label: "現場シート", done: !!sheet },
   ];
   return (
     <div className="mx-auto max-w-7xl min-w-0">

@@ -1,13 +1,12 @@
 "use client";
 import { Fragment, useState } from "react";
-import type { EstimateLine, EstimatePlan, EstimateSettings, Paint, Unit, WorkCategory, WorkItem } from "@/lib/domain/types";
+import { UNITS, type EstimateLine, type EstimatePlan, type EstimateSettings, type Paint, type Unit, type WorkCategory, type WorkItem } from "@/lib/domain/types";
 import { WORK_CATEGORIES } from "@/lib/domain/types";
 import { lineAmount, lineCost, qtyFmt, yen } from "@/lib/domain/estimate-calc";
 import { lineFromPaint, lineFromWorkItem } from "@/lib/domain/estimate-builder";
 import { Badge, Button, Input, NumberInput, Select, cx } from "../ui";
 import { uid } from "@/lib/util/id";
 
-const UNITS: Unit[] = ["㎡", "m", "式", "基", "缶", "枚", "ヶ所", "本", "個"];
 
 export function LinesTable({
   plan,

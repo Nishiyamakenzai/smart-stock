@@ -70,10 +70,12 @@ body {
   line-height: 1.6;
 }
 
-input,
-select,
-textarea {
-  font-size: 16px; /* iOS のズーム防止 */
+@layer base {
+  input,
+  select,
+  textarea {
+    font-size: 16px; /* iOS のズーム防止（text-* の指定があればそちらを優先） */
+  }
 }
 
 .num {
@@ -119,6 +121,23 @@ textarea {
   }
   .avoid-break {
     break-inside: avoid;
+  }
+  .a4-page,
+  .a4-page * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  @page landscape {
+    size: A4 landscape;
+    margin: 0;
+  }
+  .a4-landscape {
+    page: landscape;
+    box-shadow: none !important;
+    margin: 0 !important;
+  }
+  .a4-landscape + .a4-landscape {
+    break-before: page;
   }
 }
 

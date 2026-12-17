@@ -7,7 +7,7 @@ import { assertSameOrigin, HttpError, httpError, requireMember } from "@/lib/ser
 import { SCHEMA } from "@/lib/server/db";
 
 const MAX = 25 * 1024 * 1024;
-const ALLOWED = /^(image|video|audio)\//;
+const ALLOWED = /^(image|video|audio)\/|^application\/pdf$|^application\/vnd\.openxmlformats-officedocument\.spreadsheetml\.sheet$/;
 
 function pathOf(store: string, key: string) {
   if (!/^[\w.-]{1,120}$/.test(key)) throw new HttpError(400, "ファイル名が不正です");
@@ -37,7 +37,7 @@ export async function PUT(req: Request, ctx: { params: Promise<{ key: string }> 
     const m = await requireMember();
     const { key } = await ctx.params;
     const type = req.headers.get("content-type") ?? "";
-    if (!ALLOWED.test(type)) throw new HttpError(415, "写真・動画・音声のみ保存できます");
+    if (!ALLOWED.test(type)) throw new HttpError(415, "写真・動画・音声・PDF・Excelのみ保存できます");
     const len = Number(req.headers.get("content-length") ?? 0);
     if (len > MAX) throw new HttpError(413, "ファイルが大きすぎます（25MBまで）");
     const body = await req.arrayBuffer();

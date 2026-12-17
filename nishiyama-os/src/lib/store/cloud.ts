@@ -180,6 +180,9 @@ function emptyCloudState(member: Member): AppState {
     orders: [],
     goals: { ...DEFAULT_GOALS },
     stock: {},
+    subcontractors: [],
+    subOrders: [],
+    siteSheets: [],
   };
 }
 

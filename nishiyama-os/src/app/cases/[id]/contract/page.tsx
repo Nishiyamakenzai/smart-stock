@@ -8,6 +8,7 @@ import { useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle, useMe } from "@/lib/store/selectors";
 import { approveContract, approveOrder, cancelContract, createContract, createOrderDraft, patchContract, patchOrder, recordPayment, repartitionPayments, setStock, submitContract } from "@/lib/store/actions-sales";
+import { ensureSiteSheet } from "@/lib/store/actions-orders";
 import { DEFAULT_PAYMENT_PATTERNS, contractFigures, materialsFromPlan, paidTotal } from "@/lib/domain/sales";
 import { pct, yen } from "@/lib/domain/estimate-calc";
 import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, NumberInput, Select, Textarea, cx } from "@/components/ui";
@@ -106,6 +107,20 @@ export default function ContractPage() {
             <Textarea value={ct.specialNote} onChange={(e) => set((c) => void (c.specialNote = e.target.value))} placeholder="例：駐車場は工事期間中、お客様の車を移動していただく" />
           </Field>
 
+          {ct.status === "締結済" && (
+            <div className="mt-4 rounded-2xl border border-ok/40 bg-ok/5 p-4">
+              <div className="font-semibold">契約が締結されました。次は外注への発注と現場シートです。</div>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {can("order.view") && (
+                  <LinkButton variant="primary" href={`/cases/${ct.caseId}/orders`}>
+                    外注発注書をつくる →
+                  </LinkButton>
+                )}
+                <LinkButton href={`/cases/${ct.caseId}/site`}>現場管理シートを開く →</LinkButton>
+              </div>
+            </div>
+          )}
+
           <div className="mt-4 flex flex-wrap gap-2 border-t border-line pt-4">
             {ct.status === "下書き" && (
               <Button variant="primary" onClick={() => submitContract(ct.id)}>
@@ -117,7 +132,10 @@ export default function ContractPage() {
                 <Button
                   variant="primary"
                   onClick={() => {
-                    if (confirm(`契約 ${ct.number}（¥${yen(ct.total)}）を承認し、締結済にします。よろしいですか？`)) approveContract(ct.id);
+                    if (confirm(`契約 ${ct.number}（¥${yen(ct.total)}）を承認し、締結済にします。よろしいですか？`)) {
+                      approveContract(ct.id);
+                      ensureSiteSheet(ct.caseId);
+                    }
                   }}
                 >
                   承認して締結済にする

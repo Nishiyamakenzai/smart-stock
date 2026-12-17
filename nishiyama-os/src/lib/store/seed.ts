@@ -62,6 +62,8 @@ export async function createSeedState(): Promise<AppState> {
   const base = await createBaseSeed();
   const { addSalesSamples } = await import("./seed-sales");
   addSalesSamples(base);
+  const { SAMPLE_SUBCONTRACTORS } = await import("./seed-orders");
+  base.subcontractors = structuredClone(SAMPLE_SUBCONTRACTORS);
   return base;
 }
 
@@ -238,5 +240,8 @@ async function createBaseSeed(): Promise<AppState> {
     orders: [],
     goals: { ...DEFAULT_GOALS },
     stock: { [SEED_PAINTS[0].id]: 3, [SEED_PAINTS[1].id]: 1 },
+    subcontractors: [],
+    subOrders: [],
+    siteSheets: [],
   };
 }

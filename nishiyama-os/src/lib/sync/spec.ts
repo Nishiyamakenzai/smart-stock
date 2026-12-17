@@ -23,6 +23,9 @@ export const COLLECTIONS = [
   "contacts",
   "contracts",
   "orders",
+  "subcontractors",
+  "subOrders",
+  "siteSheets",
 ] as const satisfies readonly (keyof AppState)[];
 export type CollectionKey = (typeof COLLECTIONS)[number];
 
@@ -38,6 +41,9 @@ export function adminOnly(kind: string, id: string): boolean {
   if (kind === "singleton" && (id === "company" || id === "settings" || id === "goals")) return true;
   return false;
 }
+
+/** 外注の金額を含むため、発注権限（order.view）がある人だけに送るデータ */
+export const ORDER_KINDS = new Set<string>(["subcontractors", "subOrders"]);
 
 /** 追記のみのデータ（端末側で古いものを間引いても、クラウドからは削除しない） */
 export const APPEND_ONLY = new Set<string>(["audit", "aiUsage", "priceHistory"]);

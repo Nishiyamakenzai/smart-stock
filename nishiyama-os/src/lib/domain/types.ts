@@ -45,6 +45,14 @@ export interface CompanyProfile {
   logoDataUrl?: string;
   reportFooterNote: string;
   estimateNote: string;
+  /** 発注書に載せる本社（空欄なら上の住所） */
+  hqPostalCode?: string;
+  hqAddress?: string;
+  /** 代表者（例：代表取締役　〇〇 〇〇） */
+  representative?: string;
+  /** 社印・代表印の画像（発注書の印影欄） */
+  sealDataUrl?: string;
+  repSealDataUrl?: string;
 }
 
 // ───────── 顧客・物件・案件 ─────────
@@ -310,7 +318,7 @@ export type Direction = "北" | "北東" | "東" | "南東" | "南" | "南西" |
 export interface Media {
   id: ID;
   caseId: ID;
-  kind: "photo" | "video" | "audio" | "drawing";
+  kind: "photo" | "video" | "audio" | "drawing" | "document";
   blobKey: ID; // IndexedDB / Storage のキー
   annotatedBlobKey?: ID; // Apple Pencil 書き込み後の画像（原本は保持）
   mimeType: string;
@@ -428,7 +436,8 @@ export const WORK_CATEGORIES: WorkCategory[] = [
   "諸経費",
 ];
 
-export type Unit = "㎡" | "m" | "式" | "基" | "缶" | "枚" | "ヶ所" | "本" | "個";
+export type Unit = "㎡" | "m" | "式" | "基" | "缶" | "枚" | "ヶ所" | "本" | "個" | "台" | "セット" | "日" | "kg";
+export const UNITS: Unit[] = ["㎡", "m", "式", "基", "缶", "枚", "ヶ所", "本", "個", "台", "セット", "日", "kg"];
 
 export interface CostBreakdown {
   material: number; // 材料原価
@@ -514,7 +523,7 @@ export interface PriceHistory {
 }
 
 // ───────── 見積 ─────────
-export type LineOrigin = "マスター" | "手入力" | "AI提案" | "診断連携";
+export type LineOrigin = "マスター" | "手入力" | "AI提案" | "診断連携" | "外部取込";
 
 export interface EstimateLine {
   id: ID;
@@ -567,6 +576,8 @@ export interface Estimate {
   instruction?: string; // 自然言語の指示
   parseNotes: string[]; // 解析時の注意・未確定事項
   linkedReportId?: ID;
+  /** 外部の見積書（他システムで作ったPDF・Excel）から取り込んだもの */
+  imported?: { mediaId?: ID; fileName: string; importedAt: ISODateTime; mode: "claude" | "rule"; originalTotal?: number | null };
   createdBy: ID;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
@@ -620,10 +631,173 @@ export interface AiUsage {
   id: ID;
   at: ISODateTime;
   userId: ID;
-  feature: "photo-analysis" | "report-draft" | "estimate-parse" | "assistant" | "follow-message";
+  feature: "photo-analysis" | "report-draft" | "estimate-parse" | "assistant" | "follow-message" | "estimate-import";
   mode: "claude" | "demo";
   model?: string;
   inputTokens: number;
   outputTokens: number;
   costUsd: number;
+}
+
+// ───────── 協力業者・外注発注 ─────────
+/** 外注の工種（発注書をまとめる単位） */
+export type Trade = "足場" | "塗装" | "シーリング" | "板金・屋根" | "防水" | "雨樋" | "電気・設備" | "その他";
+export const TRADES: Trade[] = ["足場", "塗装", "シーリング", "板金・屋根", "防水", "雨樋", "電気・設備", "その他"];
+
+/** 単価表の行が、見積のどの行を拾うか */
+export type MatchRule =
+  | "sealing-replace"
+  | "sealing-overlay"
+  | "wash"
+  | "wall-prep"
+  | "wall-paint"
+  | "roof-paint"
+  | "accessory"
+  | "foundation"
+  | "waterproof"
+  | "scaffold"
+  | "scaffold-sheet"
+  | "stairs"
+  | "always"
+  | "keywords";
+
+/** 協力業者の単価表（発注書の1行の作り方） */
+export interface VendorPriceItem {
+  id: ID;
+  /** 発注書に出す品名・工事内容 */
+  name: string;
+  rule: MatchRule;
+  /** rule = keywords のときの拾う言葉（どれか1つを含む行） */
+  keywords: string[];
+  unit: string;
+  unitPrice: number;
+  /** sum = 拾った行の数量を合計 ／ lump = 1式（金額固定） */
+  mode: "sum" | "lump";
+}
+
+export interface Subcontractor {
+  id: ID;
+  name: string;
+  /** 担当する工種（工種ごとの標準の発注先は、並び順が上の業者） */
+  trades: Trade[];
+  person?: string;
+  phone?: string;
+  fax?: string;
+  email?: string;
+  address?: string;
+  /** 支払条件（例：月末締め　翌月末払い） */
+  paymentTerms: string;
+  /** 単価表にない行を発注するときの、販売単価に対する掛け率（0 = 発注書に載せない） */
+  rate: number;
+  priceList: VendorPriceItem[];
+  /** 発注書の注意事項（毎回載せる文） */
+  standardNotes: string[];
+  note?: string;
+  sortOrder: number;
+  active: boolean;
+}
+
+export interface SubOrderLine {
+  id: ID;
+  name: string;
+  qty: number | null;
+  unit: string;
+  unitPrice: number | null;
+  /** 根拠（拾った見積行・単価表・掛け率） */
+  basis: string;
+  /** 単価表にない行（確認が必要） */
+  needsCheck?: boolean;
+}
+
+export type SubOrderStatus = "案" | "承認待ち" | "承認済" | "発注済" | "取消";
+
+/** 協力業者への発注書（外注発注書） */
+export interface SubOrder {
+  id: ID;
+  caseId: ID;
+  contractId?: ID;
+  estimateId?: ID;
+  planId?: ID;
+  /** 発注No.（例 20261130-01） */
+  number: string;
+  status: SubOrderStatus;
+  subcontractorId?: ID;
+  subcontractorName: string;
+  trades: Trade[];
+  issueDate: ISODate;
+  workName: string;
+  siteAddress: string;
+  startDate?: ISODate;
+  endDate?: ISODate;
+  paymentTerms: string;
+  lines: SubOrderLine[];
+  notes: string[];
+  createdBy: ID;
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
+  approvedBy?: ID;
+  approvedAt?: ISODateTime;
+  orderedAt?: ISODateTime;
+}
+
+// ───────── 現場管理マスターシート ─────────
+export interface SiteStep {
+  /** 1〜21（標準工程）／A〜G（追加工程） */
+  no: string;
+  group: string;
+  name: string;
+  excluded: boolean;
+  planned?: ISODate;
+  done?: ISODate;
+  photo: [boolean, boolean, boolean];
+  ok: boolean;
+  fix: boolean;
+  checker: string;
+  note: string;
+}
+
+export interface SitePaintRow {
+  part: string;
+  product: string;
+  cans: string;
+  delivered: string;
+  empties: string;
+  lot: string;
+  checker: string;
+}
+
+export const SITE_FLAGS = ["飛散注意", "駐車", "ペット", "在宅", "植木", "車両カバー", "近隣配慮", "鍵・水道"] as const;
+export type SiteFlag = (typeof SITE_FLAGS)[number];
+
+/** 現場管理マスターシート（NKK-現場-01）。分かる所だけ自動で埋め、残りは現場で書き足す */
+export interface SiteSheet {
+  id: ID;
+  caseId: ID;
+  siteNo: string;
+  createdDate: ISODate;
+  warranty: string;
+  pocketDone: boolean;
+  customer: string;
+  siteAddress: string;
+  startDate?: ISODate;
+  endDate?: ISODate;
+  manager: string;
+  foreman: string;
+  wallColor: string;
+  roofColor: string;
+  noRoof: boolean;
+  accessoryColor: string;
+  steps: SiteStep[];
+  extraSteps: SiteStep[];
+  flags: Record<SiteFlag, boolean>;
+  notes: string;
+  changes: { date: string; content: string; by: string; customerOk: boolean }[];
+  paints: SitePaintRow[];
+  handover: string[];
+  inspectionDate?: ISODate;
+  customerInspectionDate?: ISODate;
+  /** 自動で埋めた項目（画面で印を付ける） */
+  auto: string[];
+  createdAt: ISODateTime;
+  updatedAt: ISODateTime;
 }

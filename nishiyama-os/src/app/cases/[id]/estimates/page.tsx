@@ -233,6 +233,10 @@ export default function EstimatesPage() {
       <div className="space-y-4">
         <Card title="この案件の見積">
           {!b.estimates.length && <p className="text-sm text-muted">まだありません</p>}
+          <Link href={`/import?caseId=${id}`} className="mb-3 flex items-center justify-between rounded-xl border border-dashed border-line p-3 text-sm hover:bg-surface-2">
+            <span>他で作った見積書（PDF・写真）を取り込む</span>
+            <span aria-hidden>⇪</span>
+          </Link>
           <ul className="space-y-2">
             {b.estimates.map((e) => (
               <li key={e.id} className="rounded-xl bg-surface-2 p-3">
