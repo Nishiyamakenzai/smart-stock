@@ -9,13 +9,14 @@ import { Badge, Card, cx, Stat } from "@/components/ui";
 import { computePlanTotals, yen } from "@/lib/domain/estimate-calc";
 import { jpDate, jpDateTime, todayIso } from "@/lib/util/id";
 import { followState, liveContracts, monthKey } from "@/lib/domain/sales";
+import { currentProcess, PHASE_ICONS, PHASES, phaseOf, stagnationDays } from "@/lib/domain/andon";
 
 const MENUS = [
   { n: 1, label: "現地調査", desc: "写真・音声・チェックで調査", href: "/surveys", icon: "✎", ready: true },
   { n: 2, label: "診断報告書", desc: "AI下書き → 確認 → PDF", href: "/reports", icon: "▤", ready: true },
   { n: 3, label: "見積・積算", desc: "自然言語から複数プラン", href: "/estimates", icon: "¥", ready: true },
   { n: 4, label: "追客・契約", desc: "連絡記録・LINE文面・契約・入金", href: "/follow", icon: "✍", ready: true },
-  { n: 5, label: "施工管理", desc: "職人・工事進捗", href: "/future/construction", icon: "⚒", ready: false },
+  { n: 5, label: "案件進捗", desc: "工程が自動で進むANDON方式", href: "/andon", icon: "🏮", ready: true },
   { n: 6, label: "施工写真", desc: "工程ごとの写真台帳", href: "/future/photos", icon: "◫", ready: false },
   { n: 7, label: "工程表", desc: "ガントチャート", href: "/future/schedule", icon: "▦", ready: false },
   { n: 8, label: "完了検査", desc: "検査項目・お客様立会い", href: "/future/inspection", icon: "✓", ready: false },
@@ -52,6 +53,11 @@ export default function Home() {
   const fy = fyOf(today);
   const mqBook = bookOf(s, fy);
   const mq = computeData(s.mqProjects.filter((p) => p.fy === fy), mqBook.mf);
+  const tracks = s.andonTracks.filter((t) => caseIds.has(t.caseId) && !["完了", "失注", "取消"].includes(t.status));
+  const nowMs = Date.now();
+  const stuck = tracks.filter((t) => stagnationDays(t, nowMs) >= s.andonConfig.alertDays);
+  const byPhase = PHASES.map((ph) => ({ ph, n: tracks.filter((t) => phaseOf(t.processes) === ph).length }));
+  const recent = [...stuck].sort((a, b) => stagnationDays(b, nowMs) - stagnationDays(a, nowMs)).slice(0, 3);
   const hour = new Date().getHours();
   const greet = hour < 11 ? "おはようございます" : hour < 18 ? "こんにちは" : "お疲れさまです";
 
@@ -70,6 +76,47 @@ export default function Home() {
         <Stat label="今日の追客" value={follows.length} sub={`見積の合計 ¥${yen(pipeline)}`} />
         <Stat label="承認待ち" value={pendingEst.length + pendingRep.length + pendingCt.length} sub={`見積${pendingEst.length}・報告書${pendingRep.length}・契約${pendingCt.length}`} />
       </div>
+
+      <Link href="/andon" className="group mb-4 block rounded-3xl border border-line bg-surface p-5 shadow-sm transition hover:shadow-lg active:scale-[.99] md:p-6">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <span className="flex h-12 w-12 items-center justify-center rounded-2xl bg-warn/15 text-2xl">🏮</span>
+            <div>
+              <div className="text-lg font-semibold">案件進捗（ANDON）</div>
+              <div className="text-sm text-muted">案件登録・見積保存・契約締結で工程が自動で進みます</div>
+            </div>
+          </div>
+          <span className="rounded-full bg-accent px-4 py-2 text-sm font-semibold text-accent-fg">開く ›</span>
+        </div>
+        <div className="mt-4 grid grid-cols-2 gap-2 md:grid-cols-4">
+          {byPhase.map((x) => (
+            <div key={x.ph} className="rounded-2xl bg-surface-2 px-3 py-2.5">
+              <div className="text-xs text-muted">
+                {PHASE_ICONS[x.ph]} {x.ph}
+              </div>
+              <div className="num text-xl font-bold">{x.n}件</div>
+            </div>
+          ))}
+          <div className={cx("rounded-2xl px-3 py-2.5", stuck.length ? "bg-warn/15 text-warn" : "bg-surface-2")}>
+            <div className="text-xs">⚠️ {s.andonConfig.alertDays}日以上停滞</div>
+            <div className="num text-xl font-bold">{stuck.length}件</div>
+          </div>
+        </div>
+        {recent.length > 0 && (
+          <ul className="mt-3 space-y-1 text-sm">
+            {recent.map((t) => {
+              const c = s.cases.find((x) => x.id === t.caseId);
+              return (
+                <li key={t.id} className="flex gap-2 text-muted">
+                  <span className="truncate text-fg">{c?.title}</span>
+                  <span className="shrink-0">現在：{currentProcess(t.processes)?.name ?? "―"}</span>
+                  <span className="ml-auto shrink-0 text-warn">{stagnationDays(t, nowMs)}日</span>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Link>
 
       {mqOk && (
         <Link href="/mq" className="group mb-6 block rounded-3xl bg-accent p-5 text-accent-fg shadow-sm transition hover:shadow-lg active:scale-[.99] md:p-6">

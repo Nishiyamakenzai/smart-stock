@@ -34,10 +34,11 @@ import type {
   WorkItem,
 } from "../domain/types";
 import type { MqBook, MqProject } from "../domain/mq";
+import type { AndonConfig, AndonTrack } from "../domain/andon";
 import { idb } from "./idb";
 import { nowIso, uid } from "../util/id";
 
-export const SCHEMA_VERSION = 4;
+export const SCHEMA_VERSION = 5;
 
 export interface AppState {
   schemaVersion: number;
@@ -75,6 +76,9 @@ export interface AppState {
   // ── v4：経営管理（MQ会計） ──
   mqProjects: MqProject[];
   mqBooks: MqBook[];
+  // ── v5：案件進捗（ANDON方式） ──
+  andonTracks: AndonTrack[];
+  andonConfig: AndonConfig;
 }
 
 /** 古い形式の保存データを最新形式に移行する（入力済みのデータは消さない） */
@@ -110,6 +114,12 @@ async function migrate(s: AppState): Promise<AppState> {
       addMqSamples(s);
     }
     s.schemaVersion = 4;
+  }
+  if (s.schemaVersion === 4) {
+    const { DEFAULT_ANDON_CONFIG } = await import("../domain/andon");
+    s.andonTracks ??= [];
+    s.andonConfig ??= structuredClone(DEFAULT_ANDON_CONFIG);
+    s.schemaVersion = 5;
   }
   return s;
 }

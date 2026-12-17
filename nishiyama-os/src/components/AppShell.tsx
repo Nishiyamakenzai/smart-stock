@@ -9,11 +9,13 @@ import { ROLE_LABEL } from "@/lib/domain/types";
 import { can } from "@/lib/domain/permissions";
 import { cx } from "./ui";
 import { SoraAssistant } from "./SoraAssistant";
+import { AutoSync } from "./AutoSync";
 
 const NAV = [
   { href: "/", label: "ホーム", icon: "⌂" },
   { href: "/dashboard", label: "ダッシュボード", icon: "▥" },
   { href: "/mq", label: "経営管理", icon: "∑" },
+  { href: "/andon", label: "案件進捗", icon: "🏮" },
   { href: "/follow", label: "追客ボード", icon: "☎" },
   { href: "/customers", label: "顧客管理", icon: "◉" },
   { href: "/surveys", label: "現地調査", icon: "✎" },
@@ -25,7 +27,7 @@ const NAV = [
   { href: "/settings", label: "設定", icon: "⚙" },
 ];
 
-const MOBILE_NAV = [NAV[0], NAV[3], NAV[4], NAV[7], NAV[1]];
+const MOBILE_NAV = [NAV[0], NAV[3], NAV[5], NAV[8], NAV[1]];
 
 function useTheme() {
   const [dark, setDark] = useState(false);
@@ -182,6 +184,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       </main>
 
       {state && <SoraAssistant />}
+      {state && <AutoSync />}
 
       {/* 下部タブ（iPhone・iPad縦） */}
       <nav className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden">

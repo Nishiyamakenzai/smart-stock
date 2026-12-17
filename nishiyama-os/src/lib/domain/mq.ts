@@ -533,7 +533,7 @@ export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRu
  * 締結済みの契約をMQ案件に反映する（追加・更新・取消の削除）。
  * 手で直した項目（manual）はそのまま残す。変更が無ければ同じ配列を返す。
  */
-export function syncProjects(projects: MqProject[], ctx: LinkContext, rulesFor: (fy: number) => AutoRules, now: string, newId: () => string): { projects: MqProject[]; added: number; updated: number; removed: number } {
+export function syncProjects(projects: MqProject[], ctx: LinkContext, rulesFor: (fy: number) => AutoRules, now: string, newId: (contractId: string) => string): { projects: MqProject[]; added: number; updated: number; removed: number } {
   const live = ctx.contracts.filter((c) => c.status === "締結済");
   const liveIds = new Set(live.map((c) => c.id));
   let added = 0, updated = 0, removed = 0;
@@ -554,7 +554,7 @@ export function syncProjects(projects: MqProject[], ctx: LinkContext, rulesFor: 
     const fy0 = cur?.fy ?? fyOf(ct.endDate || ct.startDate || ct.contractDate);
     const auto = deriveFromContract(ct, ctx, rulesFor(fy0));
     if (!cur) {
-      out.push({ ...auto, id: newId(), createdAt: now, updatedAt: now });
+      out.push({ ...auto, id: newId(ct.id), createdAt: now, updatedAt: now });
       added++;
       continue;
     }

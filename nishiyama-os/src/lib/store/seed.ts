@@ -1,3 +1,4 @@
+import { DEFAULT_ANDON_CONFIG } from "../domain/andon";
 /**
  * サンプルデータ（すべて架空の顧客・物件です。実在の顧客情報は含みません）
  */
@@ -247,5 +248,7 @@ async function createBaseSeed(): Promise<AppState> {
     siteSheets: [],
     mqProjects: [],
     mqBooks: [],
+    andonTracks: [],
+    andonConfig: structuredClone(DEFAULT_ANDON_CONFIG),
   };
 }

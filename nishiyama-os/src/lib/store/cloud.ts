@@ -1,4 +1,5 @@
 "use client";
+import { DEFAULT_ANDON_CONFIG } from "../domain/andon";
 /**
  * クラウド運用（ログイン・同期）
  *
@@ -185,6 +186,8 @@ function emptyCloudState(member: Member): AppState {
     siteSheets: [],
     mqProjects: [],
     mqBooks: [],
+    andonTracks: [],
+    andonConfig: structuredClone(DEFAULT_ANDON_CONFIG),
   };
 }
 

@@ -28,11 +28,12 @@ export const COLLECTIONS = [
   "siteSheets",
   "mqProjects",
   "mqBooks",
+  "andonTracks",
 ] as const satisfies readonly (keyof AppState)[];
 export type CollectionKey = (typeof COLLECTIONS)[number];
 
 /** 1件だけ持つデータ（kind = "singleton", id = キー名） */
-export const SINGLETONS = ["company", "settings", "goals", "stock"] as const satisfies readonly (keyof AppState)[];
+export const SINGLETONS = ["company", "settings", "goals", "stock", "andonConfig"] as const satisfies readonly (keyof AppState)[];
 export type SingletonKey = (typeof SINGLETONS)[number];
 
 export const KINDS = new Set<string>([...COLLECTIONS, "singleton"]);

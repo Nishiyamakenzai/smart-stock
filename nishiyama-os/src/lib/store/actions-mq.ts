@@ -115,7 +115,7 @@ export function syncMqFromContracts(): { added: number; updated: number; removed
   if (!can(s.users.find((u) => u.id === s.currentUserId)?.role, "mq.view")) return { added: 0, updated: 0, removed: 0 };
   migrateRules();
   const rulesFor = (fy: number) => s.mqBooks.find((b) => b.fy === fy)?.rules ?? [...s.mqBooks].sort((a, b) => b.fy - a.fy)[0]?.rules ?? DEFAULT_RULES;
-  const r = syncProjects(s.mqProjects, ctxOf(s), rulesFor, nowIso(), () => uid("mq"));
+  const r = syncProjects(s.mqProjects, ctxOf(s), rulesFor, nowIso(), (cid) => `mq-${cid}`);
   if (r.added || r.updated || r.removed) {
     update(
       (d) => void (d.mqProjects = r.projects),
