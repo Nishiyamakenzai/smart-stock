@@ -170,3 +170,9 @@ export function useSmartStock(): Store {
   }, []);
   return s;
 }
+
+/** いま持っている在庫（読み直しはしない。ソラなどで使う） */
+export function peekSnapshot(): SsSnapshot | null {
+  boot();
+  return store.snap;
+}

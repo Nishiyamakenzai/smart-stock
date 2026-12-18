@@ -1,6 +1,8 @@
 "use client";
 /**
- * ソラ：話しかけるだけで記録・登録・画面移動ができるアシスタント
+ * ソラ：話しかけるだけで記録・登録・画面移動ができるアシスタント（どの画面にもある）
+ * - 🎤 を押すとすぐに聞き始め、話し終わると自動で読み取って提案を出す
+ * - 追客の記録・新規問合せ・状況の変更・日報（終わった工程）・在庫の入出庫・画面を開く
  * 解析結果は「提案」として表示し、人が「実行」を押すまでデータは変わらない。
  */
 import { useRouter } from "next/navigation";
@@ -13,8 +15,35 @@ import type { AssistantAction, AssistantResult } from "@/lib/domain/assistant";
 import { Badge, Button, Callout, Modal, Textarea, cx } from "./ui";
 import { VoiceInput } from "./VoiceInput";
 import { jpDate, todayIso } from "@/lib/util/id";
+import { readDailyFor, saveDaily } from "@/lib/store/actions-daily";
+import { peekSnapshot } from "@/lib/store/smartstock";
+import { stockMove } from "@/lib/store/extsync";
+import { findPage, findStockMove } from "@/lib/domain/sora-extra";
+import { getState } from "@/lib/store/state";
+
+/** ソラが画面側で読み取る追加の操作（日報・在庫・画面を開く） */
+type Extra =
+  | { kind: "siteDone"; caseId: string; label: string; steps: { no: string; name: string }[]; text: string }
+  | { kind: "stockMove"; itemId: string; type: "in" | "out"; amount: number; label: string; reason: string }
+  | { kind: "open"; href: string; label: string };
+
+function extrasOf(text: string): Extra[] {
+  const s = getState();
+  const out: Extra[] = [];
+  const d = readDailyFor(s, text, todayIso());
+  if (d && d.read.doneSteps.length) out.push({ kind: "siteDone", caseId: d.site.c.id, label: d.site.label, steps: d.read.doneSteps.map((x) => ({ no: x.no, name: x.name })), text });
+  const snap = peekSnapshot();
+  const mv = snap ? findStockMove(text, snap.items) : null;
+  if (mv) out.push({ kind: "stockMove", ...mv, reason: d ? `${d.site.label}で使用` : text.slice(0, 60) });
+  const pg = findPage(text);
+  if (pg) out.push({ kind: "open", ...pg });
+  return out;
+}
 
 const EXAMPLES = [
+  "森様邸、外壁の中塗りが終わりました",
+  "カーボングレーを半缶使った",
+  "在庫を見せて",
   "山田様に電話した。家族と相談するとのこと。来週金曜にもう一度連絡",
   "新規で田中様から問合せ。チラシを見て。富士吉田市松山、電話090-1234-5678、屋根の塗装",
   "富士見ハイツ、LINEで見積を送った",
@@ -33,6 +62,10 @@ export function SoraAssistant() {
   const [picked, setPicked] = useState<boolean[]>([]);
   const [done, setDone] = useState<string[]>([]);
   const [err, setErr] = useState<string | null>(null);
+  const [listen, setListen] = useState(false);
+  const [extras, setExtras] = useState<Extra[]>([]);
+  const [pickedX, setPickedX] = useState<boolean[]>([]);
+  const [openKey, setOpenKey] = useState(0);
 
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
@@ -52,6 +85,7 @@ export function SoraAssistant() {
 
   const reset = () => {
     setResult(null);
+    setExtras([]);
     setDone([]);
     setErr(null);
   };
@@ -66,8 +100,14 @@ export function SoraAssistant() {
         { text: input, today: todayIso(), cases: cases.map((c) => ({ id: c.id, customerId: c.customerId, title: c.title, status: c.status })), customers: customers.map((c) => ({ id: c.id, name: c.name })) },
         "assistant",
       );
-      setResult({ ...r.data.result, mode: r.mode });
-      setPicked(r.data.result.actions.map(() => true));
+      const ex = extrasOf(input);
+      // 日報・在庫・画面を開くが読み取れたときは、それとかぶる「案件を開く」だけの提案は外す
+      const actions = ex.length ? r.data.result.actions.filter((a) => a.kind !== "navigate" || !r.data.result.notes.some((n) => n.includes("読み取れなかった"))) : r.data.result.actions;
+      const notes = ex.length ? r.data.result.notes.filter((n) => !/読み取れなかった|分かりませんでした/.test(n)) : r.data.result.notes;
+      setResult({ ...r.data.result, actions, notes, mode: r.mode });
+      setPicked(actions.map(() => true));
+      setExtras(ex);
+      setPickedX(ex.map(() => true));
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -75,10 +115,25 @@ export function SoraAssistant() {
     }
   };
 
-  const execute = () => {
+  const execute = async () => {
     if (!result) return;
     const msgs: string[] = [];
     let href: string | undefined;
+    const me = s.users.find((u) => u.id === s.currentUserId);
+    for (const [i, x] of extras.entries()) {
+      if (!pickedX[i]) continue;
+      try {
+        if (x.kind === "siteDone") {
+          const names = saveDaily(x.caseId, x.steps.map((y) => y.no), todayIso(), x.text, me?.name ?? "");
+          msgs.push(names.length ? `${x.label}：${names.join("・")} を今日の日付で完了にしました（工程表・案件進捗も進みます）` : `${x.label} の日報を保存しました`);
+        } else if (x.kind === "stockMove") {
+          await stockMove(x.itemId, x.type, x.amount, x.reason);
+          msgs.push(`${x.label} を ${x.amount} ${x.type === "in" ? "入庫" : "出庫"}しました（スマートストックにも入りました）`);
+        } else href ??= x.href;
+      } catch (e) {
+        msgs.push(`失敗：${e instanceof Error ? e.message : String(e)}`);
+      }
+    }
     result.actions.forEach((a, i) => {
       if (!picked[i]) return;
       try {
@@ -96,7 +151,7 @@ export function SoraAssistant() {
         setOpen(false);
         reset();
         router.push(href!);
-      }, result.actions.every((a) => a.kind === "navigate") ? 0 : 900);
+      }, result.actions.every((a) => a.kind === "navigate") && extras.every((x) => x.kind === "open") ? 0 : 900);
     }
   };
 
@@ -120,14 +175,34 @@ export function SoraAssistant() {
 
   return (
     <>
-      <button
-        onClick={() => setOpen(true)}
-        className="no-print fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 flex h-14 items-center gap-2 rounded-full bg-ai px-5 text-white shadow-xl shadow-ai/30 transition active:scale-95 lg:right-8 lg:bottom-8"
-        aria-label="ソラに話しかける"
-      >
-        <span className="text-xl">✦</span>
-        <span className="font-semibold">ソラ</span>
-      </button>
+      <div className="no-print fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 flex items-center gap-2 lg:right-8 lg:bottom-8">
+        <button
+          onClick={() => {
+            reset();
+            setText("");
+            setListen(true);
+            setOpenKey((k) => k + 1);
+            setOpen(true);
+          }}
+          className="flex h-14 w-14 items-center justify-center rounded-full bg-ai text-2xl text-white shadow-xl shadow-ai/30 transition active:scale-95"
+          aria-label="声で話しかける（押すとすぐ聞き始めます）"
+          title="押すとすぐ聞き始めます"
+        >
+          🎤
+        </button>
+        <button
+          onClick={() => {
+            setListen(false);
+            setOpenKey((k) => k + 1);
+            setOpen(true);
+          }}
+          className="flex h-14 items-center gap-2 rounded-full bg-ai px-5 text-white shadow-xl shadow-ai/30 transition active:scale-95"
+          aria-label="ソラに話しかける"
+        >
+          <span className="text-xl">✦</span>
+          <span className="font-semibold">ソラ</span>
+        </button>
+      </div>
       <Modal
         open={open}
         onClose={() => {
@@ -142,7 +217,7 @@ export function SoraAssistant() {
         wide
       >
         <div className="space-y-4">
-          <p className="text-sm text-muted">話したこと・書いたことから、記録や登録の操作を提案します。内容を確認して「実行」を押すまで、データは変わりません。</p>
+          <p className="text-sm text-muted">話したこと・書いたことから、追客の記録・新規問合せ・日報（終わった工程）・在庫の入出庫・画面を開く などの操作を提案します。内容を確認して「実行」を押すまで、データは変わりません。</p>
           <Textarea
             value={text}
             autoFocus
@@ -154,7 +229,20 @@ export function SoraAssistant() {
             className="min-h-24 text-base"
           />
           <div className="flex flex-wrap items-center gap-2">
-            <VoiceInput label="話す" onText={(t) => setText((x) => (x ? `${x} ${t}` : t))} />
+            <VoiceInput
+              key={openKey}
+              label="話す"
+              autoStart={listen}
+              stopOnSilence={listen}
+              onText={(t) => {
+                if (listen) {
+                  // 🎤から開いたとき：話し終わったらそのまま読み取る
+                  setListen(false);
+                  setText(t);
+                  void analyze(t);
+                } else setText((x) => (x ? `${x} ${t}` : t));
+              }}
+            />
             <Button variant="ai" onClick={() => void analyze()} disabled={busy || !text.trim()} className="ml-auto">
               {busy ? "考えています…" : "提案を見る"}
             </Button>
@@ -205,13 +293,25 @@ export function SoraAssistant() {
                   </label>
                 );
               })}
+              {extras.map((x, i) => (
+                <label key={`x${i}`} className={cx("flex cursor-pointer gap-3 rounded-2xl border p-3", pickedX[i] ? "border-ai bg-ai/5" : "border-line opacity-60")}>
+                  <input type="checkbox" checked={!!pickedX[i]} onChange={(e) => setPickedX((p) => p.map((v, k) => (k === i ? e.target.checked : v)))} className="mt-1 h-5 w-5 accent-[var(--color-ai)]" />
+                  <div className="min-w-0">
+                    <div className="font-semibold">
+                      <span className="mr-1.5 text-ai">{x.kind === "siteDone" ? "✔" : x.kind === "stockMove" ? "▦" : "→"}</span>
+                      {x.kind === "siteDone" ? `日報：${x.label} の工程を完了に` : x.kind === "stockMove" ? `在庫を${x.type === "in" ? "入庫" : "出庫"}：${x.amount}` : x.label}
+                    </div>
+                    <div className="truncate text-sm text-muted">{x.kind === "siteDone" ? x.steps.map((y) => y.name).join("・") : x.kind === "stockMove" ? `${x.label}（スマートストックにも入ります）` : ""}</div>
+                  </div>
+                </label>
+              ))}
               {result.notes.map((n) => (
                 <Callout key={n} tone="warn">
                   {n}
                 </Callout>
               ))}
-              {result.actions.length > 0 && (
-                <Button variant="primary" size="lg" className="w-full" onClick={execute} disabled={!picked.some(Boolean)}>
+              {(result.actions.length > 0 || extras.length > 0) && (
+                <Button variant="primary" size="lg" className="w-full" onClick={() => void execute()} disabled={!picked.some(Boolean) && !pickedX.some(Boolean)}>
                   チェックした内容を実行
                 </Button>
               )}

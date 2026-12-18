@@ -24,7 +24,21 @@ function getSR(): (new () => SR) | null {
   return w.SpeechRecognition ?? w.webkitSpeechRecognition ?? null;
 }
 
-export function VoiceInput({ onText, onAudio, label = "音声で記録" }: { onText: (text: string) => void; onAudio?: (blob: Blob) => void; label?: string }) {
+export function VoiceInput({
+  onText,
+  onAudio,
+  label = "音声で記録",
+  autoStart = false,
+  stopOnSilence = false,
+}: {
+  onText: (text: string) => void;
+  onAudio?: (blob: Blob) => void;
+  label?: string;
+  /** 表示されたらすぐに聞き始める */
+  autoStart?: boolean;
+  /** 話し終わって少し黙ったら自動で止めて文字にする */
+  stopOnSilence?: boolean;
+}) {
   const [rec, setRec] = useState(false);
   const [interim, setInterim] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -33,12 +47,28 @@ export function VoiceInput({ onText, onAudio, label = "音声で記録" }: { onT
   const mrRef = useRef<MediaRecorder | null>(null);
   const chunks = useRef<Blob[]>([]);
   const finalText = useRef("");
+  const interimRef = useRef("");
+  const done = useRef(true);
+  const onTextRef = useRef(onText);
+  onTextRef.current = onText;
+
+  /** 文字にしたものを1回だけ渡す（止めたとき・ブラウザが自動で止めたとき） */
+  const deliver = () => {
+    if (done.current) return;
+    done.current = true;
+    const text = (finalText.current || interimRef.current).trim();
+    if (text) onTextRef.current(text);
+    interimRef.current = "";
+    setInterim("");
+  };
 
   useEffect(() => setSupported(!!getSR()), []);
 
   const start = async () => {
     setErr(null);
     finalText.current = "";
+    interimRef.current = "";
+    done.current = false;
     setInterim("");
     // 録音（音声ファイルとして保存）
     if (onAudio && typeof MediaRecorder !== "undefined") {
@@ -61,7 +91,7 @@ export function VoiceInput({ onText, onAudio, label = "音声で記録" }: { onT
     if (Ctor) {
       const sr = new Ctor();
       sr.lang = "ja-JP";
-      sr.continuous = true;
+      sr.continuous = !stopOnSilence;
       sr.interimResults = true;
       sr.onresult = (e) => {
         let it = "";
@@ -70,10 +100,17 @@ export function VoiceInput({ onText, onAudio, label = "音声で記録" }: { onT
           if (r.isFinal) finalText.current += r[0].transcript;
           else it += r[0].transcript;
         }
-        setInterim(finalText.current + it);
+        interimRef.current = finalText.current + it;
+        setInterim(interimRef.current);
       };
       sr.onerror = (e) => setErr(e.error === "not-allowed" ? "マイクの使用が許可されていません" : `音声認識エラー: ${e.error}`);
-      sr.onend = () => setRec(false);
+      sr.onend = () => {
+        if (mrRef.current && mrRef.current.state !== "inactive") mrRef.current.stop();
+        mrRef.current = null;
+        srRef.current = null;
+        setRec(false);
+        deliver();
+      };
       try {
         sr.start();
         srRef.current = sr;
@@ -90,10 +127,18 @@ export function VoiceInput({ onText, onAudio, label = "音声で記録" }: { onT
     if (mrRef.current && mrRef.current.state !== "inactive") mrRef.current.stop();
     mrRef.current = null;
     setRec(false);
-    const text = (finalText.current || interim).trim();
-    if (text) onText(text);
-    setInterim("");
+    deliver();
   };
+
+  // 表示されたらすぐに聞き始める（ソラのマイクボタンから開いたとき）
+  const started = useRef(false);
+  useEffect(() => {
+    if (autoStart && !started.current) {
+      started.current = true;
+      void start();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [autoStart]);
 
   return (
     <div>

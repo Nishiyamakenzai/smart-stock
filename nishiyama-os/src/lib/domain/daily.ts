@@ -15,7 +15,7 @@ function keysOf(name: string): RegExp[][] {
   const part = /屋根/.test(n) ? /屋根/ : /外壁/.test(n) ? /外壁|壁/ : null;
   const coat = /下塗/.test(n) ? /下塗|したぬり|シーラー|プライマー/ : /中塗/.test(n) ? /中塗|なかぬり/ : /上塗/.test(n) ? /上塗|うわぬり/ : null;
   if (part && coat) return [[part, coat]];
-  if (/足場架設|足場組/.test(n)) return [[/足場/, /架設|組|建て|立て/]];
+  if (/足場架設|足場組/.test(n)) return [[/足場(?![^。]*(解体|ばらし|払))/, /架設|組|建て|立て|完了|終わ|でき/]];
   if (/足場解体/.test(n)) return [[/足場/, /解体|ばらし|払|はら/]];
   if (/高圧洗浄/.test(n)) return [[/洗浄|洗い|高圧/]];
   if (/ケレン/.test(n)) return [[/ケレン|目荒/]];

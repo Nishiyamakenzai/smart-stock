@@ -7,16 +7,12 @@
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
-import { useMe, visibleCases } from "@/lib/store/selectors";
-import { ensureSiteSheet, patchSiteSheet } from "@/lib/store/actions-orders";
-import { patchCase } from "@/lib/store/actions";
+import { useMe } from "@/lib/store/selectors";
+import { DEFAULT_STEPS, dailySites, saveDaily } from "@/lib/store/actions-daily";
 import { readDaily, type DailyRead } from "@/lib/domain/daily";
 import { VoiceInput } from "@/components/VoiceInput";
 import { Badge, Button, Callout, Card, Field, Input, PageHeader, Select, Textarea } from "@/components/ui";
 import { jpDate, todayIso } from "@/lib/util/id";
-import { blankSiteSheet } from "@/lib/domain/site-sheet";
-
-const DEFAULT_STEPS = blankSiteSheet("x", "x", "2000-01-01", "2000-01-01T00:00:00Z").steps;
 
 export default function DailyPage() {
   const s = useAppState();
@@ -29,19 +25,7 @@ export default function DailyPage() {
   const [pick, setPick] = useState<Set<string>>(new Set());
   const [saved, setSaved] = useState("");
 
-  const sites = useMemo(() => {
-    if (!s) return [];
-    return visibleCases(s)
-      .filter((c) => s.contracts.some((x) => x.caseId === c.id && x.status === "締結済") && c.status !== "失注")
-      .map((c) => {
-        const cu = s.customers.find((x) => x.id === c.customerId);
-        const full = (cu?.name ?? "").replace(/\s+/g, "");
-        const sur = (cu?.name ?? "").split(/\s+/)[0];
-        const sheet = s.siteSheets.find((x) => x.caseId === c.id);
-        return { c, label: `${cu?.name ?? c.title}様邸`, names: [full, ...(sur && sur.length >= 1 ? [`${sur}様`, `${sur}さん`, `${sur}邸`] : [])].filter(Boolean), sheet, todays: sheet?.steps.filter((x) => x.planned === today && !x.done).length ?? 0 };
-      })
-      .sort((a, b) => b.todays - a.todays || (a.c.status === "完工" ? 1 : 0) - (b.c.status === "完工" ? 1 : 0));
-  }, [s, today]);
+  const sites = useMemo(() => (s ? dailySites(s, today) : []), [s, today]);
   if (!s) return null;
 
   const current = sites.find((x) => x.c.id === (caseId || read?.caseId)) ?? sites[0];
@@ -57,15 +41,7 @@ export default function DailyPage() {
   };
   const save = () => {
     if (!current) return;
-    const sheetId = current.sheet?.id ?? ensureSiteSheet(current.c.id);
-    const names: string[] = [];
-    patchSiteSheet(sheetId, (sh) => {
-      for (const st of sh.steps) if (pick.has(st.no) && !st.done) (st.done = date), names.push(st.name);
-      const head = `【日報 ${date.slice(5).replace("-", "/")} ${me?.name ?? ""}】`;
-      sh.notes = `${head}${text.trim()}${sh.notes ? `\n${sh.notes}` : ""}`.slice(0, 4000);
-      if (sh.steps.find((x) => /自社完了検査/.test(x.name))?.done && !sh.inspectionDate) sh.inspectionDate = sh.steps.find((x) => /自社完了検査/.test(x.name))!.done;
-    });
-    if (names.length && (current.c.status === "契約" || current.c.status === "商談中")) patchCase(current.c.id, { status: "施工中" }, "日報で工事が始まったため施工中に");
+    const names = saveDaily(current.c.id, [...pick], date, text, me?.name ?? "");
     setSaved(names.length ? `${current.label}：${names.join("・")} を ${jpDate(date)} 完了にしました` : `${current.label} の日報を保存しました`);
     setText("");
     setRead(null);

@@ -19,4 +19,9 @@ describe("声の日報", () => {
     const r = readDaily("屋根の中塗り完了", cases, steps.map((s) => (s.name === "外壁 中塗り" ? { ...s, done: "2027-01-01" } : s)));
     expect(r.doneSteps.map((x) => x.name)).toEqual(["屋根 中塗り"]);
   });
+  it("「足場も完了」は足場架設、「足場解体」は架設にしない", () => {
+    const steps = [{ no: "1", name: "足場架設・飛散防止ネット", excluded: false }, { no: "2", name: "足場解体", excluded: false }];
+    expect(readDaily("足場も完了しました", [], steps).doneSteps.map((d) => d.no)).toEqual(["1"]);
+    expect(readDaily("足場解体が終わりました", [], steps).doneSteps.map((d) => d.no)).toEqual(["2"]);
+  });
 });
