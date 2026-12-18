@@ -101,6 +101,8 @@ export interface AndonTrack {
   workContent?: string;
   processes: AndonProcess[];
   logs: AndonLog[];
+  /** 既存のANDONの案件とのつながり（procs = 工程ごとの最後に一致していた内容） */
+  ext?: { id: string; base: string; procs: Record<string, string>; pushedAt?: string };
   createdAt: string;
   updatedAt: string;
 }

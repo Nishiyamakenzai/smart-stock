@@ -84,6 +84,8 @@ export interface MqProject {
   manual?: Partial<Record<MqField, true>>;
   /** 発注書がまだ無く、見積の原価で仮計上している */
   provisional?: boolean;
+  /** COATEXの案件とのつながり */
+  ext?: { id: number; base: string; pushedAt?: string };
   createdAt: string;
   updatedAt: string;
 }
@@ -162,6 +164,8 @@ export interface MqBook {
   promo: PromoPlan;
   favorites: string[];
   rules: AutoRules;
+  /** COATEXと最後に一致していた内容（固定費・目標などの項目ごと） */
+  ext?: Record<string, string>;
   updatedAt: string;
 }
 

@@ -1,9 +1,9 @@
 "use client";
 /**
  * スマートストックの在庫を、このシステムの画面で使うための読み込み係。
- * - アプリを開いたとき・画面に戻ったとき・5分ごとに読み直す（スマートストック側の更新がそのまま反映される）
+ * - アプリを開いたとき・画面に戻ったとき・1分ごとに読み直す（スマートストック側の更新がそのまま反映される）
  * - 最後に読んだ在庫は端末に覚えておき、つながらないときはそれを表示する
- * - スマートストックへは書き込まない
+ * - こちらからの入庫・出庫・品目の追加/変更は lib/store/extsync.ts からスマートストックへ書き込む
  */
 import { useEffect, useSyncExternalStore } from "react";
 import { isCloud } from "./cloud";
@@ -11,7 +11,7 @@ import type { SsSnapshot } from "../domain/stock";
 
 const SNAP_KEY = "nos-smartstock-snap";
 const LOCAL_KEY = "nos-smartstock-local"; // 端末だけのモードのときの接続情報（URLとトークン）
-const REFRESH_MS = 5 * 60 * 1000;
+const REFRESH_MS = 60 * 1000;
 
 export interface SsStatus {
   connected: boolean;
@@ -63,10 +63,23 @@ async function post(body: object) {
   return j;
 }
 
-function save(data: { items: SsSnapshot["items"]; transactions: SsSnapshot["transactions"] }, fetchedAt = new Date().toISOString()) {
+const snapListeners = new Set<(s: SsSnapshot) => void>();
+/** 在庫を読み直すたびに呼ばれる（書き込みが消えていないかの確認に使う） */
+export function onSnapshot(cb: (s: SsSnapshot) => void) {
+  snapListeners.add(cb);
+  return () => snapListeners.delete(cb);
+}
+/** 書き込みの返事などで受け取った最新の在庫に入れ替える */
+export function saveSnapshot(data: { items: SsSnapshot["items"]; transactions: SsSnapshot["transactions"] }, fetchedAt = new Date().toISOString()) {
   const snap: SsSnapshot = { items: data.items, transactions: data.transactions, fetchedAt };
   write(SNAP_KEY, snap);
   set({ snap, error: "" });
+  for (const l of snapListeners) l(snap);
+}
+const save = saveSnapshot;
+/** 端末だけのモードでの接続情報（URL・トークン） */
+export function localConn(): { url: string; token: string } | null {
+  return isCloud() ? null : read<{ url: string; token: string }>(LOCAL_KEY);
 }
 
 let inflight: Promise<void> | null = null;
@@ -136,7 +149,7 @@ function subscribe(l: () => void) {
 }
 const server: Store = { snap: null, status: null, loading: false, error: "" };
 
-/** 在庫を使う画面で呼ぶ。古ければ自動で読み直し、画面に戻ったときと5分ごとにも読み直す */
+/** 在庫を使う画面で呼ぶ。古ければ自動で読み直し、画面に戻ったときと1分ごとにも読み直す */
 export function useSmartStock(): Store {
   const s = useSyncExternalStore(
     subscribe,

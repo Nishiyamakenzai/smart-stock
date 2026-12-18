@@ -1,7 +1,7 @@
 import "server-only";
 /**
- * COATEX・スマートストック（同じアプリ）を「読むだけ」で使うための共通処理。
- * あちらのシステムには何も書き込まない。
+ * COATEX・スマートストック・ANDON（同じアプリ）とやりとりするための共通処理。
+ * あちらのプログラムには手を加えず、あちらの画面が使っているのと同じ入口（API）だけを使う。
  */
 import { cloudEnabled } from "./db";
 import { HttpError } from "./auth";
@@ -63,5 +63,45 @@ export function tokenExpiry(token: string): string | undefined {
     return typeof p.exp === "number" ? new Date(p.exp * 1000).toISOString() : undefined;
   } catch {
     return undefined;
+  }
+}
+
+/** ANDON（案件進捗）のログイン。COATEXとは別のID・パスワード。トークン（project-token）を返す */
+export async function andonLogin(base: URL, id: string, pw: string): Promise<string> {
+  const login = await coatexCall(new URL("/api/project-auth/login", base), { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id, pw }) });
+  if (login.status === 401 || login.status === 404) throw new HttpError(400, "ANDONのIDまたはパスワードが違います");
+  if (!login.ok) throw new HttpError(502, `ANDONにログインできませんでした（${login.status}）`);
+  const token = (login.headers.getSetCookie?.() ?? [login.headers.get("set-cookie") ?? ""]).map((c) => c.match(/(?:^|\s)project-token=([^;]+)/)?.[1]).find(Boolean);
+  if (!token) throw new HttpError(502, "ANDONのログインの返事が想定と違いました");
+  return token;
+}
+
+/** JSONを送る（POST / PATCH / DELETE）。返事のJSONを返す */
+export async function coatexSend(base: URL, path: string, method: "POST" | "PATCH" | "DELETE", cookie: string, body?: unknown): Promise<unknown> {
+  const res = await coatexCall(new URL(path, base), { method, headers: { cookie, ...(body !== undefined ? { "content-type": "application/json" } : {}) }, body: body !== undefined ? JSON.stringify(body) : undefined });
+  if (res.status === 401 || res.status === 403) throw new HttpError(401, "ログインの期限が切れました。もう一度つないでください");
+  const text = await res.text();
+  let j: unknown = null;
+  try {
+    j = text ? JSON.parse(text) : null;
+  } catch {}
+  if (!res.ok) {
+    const msg = j && typeof j === "object" && "error" in j ? String((j as { error: unknown }).error) : `${res.status}`;
+    throw new HttpError(502, `書き込みできませんでした（${msg}）`);
+  }
+  return j;
+}
+
+/** cookie 付きでJSONを読む（ANDON用） */
+export async function coatexGetWithCookie(base: URL, path: string, cookie: string): Promise<unknown> {
+  const res = await coatexCall(new URL(path, base), { headers: { cookie } });
+  if (res.status === 401 || res.status === 403) throw new HttpError(401, "ログインの期限が切れました。もう一度つないでください");
+  if (!res.ok) throw new HttpError(502, `データを読めませんでした（${res.status}）`);
+  const text = await res.text();
+  if (text.length > 20_000_000) throw new HttpError(502, "データが大きすぎます");
+  try {
+    return JSON.parse(text);
+  } catch {
+    throw new HttpError(502, "データとして読めませんでした");
   }
 }

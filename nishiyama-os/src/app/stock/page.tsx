@@ -1,18 +1,22 @@
 "use client";
 /**
  * 在庫（スマートストック連動）
- * スマートストックの在庫をそのまま読み込み（読むだけ）、進行中の現場で使う予定の量を差し引いて
+ * スマートストックの在庫をそのまま読み込み、進行中の現場で使う予定の量を差し引いて
  * 「本当に使える在庫」と「注文が必要なもの」を出す。
+ * ここでの入庫・出庫・品目の追加/変更は、その場でスマートストックにも書き込む（どちらで変えても同じ在庫になる）。
  */
 import Link from "next/link";
 import { useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useMe, visibleCases } from "@/lib/store/selectors";
 import { patchSettings } from "@/lib/store/actions";
-import { connectSmartStock, disconnectSmartStock, refreshSmartStock, useSmartStock } from "@/lib/store/smartstock";
+import { useSmartStock } from "@/lib/store/smartstock";
+import { stockItemOps, stockMove } from "@/lib/store/extsync";
+import { ConnectCard } from "@/components/stock/ConnectCard";
+import type { SsItem } from "@/lib/domain/stock";
 import { allocate, guessPaint, itemLabel, orderList, paintLabel } from "@/lib/domain/stock";
-import { Badge, Button, Callout, Card, Empty, Field, Input, PageHeader, Select, cx } from "@/components/ui";
-import { jpDate, jpDateTime } from "@/lib/util/id";
+import { Badge, Button, Callout, Card, Empty, Field, Input, Modal, NumberInput, PageHeader, Select, cx } from "@/components/ui";
+import { jpDate, todayIso } from "@/lib/util/id";
 
 export default function StockPage() {
   const s = useAppState();
@@ -21,6 +25,8 @@ export default function StockPage() {
   const admin = can("masters.edit");
   const [q, setQ] = useState("");
   const [copied, setCopied] = useState(false);
+  const [move, setMove] = useState<{ item: SsItem; type: "in" | "out" } | null>(null);
+  const [edit, setEdit] = useState<SsItem | "new" | null>(null);
 
   const calc = useMemo(() => {
     if (!s || !ss.snap) return null;
@@ -54,7 +60,7 @@ export default function StockPage() {
 
   return (
     <div className="mb-24">
-      <PageHeader title="在庫（スマートストック連動）" subtitle="スマートストックの在庫を読み込み、ほかの現場で使う予定の分を差し引いた「使える在庫」と「注文が必要なもの」を出します。スマートストック側には書き込みません。" />
+      <PageHeader title="在庫（スマートストック連動）" subtitle="スマートストックの在庫と連動しています。ここで入庫・出庫・品目の追加をするとスマートストックにも入り、スマートストックで変えたものもここに出ます。ほかの現場で使う予定の分を差し引いた「使える在庫」と「注文が必要なもの」も出します。" />
       <ConnectCard admin={admin} />
       {ss.error && (
         <div className="mt-3">
@@ -94,7 +100,7 @@ export default function StockPage() {
                   >
                     {copied ? "コピーしました" : "注文リストをコピー（AP ONLINE等に貼る）"}
                   </Button>
-                  <p className="mt-2 text-xs text-muted">自動では注文しません。AP ONLINE で注文したら、入荷はスマートストックで「入庫」してください。</p>
+                  <p className="mt-2 text-xs text-muted">自動では注文しません。AP ONLINE で注文して入荷したら、下の一覧の「入庫」で入れてください（スマートストックにも入ります）。</p>
                 </>
               )}
             </Card>
@@ -102,11 +108,16 @@ export default function StockPage() {
               title={`在庫一覧（${ss.snap.items.length}品目）`}
               className="lg:col-span-2"
               action={
-                admin && unlinked > 0 ? (
-                  <Button size="sm" onClick={autoLink}>
-                    塗料のひも付けをおまかせ（{unlinked}件）
+                <div className="flex flex-wrap gap-2">
+                  {admin && unlinked > 0 && (
+                    <Button size="sm" onClick={autoLink}>
+                      塗料のひも付けをおまかせ（{unlinked}件）
+                    </Button>
+                  )}
+                  <Button size="sm" onClick={() => setEdit("new")}>
+                    ＋ 品目を追加
                   </Button>
-                ) : undefined
+                </div>
               }
             >
               <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="色番号・色名・塗料名で絞り込み" className="mb-3" />
@@ -130,6 +141,17 @@ export default function StockPage() {
                           <b className="text-lg">{it.stock}</b>
                           {it.unit}
                         </span>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap gap-1.5">
+                        <Button size="sm" onClick={() => setMove({ item: it, type: "in" })}>
+                          ＋ 入庫
+                        </Button>
+                        <Button size="sm" onClick={() => setMove({ item: it, type: "out" })}>
+                          − 出庫
+                        </Button>
+                        <Button size="sm" variant="ghost" onClick={() => setEdit(it)}>
+                          直す
+                        </Button>
                       </div>
                       {al.length > 0 && (
                         <div className="mt-1 text-xs text-muted">
@@ -183,6 +205,8 @@ export default function StockPage() {
           </Card>
         </>
       )}
+      {move && <MoveModal item={move.item} type={move.type} cases={live.map((id) => ({ id, name: caseName(id) }))} onClose={() => setMove(null)} />}
+      {edit && <ItemModal item={edit === "new" ? null : edit} admin={admin} onClose={() => setEdit(null)} />}
       {!ss.snap && ss.status && !ss.status.connected && (
         <div className="mt-4">
           <Empty icon="▦" title="スマートストックとまだつながっていません">
@@ -201,85 +225,148 @@ export default function StockPage() {
   );
 }
 
-function ConnectCard({ admin }: { admin: boolean }) {
-  const ss = useSmartStock();
-  const [url, setUrl] = useState(() => {
-    try {
-      return localStorage.getItem("nos-coatex-url") ?? "";
-    } catch {
-      return "";
-    }
-  });
-  const [id, setId] = useState("");
-  const [pw, setPw] = useState("");
+function MoveModal({ item, type, cases, onClose }: { item: SsItem; type: "in" | "out"; cases: { id: string; name: string }[]; onClose: () => void }) {
+  const [amount, setAmount] = useState<number>(type === "out" ? 0.5 : 1);
+  const [reason, setReason] = useState(type === "in" ? "入荷" : "");
+  const [date, setDate] = useState(todayIso());
+  const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
-  const [open, setOpen] = useState(false);
-  const st = ss.status;
-  const connect = async () => {
+  const save = async () => {
+    setBusy(true);
     setErr("");
     try {
-      await connectSmartStock(url, id, pw);
-      try {
-        localStorage.setItem("nos-coatex-url", url);
-      } catch {}
-      setPw("");
-      setOpen(false);
+      await stockMove(item.id, type, amount, reason.trim() || (type === "in" ? "入荷" : "使用"), date);
+      onClose();
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
     }
   };
-  const soon = st?.expiresAt && new Date(st.expiresAt).getTime() - Date.now() < 5 * 86400000;
   return (
-    <Card>
-      <div className="flex flex-wrap items-center gap-2">
-        {st?.connected ? <Badge tone="ok">● つながっています</Badge> : <Badge tone="neutral">未接続</Badge>}
-        {ss.snap && <span className="text-sm text-muted">最終読み込み {jpDateTime(ss.snap.fetchedAt)}（5分ごと・画面を開いたときに自動で読み直し）</span>}
-        <div className="ml-auto flex gap-2">
-          {st?.connected && (
-            <Button size="sm" disabled={ss.loading} onClick={() => void refreshSmartStock()}>
-              {ss.loading ? "読み込み中…" : "今すぐ読み直す"}
-            </Button>
-          )}
-          {admin && (
-            <Button size="sm" variant={st?.connected ? "ghost" : "primary"} onClick={() => setOpen(!open)}>
-              {st?.connected ? "つなぎ直す" : "スマートストックとつなぐ"}
-            </Button>
-          )}
-        </div>
+    <Modal
+      open
+      onClose={onClose}
+      title={`${type === "in" ? "入庫" : "出庫"}：${item.colorCode} ${item.colorName}`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            やめる
+          </Button>
+          <Button variant="primary" disabled={busy || !(amount > 0)} onClick={save}>
+            {busy ? "書き込み中…" : `${type === "in" ? "入庫" : "出庫"}する（スマートストックにも入ります）`}
+          </Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-muted">
+        いまの在庫 {item.stock}
+        {item.unit} → {type === "in" ? Math.round((item.stock + (amount || 0)) * 100) / 100 : Math.max(0, Math.round((item.stock - (amount || 0)) * 100) / 100)}
+        {item.unit}
+      </p>
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label={`数量（${item.unit}）`}>
+          <NumberInput value={amount} step={0.1} min={0} onChange={(v) => setAmount(v ?? 0)} />
+        </Field>
+        <Field label="日付">
+          <Input type="date" value={date} onChange={(e) => setDate(e.target.value)} />
+        </Field>
       </div>
-      {st?.connected && (
-        <p className={cx("mt-1 text-xs", soon ? "text-warn" : "text-muted")}>
-          {st.url}
-          {st.expiresAt && ` ・ ログインの有効期限 ${jpDate(st.expiresAt)}${soon ? "（もうすぐ切れます。つなぎ直してください）" : ""}`}
-        </p>
-      )}
-      {open && admin && (
-        <div className="mt-3 rounded-xl border border-line p-3">
-          <p className="mb-2 text-sm text-muted">スマートストックは COATEX と同じアプリです。COATEX のアドレスと ID・パスワードを入れてください。パスワードは保存しません（ログインで受け取る約30日有効の合言葉だけをサーバーに保存し、期限が来たらもう一度つなぎます）。</p>
-          <div className="grid gap-2 sm:grid-cols-3">
-            <Field label="アドレス">
-              <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://〜" />
-            </Field>
-            <Field label="ID">
-              <Input value={id} onChange={(e) => setId(e.target.value)} autoComplete="username" />
-            </Field>
-            <Field label="パスワード">
-              <Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" />
-            </Field>
-          </div>
-          {err && <p className="mt-2 text-sm text-danger">{err}</p>}
-          <div className="mt-3 flex gap-2">
-            <Button variant="primary" disabled={!url || !id || !pw || ss.loading} onClick={connect}>
-              {ss.loading ? "つないでいます…" : "つないで在庫を読む"}
+      <Field label={type === "in" ? "メモ（仕入先など）" : "どこで使ったか"} className="mt-3">
+        <Input value={reason} onChange={(e) => setReason(e.target.value)} list="move-cases" placeholder={type === "out" ? "例：〇〇様邸で使用" : "例：入荷"} />
+        <datalist id="move-cases">
+          {cases.map((c) => (
+            <option key={c.id} value={`${c.name}で使用`} />
+          ))}
+        </datalist>
+      </Field>
+      {err && <p className="mt-2 text-sm text-danger">{err}</p>}
+    </Modal>
+  );
+}
+
+function ItemModal({ item, admin, onClose }: { item: SsItem | null; admin: boolean; onClose: () => void }) {
+  const [v, setV] = useState({ colorCode: item?.colorCode ?? "", colorName: item?.colorName ?? "", colorHex: item?.colorHex ?? "#9098A0", category: item?.category ?? "カスタム", unit: item?.unit ?? "缶", stock: item?.stock ?? 0, minStock: item?.minStock ?? 0, note: item?.note ?? "" });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const run = async (fn: () => Promise<void>) => {
+    setBusy(true);
+    setErr("");
+    try {
+      await fn();
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const save = () =>
+    run(() =>
+      item
+        ? stockItemOps([{ op: "edit", itemId: item.id, patch: { colorName: v.colorName, colorHex: v.colorHex, category: v.category, unit: v.unit, minStock: v.minStock, note: v.note } }])
+        : stockItemOps([{ op: "add", item: { id: `nos${Date.now().toString(36)}`, colorCode: v.colorCode.trim(), colorName: v.colorName.trim(), colorHex: v.colorHex, category: v.category, unit: v.unit, stock: v.stock, minStock: v.minStock, note: v.note } }]),
+    );
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={item ? `品目を直す：${item.colorCode}` : "品目を追加"}
+      footer={
+        <>
+          {item && admin && (
+            <Button variant="ghost" className="mr-auto text-danger" disabled={busy} onClick={() => confirm(`「${item.colorCode} ${item.colorName}」をスマートストックからも削除します。この品目の入出庫の履歴も消えます。よろしいですか？`) && void run(() => stockItemOps([{ op: "delete", itemId: item.id }]))}>
+              削除
             </Button>
-            {st?.connected && (
-              <Button variant="ghost" className="text-danger" onClick={() => void disconnectSmartStock()}>
-                連携を切る
-              </Button>
-            )}
-          </div>
-        </div>
-      )}
-    </Card>
+          )}
+          <Button variant="ghost" onClick={onClose}>
+            やめる
+          </Button>
+          <Button variant="primary" disabled={busy || !v.colorCode.trim() || !v.colorName.trim()} onClick={save}>
+            {busy ? "書き込み中…" : "保存（スマートストックにも入ります）"}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="色番号">
+          <Input value={v.colorCode} disabled={!!item} onChange={(e) => setV({ ...v, colorCode: e.target.value })} placeholder="例：9111 / CUST-001" />
+        </Field>
+        <Field label="色名">
+          <Input value={v.colorName} onChange={(e) => setV({ ...v, colorName: e.target.value })} />
+        </Field>
+        <Field label="区分">
+          <Input value={v.category} onChange={(e) => setV({ ...v, category: e.target.value })} list="ss-cats" />
+          <datalist id="ss-cats">
+            {["外壁・屋根用", "屋根専用", "カスタム", "下塗"].map((c) => (
+              <option key={c} value={c} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label="単位">
+          <Select value={v.unit} onChange={(e) => setV({ ...v, unit: e.target.value })}>
+            {["缶", "kg", "L", "セット"].map((u) => (
+              <option key={u}>{u}</option>
+            ))}
+          </Select>
+        </Field>
+        {!item && (
+          <Field label="いまの在庫">
+            <NumberInput value={v.stock} step={0.1} min={0} onChange={(x) => setV({ ...v, stock: x ?? 0 })} />
+          </Field>
+        )}
+        <Field label="これを下回ったら知らせる">
+          <NumberInput value={v.minStock} step={0.5} min={0} onChange={(x) => setV({ ...v, minStock: x ?? 0 })} />
+        </Field>
+        <Field label="色見本">
+          <Input type="color" value={v.colorHex} onChange={(e) => setV({ ...v, colorHex: e.target.value })} className="h-11 p-1" />
+        </Field>
+        <Field label="メモ（塗料名・艶など）" className="sm:col-span-2">
+          <Input value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} placeholder="例：プラチナシリコンREVO2000-IR(艶有)" />
+        </Field>
+      </div>
+      {item && <p className="mt-2 text-xs text-muted">在庫数は「入庫」「出庫」で変えてください（履歴が残ります）。</p>}
+      {err && <p className="mt-2 text-sm text-danger">{err}</p>}
+    </Modal>
   );
 }

@@ -1,0 +1,656 @@
+"use client";
+/**
+ * 既存システム（スマートストック・COATEX・ANDON）との双方向連携を動かす係。
+ *
+ * - 1分ごと・画面に戻ったとき・こちらでデータが変わったとき（数秒後）に、あちらの最新を読んで突き合わせる。
+ *   あちらで変わった項目はこちらへ、こちらで変わった項目はあちらへ（計算は lib/domain/extsync.ts）。
+ * - 在庫の入庫・出庫はその場でスマートストックへ書き込む。スマートストックの古い画面からの保存で
+ *   消えてしまったときは、気づいた時点でもう一度書き込む（同じ取引は二重にならない）。
+ * - あちらへ書くのは、管理者が「連携」画面で連携をオンにしたものだけ。
+ */
+import { useSyncExternalStore } from "react";
+import { getState, subscribeState, update as rawUpdate, type AppState } from "./state";
+import { isCloud } from "./cloud";
+import { advanceCaseTo } from "./actions-andon";
+import { bookOf, canMq } from "./actions-mq";
+import { localConn, onSnapshot, refreshSmartStock, saveSnapshot } from "./smartstock";
+import { BOOK_KEYS, bookValue, coatexWorkType, type BookKey } from "../domain/mq-coatex";
+import type { InvOp, MqOp } from "../domain/ext-apply";
+import { caseStatusOfAndon, enc, flatten, extAndonFlat, extMqFlat, extProcFlat, importFromAndon, nosAndonFlat, nosMqFlat, nosProcFlat, planBook, planMq, planTrack, sameName, type Flat, type ProcPush, type TrackPlan } from "../domain/extsync";
+import { newTrack, type AndonStatus, type AndonTrack } from "../domain/andon";
+import type { MqBook, MqProject } from "../domain/mq";
+import type { SsSnapshot } from "../domain/stock";
+import { nowIso, todayIso, uid } from "../util/id";
+
+type Obj = Record<string, unknown>;
+const ANDON_LOCAL = "nos-andon-local";
+const PENDING_KEY = "nos-inv-pending";
+const NOTICE_KEY = "nos-link-notices";
+const INTERVAL = 60_000;
+
+export interface Notice {
+  at: string;
+  text: string;
+  tone: "info" | "warn";
+}
+export interface LinkStatus {
+  main: { connected: boolean; url?: string; expiresAt?: string } | null;
+  andon: { connected: boolean; expiresAt?: string; connectedAt?: string; connectedBy?: string } | null;
+  running: boolean;
+  lastRun?: string;
+  error: string;
+  notices: Notice[];
+}
+
+function read<T>(k: string): T | null {
+  try {
+    const v = localStorage.getItem(k);
+    return v ? (JSON.parse(v) as T) : null;
+  } catch {
+    return null;
+  }
+}
+function write(k: string, v: unknown) {
+  try {
+    if (v === null) localStorage.removeItem(k);
+    else localStorage.setItem(k, JSON.stringify(v));
+  } catch {}
+}
+
+/** 連携係自身の書き込み（これでは「こちらで変わった」として連携を走らせない） */
+let selfWriting = false;
+const update: typeof rawUpdate = (fn, audit) => {
+  selfWriting = true;
+  try {
+    rawUpdate(fn, audit);
+  } finally {
+    selfWriting = false;
+  }
+};
+
+let status: LinkStatus = { main: null, andon: null, running: false, error: "", notices: [] };
+const listeners = new Set<() => void>();
+const set = (p: Partial<LinkStatus>) => {
+  status = { ...status, ...p };
+  for (const l of listeners) l();
+};
+let booted = false;
+function boot() {
+  if (booted || typeof window === "undefined") return;
+  booted = true;
+  status = { ...status, notices: read<Notice[]>(NOTICE_KEY) ?? [] };
+}
+export function notify(text: string, tone: Notice["tone"] = "info") {
+  boot();
+  // 同じお知らせが続くときは、1時間に1回だけ
+  const same = status.notices.find((n) => n.text === text);
+  if (same && Date.now() - Date.parse(same.at) < 3_600_000) return;
+  const notices = [{ at: nowIso(), text, tone }, ...status.notices].slice(0, 40);
+  write(NOTICE_KEY, notices);
+  set({ notices });
+}
+export function clearNotices() {
+  write(NOTICE_KEY, []);
+  set({ notices: [] });
+}
+
+/** サーバーの連携の入口へ送る（端末だけのモードでは接続情報を一緒に送る） */
+export async function linkPost<T = Obj>(body: Obj): Promise<T> {
+  const main = localConn();
+  const andon = isCloud() ? null : read<{ token: string }>(ANDON_LOCAL);
+  const conn = main ? { url: main.url, token: main.token, andonToken: andon?.token } : undefined;
+  const r = await fetch("/api/link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, ...(conn ? { conn } : {}) }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw Object.assign(new Error(j.error ?? `連携に失敗しました（${r.status}）`), { status: r.status });
+  return j as T;
+}
+
+export async function loadLinkStatus() {
+  boot();
+  try {
+    const j = await linkPost<{ main: LinkStatus["main"]; andon: LinkStatus["andon"] }>({ action: "status" });
+    set({ main: j.main, andon: j.andon, error: "" });
+  } catch (e) {
+    if ((e as { status?: number }).status === 409) set({ main: { connected: false }, andon: { connected: false } });
+    else set({ error: e instanceof Error ? e.message : String(e) });
+  }
+}
+
+export async function connectAndon(id: string, pw: string) {
+  const j = await linkPost<{ andon: LinkStatus["andon"]; token?: string; count: number }>({ action: "andonConnect", id, pw });
+  if (j.token) write(ANDON_LOCAL, { token: j.token });
+  set({ andon: j.andon });
+  return j.count;
+}
+export async function disconnectAndon() {
+  await linkPost({ action: "andonDisconnect" }).catch(() => {});
+  write(ANDON_LOCAL, null);
+  set({ andon: { connected: false } });
+}
+
+// ───────── 在庫 ─────────
+
+interface Pending {
+  op: Extract<InvOp, { op: "move" }>;
+  at: string;
+  retried?: boolean;
+}
+
+/** 入庫・出庫をスマートストックへ書き込む */
+export async function stockMove(itemId: string, type: "in" | "out", amount: number, reason: string, date = todayIso()) {
+  const op: Pending["op"] = { op: "move", txId: `nos-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`, itemId, type, amount, reason, date };
+  const j = await linkPost<{ results: { status: string; why?: string }[]; data: SsSnapshot; fetchedAt: string }>({ action: "inv.apply", ops: [op] });
+  if (j.results[0]?.status !== "applied") throw new Error(j.results[0]?.why ?? "書き込めませんでした");
+  const pend = (read<Pending[]>(PENDING_KEY) ?? []).filter((p) => Date.now() - Date.parse(p.at) < 86_400_000);
+  write(PENDING_KEY, [...pend, { op, at: nowIso() }]);
+  saveSnapshot(j.data, j.fetchedAt);
+}
+/** 品目の追加・変更・削除をスマートストックへ書き込む */
+export async function stockItemOps(ops: Exclude<InvOp, { op: "move" }>[]) {
+  const j = await linkPost<{ results: { status: string; why?: string }[]; data: SsSnapshot; fetchedAt: string }>({ action: "inv.apply", ops });
+  saveSnapshot(j.data, j.fetchedAt);
+  const bad = j.results.find((r) => r.status !== "applied");
+  if (bad) throw new Error(bad.why ?? "書き込めませんでした");
+}
+
+/** 読み直した在庫に、こちらから書いた入出庫が残っているか確かめる */
+async function verifyInventory(snap: SsSnapshot) {
+  const pend = (read<Pending[]>(PENDING_KEY) ?? []).filter((p) => Date.now() - Date.parse(p.at) < 86_400_000);
+  const lost = pend.filter((p) => !p.retried && !snap.transactions.some((t) => t.id === p.op.txId) && snap.items.some((i) => i.id === p.op.itemId) && Date.parse(snap.fetchedAt) - Date.parse(p.at) > 5_000);
+  if (!lost.length) return write(PENDING_KEY, pend);
+  for (const p of lost) p.retried = true;
+  write(PENDING_KEY, pend);
+  try {
+    const j = await linkPost<{ data: SsSnapshot; fetchedAt: string }>({ action: "inv.apply", ops: lost.map((p) => p.op) });
+    saveSnapshot(j.data, j.fetchedAt);
+    notify(`スマートストックの古い画面からの保存で、こちらの入出庫${lost.length}件が消えていたため、もう一度書き込みました`, "warn");
+  } catch {}
+}
+
+// ───────── COATEX（MQ） ─────────
+
+const BOOK_LIST = Object.keys(BOOK_KEYS) as BookKey[];
+function bookVals(src: (k: BookKey) => unknown, book: MqBook) {
+  return Object.fromEntries(BOOK_LIST.map((k) => [k, bookValue(k, src(k), book.targets)]));
+}
+
+async function syncMq(s: AppState) {
+  const link = s.settings.extLink?.mq;
+  if (!link?.on || !canMq()) return;
+  const { data } = await linkPost<{ data: Obj }>({ action: "mq.get" });
+  const now = nowIso();
+  const plan = planMq({ fy: link.fy, nos: s.mqProjects, ext: (data["mq-projects"] as unknown[]) ?? [], ignore: link.ignore ?? [], now, workType: coatexWorkType });
+  const book = bookOf(s, link.fy);
+  const bp = planBook(bookVals((k) => book[k], book), bookVals((k) => data[BOOK_KEYS[k]], book), book.ext, BOOK_LIST);
+  const hasBookPush = Object.keys(bp.push).length > 0;
+  const prevExt = new Map(s.mqProjects.map((p) => [p.id, p.ext]));
+  const changes = plan.put.length || plan.del.length || Object.keys(bp.pull).length || (!hasBookPush && JSON.stringify(bp.base) !== JSON.stringify(book.ext ?? {})) || Object.values(plan.after).some((a) => !a.pushed);
+  if (changes) {
+    update((d) => {
+      for (const p of plan.put) {
+        // あちらへの書き込みが済むまでは、つながりの base を古いままにしておく
+        const q = plan.after[p.id]?.pushed ? { ...p, ext: prevExt.get(p.id) ?? p.ext } : p;
+        const i = d.mqProjects.findIndex((x) => x.id === p.id);
+        if (i >= 0) d.mqProjects[i] = q;
+        else d.mqProjects.push(q);
+      }
+      d.mqProjects = d.mqProjects.filter((p) => !plan.del.includes(p.id));
+      for (const [id, a] of Object.entries(plan.after)) {
+        if (a.pushed || a.id == null) continue;
+        const p = d.mqProjects.find((x) => x.id === id);
+        if (p) p.ext = { id: a.id, base: a.base, pushedAt: p.ext?.pushedAt };
+      }
+      if (Object.keys(bp.pull).length || !hasBookPush) {
+        let b = d.mqBooks.find((x) => x.fy === link.fy);
+        if (!b) d.mqBooks.push((b = structuredClone(book)));
+        for (const [k, v] of Object.entries(bp.pull)) (b as unknown as Obj)[k] = v;
+        if (!hasBookPush) b.ext = bp.base;
+        b.updatedAt = now;
+      }
+    });
+  }
+  if (!plan.ops.length && !hasBookPush) return;
+  const keys = Object.fromEntries(Object.entries(bp.push).map(([k, v]) => [BOOK_KEYS[k as BookKey], v]));
+  const res = await linkPost<{ ids: Record<string, number> }>({ action: "mq.apply", ops: plan.ops satisfies MqOp[], keys });
+  update((d) => {
+    for (const [id, a] of Object.entries(plan.after)) {
+      if (!a.pushed) continue;
+      const p = d.mqProjects.find((x) => x.id === id);
+      const extId = a.id ?? res.ids[id];
+      if (p && extId != null) p.ext = { id: extId, base: a.base, pushedAt: now };
+    }
+    if (hasBookPush) {
+      let b = d.mqBooks.find((x) => x.fy === link.fy);
+      if (!b) d.mqBooks.push((b = structuredClone(book)));
+      b.ext = bp.base;
+    }
+  });
+  const n = plan.ops.length + Object.keys(keys).length;
+  if (n) notify(`COATEXへ${plan.ops.length ? `案件${plan.ops.length}件` : ""}${plan.ops.length && Object.keys(keys).length ? "と" : ""}${Object.keys(keys).length ? `固定費・目標など${Object.keys(keys).length}項目` : ""}を書き込みました`);
+  for (const t of plan.notices) notify(t, "warn");
+}
+
+/** こちらで消した案件を、COATEXからも消す（消す操作のときに呼ぶ） */
+export async function deleteMqExt(p: MqProject) {
+  const s = getState();
+  if (!s.settings.extLink?.mq?.on || !p.ext?.id) return;
+  try {
+    await linkPost({ action: "mq.apply", ops: [{ op: "delete", id: p.ext.id }] });
+    notify(`「${p.name}」をCOATEXからも削除しました`);
+  } catch (e) {
+    notify(`「${p.name}」をCOATEXから削除できませんでした（${e instanceof Error ? e.message : e}）。COATEXで消してください`, "warn");
+  }
+}
+
+// ───────── ANDON ─────────
+
+interface AndonData {
+  projects: Obj[];
+  sources: Obj[];
+  lostReasons: Obj[];
+}
+const names = (rows: Obj[]) => new Set(rows.map((r) => String(r.name)));
+
+function createFields(f: Flat, lk: { sources: Set<string>; lostReasons: Set<string> }) {
+  const out: Obj = {};
+  for (const [k, v] of Object.entries(f)) {
+    if (v === null || v === "") continue;
+    if (k === "source" && !lk.sources.has(String(v))) continue;
+    if (k === "lost_reason" && !lk.lostReasons.has(String(v))) continue;
+    out[k] = v;
+  }
+  return out;
+}
+
+/** ANDONの案件から、こちらに案件を作る（IDはANDONのIDから決まるので、別の端末と二重にならない） */
+function importAndon(d: AppState, x: Obj, now: string) {
+  const id = String(x.id);
+  const caseId = `cs-ax-${id}`;
+  if (d.cases.some((c) => c.id === caseId)) return null;
+  const v = importFromAndon(x);
+  const me = d.users.find((u) => u.id === d.currentUserId) ?? d.users[0];
+  const customerId = `cu-ax-${id}`;
+  const propertyId = `pr-ax-${id}`;
+  d.customers.unshift({ id: customerId, storeId: me.storeId, name: v.customerName, address: v.address, createdAt: now, updatedAt: now });
+  d.properties.unshift({ id: propertyId, customerId, name: `${v.customerName} 様邸`, address: v.address, buildingType: "戸建", structure: "", quantities: {}, drawingMediaIds: [], createdAt: now, updatedAt: now });
+  const st = caseStatusOfAndon(v.flat.status as AndonStatus);
+  d.cases.unshift({ id: caseId, storeId: me.storeId, customerId, propertyId, title: v.title, status: st ?? "問合せ", salesUserId: me.id, inquiryDate: v.inquiryDate ?? todayIso(), source: v.source, createdAt: now, updatedAt: now });
+  const t = newTrack(caseId, d.andonConfig, now);
+  const tr: AndonTrack = { ...t, status: v.flat.status as AndonStatus };
+  applyTrackPull(d, tr, d.cases[0], v.flat, now);
+  const procs: Record<string, string> = {};
+  const extProcs = new Map((Array.isArray(x.processes) ? x.processes : []).map((p: Obj) => [String(p.name), p]));
+  for (const p of tr.processes) {
+    const e = extProcs.get(p.name);
+    if (!e) continue;
+    const f = extProcFlat(e);
+    Object.assign(p, { status: f.status, completedAt: (e.completed_at as string) ?? undefined, dueDate: f.due_date ?? undefined, note: f.note ?? undefined, skipReason: (e.skip_reason as string) ?? undefined, problemNote: (e.problem_note as string) ?? undefined, updatedAt: now });
+    procs[p.name] = enc(nosProcFlat(p));
+  }
+  tr.logs.unshift({ id: uid("lg"), at: now, detail: "ANDONで登録された案件を取り込み", by: "system" });
+  tr.ext = { id, base: enc(nosAndonFlat(tr, d.cases[0], d.customers[0], d.properties[0])), procs };
+  d.andonTracks.push(tr);
+  return v.title;
+}
+
+/** 案件の項目をこちらに写す */
+function applyTrackPull(d: AppState, t: AndonTrack, c: AppState["cases"][number], pull: Flat, now: string) {
+  const s = (v: unknown) => (v == null ? undefined : String(v));
+  for (const [k, v] of Object.entries(pull)) {
+    if (k === "name" && v) c.title = String(v);
+    else if (k === "occurred_at") c.inquiryDate = s(v);
+    else if (k === "source") c.source = v as never;
+    else if (k === "customer_name" && v) {
+      const cu = d.customers.find((x) => x.id === c.customerId);
+      if (cu) Object.assign(cu, { name: String(v), updatedAt: now });
+    } else if (k === "address" && v) {
+      const pr = d.properties.find((x) => x.id === c.propertyId);
+      if (pr) Object.assign(pr, { address: String(v), updatedAt: now });
+    } else if (k === "status") {
+      const from = t.status;
+      t.status = v as AndonStatus;
+      t.logs.unshift({ id: uid("lg"), at: now, fromStatus: from, toStatus: String(v), detail: `ANDONで案件状態が「${v}」に変わったため反映`, by: "system" });
+      const cs = caseStatusOfAndon(v as AndonStatus);
+      if (cs) advanceCaseTo(d, c.id, cs, s(pull.lost_reason) ?? t.lostReason);
+    } else if (k === "won_at") t.wonAt = s(v);
+    else if (k === "contract_amount") t.contractAmount = v == null ? undefined : Number(v);
+    else if (k === "lost_at") t.lostAt = s(v);
+    else if (k === "lost_reason") t.lostReason = s(v);
+    else if (k === "lost_reason_detail") t.lostDetail = s(v);
+    else if (k === "construction_period") t.constructionPeriod = s(v);
+    else if (k === "building_age") t.buildingAge = s(v);
+    else if (k === "customer_age_range") t.customerAgeRange = s(v);
+    else if (k === "work_content") t.workContent = s(v);
+  }
+  c.updatedAt = now;
+  t.updatedAt = now;
+}
+
+function applyProcPull(t: AndonTrack, pp: TrackPlan["pullProcs"], now: string) {
+  for (const [name, e] of Object.entries(pp)) {
+    const p = t.processes.find((x) => x.name === name);
+    if (!p) continue;
+    const from = p.status;
+    const resolved = from === "完了" || from === "不要";
+    Object.assign(p, { status: e.status, completedAt: e.status === "完了" || e.status === "不要" ? (e.completedAt ?? now) : undefined, dueDate: e.dueDate, note: e.note, skipReason: e.skipReason, problemNote: e.problemNote, auto: false, updatedAt: now });
+    // ANDONで「未完了に戻す」をした工程は、こちらでも自動で完了にしない
+    if (e.status === "未完了" && resolved) p.noAuto = true;
+    if (from !== e.status) t.logs.unshift({ id: uid("lg"), at: now, processId: p.id, processName: name, fromStatus: from, toStatus: e.status, detail: `ANDONで「${e.status}」になったため反映`, by: "system" });
+  }
+}
+
+async function syncAndonExt(s: AppState) {
+  const link = s.settings.extLink?.andon;
+  if (!link?.on) return;
+  const data = await linkPost<AndonData>({ action: "andon.get" });
+  const now = nowIso();
+  const lk = { sources: names(data.sources), lostReasons: names(data.lostReasons) };
+  const byId = new Map(data.projects.map((x) => [String(x.id), x]));
+  const plans: TrackPlan[] = [];
+  const unlink: string[] = [];
+  const creates: { caseId: string; flat: Flat; procs: Record<string, Flat> }[] = [];
+  const linked = new Set<string>();
+  for (const t of s.andonTracks) {
+    const c = s.cases.find((x) => x.id === t.caseId);
+    if (!c) continue;
+    const cu = s.customers.find((x) => x.id === c.customerId);
+    const pr = s.properties.find((x) => x.id === c.propertyId);
+    if (!t.ext) {
+      creates.push({ caseId: c.id, flat: nosAndonFlat(t, c, cu, pr), procs: Object.fromEntries(t.processes.map((p) => [p.name, nosProcFlat(p)])) });
+      continue;
+    }
+    if (!t.ext.id) continue;
+    linked.add(t.ext.id);
+    const x = byId.get(t.ext.id);
+    if (!x) {
+      unlink.push(t.caseId);
+      continue;
+    }
+    plans.push(planTrack(t as AndonTrack & { ext: NonNullable<AndonTrack["ext"]> }, c, cu, pr, x, lk));
+  }
+  const imports = data.projects.filter((x) => !linked.has(String(x.id)) && !(link.ignore ?? []).includes(String(x.id)) && !s.cases.some((c) => c.id === `cs-ax-${x.id}`));
+  const pulls = plans.filter((p) => Object.keys(p.pull).length || Object.keys(p.pullProcs).length || (!Object.keys(p.push).length && !p.pushProcs.length));
+  const changed = (p: TrackPlan) => {
+    const t = s.andonTracks.find((x) => x.caseId === p.caseId)!;
+    return Object.keys(p.pull).length || Object.keys(p.pullProcs).length || JSON.stringify(p.ext) !== JSON.stringify(t.ext);
+  };
+  const imported: string[] = [];
+  if (pulls.some(changed) || unlink.length || imports.length) {
+    update((d) => {
+      for (const p of pulls) {
+        const t = d.andonTracks.find((x) => x.caseId === p.caseId);
+        const c = d.cases.find((x) => x.id === p.caseId);
+        if (!t || !c) continue;
+        if (Object.keys(p.pull).length) applyTrackPull(d, t, c, p.pull, now);
+        applyProcPull(t, p.pullProcs, now);
+        // あちらへ書く項目が無いものは、ここで base を新しくする（書く項目があるものは書けてから）
+        if (!Object.keys(p.push).length && !p.pushProcs.length) t.ext = p.ext;
+      }
+      for (const id of unlink) {
+        const t = d.andonTracks.find((x) => x.caseId === id);
+        if (t) t.ext = { id: "", base: "", procs: {} };
+      }
+      for (const x of imports) {
+        const name = importAndon(d, x, now);
+        if (name) imported.push(name);
+      }
+    });
+  }
+  for (const id of unlink) notify(`「${s.cases.find((c) => c.id === id)?.title}」はANDONで削除されたため、つながりを外しました（こちらの案件は残しています）`, "warn");
+  if (imported.length) notify(`ANDONで登録された案件${imported.length}件をこちらに取り込みました（${imported.slice(0, 3).join("、")}${imported.length > 3 ? " ほか" : ""}）`);
+  for (const p of plans) if (p.conflicts.length) notify(`「${s.cases.find((c) => c.id === p.caseId)?.title}」はANDONとこちらの両方で変わっていたため、ANDONの内容にそろえました（${p.conflicts.join("・")}）`, "warn");
+
+  // ── あちらへ書く ──
+  const pushPlans = plans.filter((p) => Object.keys(p.push).length || p.pushProcs.length);
+  if (!pushPlans.length && !creates.length) return;
+  type Op = Obj & { op: string };
+  const ops: Op[] = [];
+  const owner: string[] = [];
+  for (const c of creates) {
+    ops.push({ op: "create", nosId: c.caseId, fields: createFields(c.flat, lk) });
+    owner.push(c.caseId);
+  }
+  for (const p of pushPlans) {
+    const t = s.andonTracks.find((x) => x.caseId === p.caseId)!;
+    if (Object.keys(p.push).length) {
+      ops.push({ op: "patch", id: t.ext!.id, fields: p.push });
+      owner.push(p.caseId);
+    }
+    for (const q of p.pushProcs as ProcPush[]) {
+      const { name: _n, ...rest } = q;
+      ops.push({ op: "proc", id: t.ext!.id, ...rest });
+      owner.push(p.caseId);
+    }
+  }
+  const res = await linkPost<{ results: { ok: boolean; id?: string; error?: string }[]; projects: Obj[] }>({ action: "andon.apply", ops: ops.slice(0, 300) });
+  const ok = new Map<string, boolean>();
+  res.results.forEach((r, i) => ok.set(owner[i], (ok.get(owner[i]) ?? true) && r.ok));
+  const fresh = new Map(res.projects.map((x) => [String(x.id), x]));
+  update((d) => {
+    for (const c of creates) {
+      const i = owner.indexOf(c.caseId);
+      const r = res.results[i];
+      const t = d.andonTracks.find((x) => x.caseId === c.caseId);
+      if (!t || !r?.ok || !r.id) continue;
+      // ANDONに作った直後の工程は全部「未完了」。こちらで進んでいる工程は次の突き合わせで書き込む
+      const x = fresh.get(r.id);
+      const procs: Record<string, string> = {};
+      for (const e of Array.isArray(x?.processes) ? (x.processes as Obj[]) : []) procs[String(e.name)] = enc(extProcFlat(e));
+      t.ext = { id: r.id, base: enc(c.flat), procs, pushedAt: now };
+    }
+    for (const p of pushPlans) {
+      const t = d.andonTracks.find((x) => x.caseId === p.caseId);
+      if (t && ok.get(p.caseId)) t.ext = { ...p.ext, pushedAt: now };
+    }
+  });
+  const okCreates = creates.filter((c) => ok.get(c.caseId)).length;
+  const okPush = pushPlans.filter((p) => ok.get(p.caseId)).length;
+  if (okCreates) notify(`ANDONに案件${okCreates}件を登録しました`);
+  if (okPush) notify(`ANDONの案件${okPush}件を更新しました（${pushPlans.filter((p) => ok.get(p.caseId)).slice(0, 3).map((p) => s.cases.find((c) => c.id === p.caseId)?.title).join("、")}）`);
+  const bad = res.results.filter((r) => !r.ok);
+  if (bad.length) notify(`ANDONへの書き込みで${bad.length}件うまくいきませんでした（${bad[0].error}）。次の突き合わせでもう一度試します`, "warn");
+}
+
+/** こちらで消した案件を、ANDONからも消す（消す操作のときに呼ぶ） */
+export async function deleteAndonExt(caseId: string) {
+  const s = getState();
+  const t = s.andonTracks.find((x) => x.caseId === caseId);
+  if (!s.settings.extLink?.andon?.on || !t?.ext?.id) return;
+  try {
+    await linkPost({ action: "andon.apply", ops: [{ op: "delete", id: t.ext.id }] });
+    notify(`「${s.cases.find((c) => c.id === caseId)?.title}」をANDONからも削除しました`);
+  } catch (e) {
+    notify(`ANDONから削除できませんでした（${e instanceof Error ? e.message : e}）。ANDONで消してください`, "warn");
+  }
+}
+
+// ───────── 最初の突き合わせ ─────────
+
+export interface AndonMatch {
+  data: AndonData;
+  pairs: { caseId: string; extId: string }[];
+  nosOnly: string[];
+  extOnly: string[];
+}
+export async function prepareAndonMatch(): Promise<AndonMatch> {
+  const s = getState();
+  const data = await linkPost<AndonData>({ action: "andon.get" });
+  const pairs: AndonMatch["pairs"] = [];
+  const used = new Set<string>();
+  for (const t of s.andonTracks) {
+    const c = s.cases.find((x) => x.id === t.caseId);
+    if (!c) continue;
+    const cu = s.customers.find((x) => x.id === c.customerId);
+    const hit = (t.ext?.id && data.projects.find((x) => String(x.id) === t.ext!.id)) || data.projects.find((x) => !used.has(String(x.id)) && (sameName(String(x.name), cu?.name) || sameName(String(x.customer_name ?? ""), cu?.name) || sameName(String(x.name), c.title)));
+    if (hit) {
+      used.add(String(hit.id));
+      pairs.push({ caseId: c.id, extId: String(hit.id) });
+    }
+  }
+  const paired = new Set(pairs.map((p) => p.caseId));
+  return { data, pairs, nosOnly: s.andonTracks.filter((t) => !paired.has(t.caseId) && s.cases.some((c) => c.id === t.caseId)).map((t) => t.caseId), extOnly: data.projects.map((x) => String(x.id)).filter((id) => !used.has(id)) };
+}
+
+/** 突き合わせの結果を保存して連携を始める */
+export function applyAndonMatch(m: AndonMatch, choice: { pairs: { caseId: string; extId: string; prefer: "andon" | "nos" }[]; pushNos: string[]; importExt: string[] }) {
+  const now = nowIso();
+  const byId = new Map(m.data.projects.map((x) => [String(x.id), x]));
+  update((d) => {
+    const pairOf = new Map(choice.pairs.map((p) => [p.caseId, p]));
+    for (const t of d.andonTracks) {
+      const p = pairOf.get(t.caseId);
+      const c = d.cases.find((x) => x.id === t.caseId);
+      if (!c) continue;
+      if (p) {
+        const x = byId.get(p.extId)!;
+        const cu = d.customers.find((y) => y.id === c.customerId);
+        const pr = d.properties.find((y) => y.id === c.propertyId);
+        const extProcs = new Map((Array.isArray(x.processes) ? (x.processes as Obj[]) : []).map((e) => [String(e.name), e]));
+        // ANDON優先 → base を「こちらの今」にする（＝あちらが変わった扱いでこちらへ写る）
+        // こちら優先 → base を「ANDONの今」にする（＝こちらが変わった扱いでANDONへ書く）
+        const base = p.prefer === "andon" ? nosAndonFlat(t, c, cu, pr) : extAndonFlat(x);
+        const procs: Record<string, string> = {};
+        for (const q of t.processes) {
+          const e = extProcs.get(q.name);
+          if (e) procs[q.name] = enc(p.prefer === "andon" ? nosProcFlat(q) : extProcFlat(e));
+        }
+        t.ext = { id: p.extId, base: enc(base), procs };
+      } else if (!choice.pushNos.includes(t.caseId)) t.ext = { id: "", base: "", procs: {} };
+      else delete t.ext;
+    }
+    const keep = new Set([...choice.pairs.map((p) => p.extId), ...choice.importExt]);
+    d.settings.extLink = { ...d.settings.extLink, andon: { on: true, ignore: m.extOnly.filter((id) => !keep.has(id)), since: now } };
+  });
+}
+
+export interface MqMatch {
+  fy: number;
+  data: Obj;
+  pairs: { nosId: string; extId: number }[];
+  nosOnly: string[];
+  extOnly: number[];
+}
+export async function prepareMqMatch(fy: number): Promise<MqMatch> {
+  const s = getState();
+  const { data } = await linkPost<{ data: Obj }>({ action: "mq.get" });
+  const ext = ((data["mq-projects"] as Obj[]) ?? []).filter((x) => typeof x.id === "number");
+  const used = new Set<number>();
+  const pairs: MqMatch["pairs"] = [];
+  const scope = s.mqProjects.filter((p) => p.fy === fy || p.fy === fy + 1 || p.ext?.id);
+  for (const p of scope) {
+    const hit = ext.find((x) => !used.has(x.id as number) && (p.ext?.id === x.id || p.id === `coatex-${fy}-${x.id}` || p.id === `coatex-${fy - 1}-${x.id}`)) ?? ext.find((x) => !used.has(x.id as number) && sameName(String(x.name), p.name) && Number(x.month) === p.month);
+    if (hit) {
+      used.add(hit.id as number);
+      pairs.push({ nosId: p.id, extId: hit.id as number });
+    }
+  }
+  const paired = new Set(pairs.map((p) => p.nosId));
+  return { fy, data, pairs, nosOnly: scope.filter((p) => !paired.has(p.id)).map((p) => p.id), extOnly: ext.map((x) => x.id as number).filter((id) => !used.has(id)) };
+}
+export function applyMqMatch(m: MqMatch, choice: { prefer: "coatex" | "nos"; pushNos: string[]; importExt: number[]; bookPrefer: "coatex" | "nos" }) {
+  const now = nowIso();
+  const ext = new Map(((m.data["mq-projects"] as Obj[]) ?? []).map((x) => [x.id as number, x]));
+  update((d) => {
+    const pairOf = new Map(m.pairs.map((p) => [p.nosId, p.extId]));
+    for (const p of d.mqProjects) {
+      const eid = pairOf.get(p.id);
+      if (eid != null) {
+        const base = choice.prefer === "coatex" ? nosMqFlat(p, m.fy) : extMqFlat(ext.get(eid)!);
+        p.ext = { id: eid, base: enc(base) };
+      } else if (m.nosOnly.includes(p.id)) {
+        if (choice.pushNos.includes(p.id)) delete p.ext;
+        else p.ext = { id: 0, base: "" };
+      }
+    }
+    let b = d.mqBooks.find((x) => x.fy === m.fy);
+    if (!b) d.mqBooks.push((b = structuredClone(bookOf(d, m.fy))));
+    if (choice.bookPrefer === "coatex") delete b.ext;
+    else {
+      const ev = bookVals((k) => m.data[BOOK_KEYS[k]], b);
+      // こちら優先：base を「COATEXの今」にする（＝こちらが変わった扱いでCOATEXへ書く）
+      b.ext = Object.fromEntries(BOOK_LIST.map((k) => [k, enc(flatten(ev[k]))]));
+    }
+    const keep = new Set([...m.pairs.map((p) => p.extId), ...choice.importExt]);
+    d.settings.extLink = { ...d.settings.extLink, mq: { on: true, fy: m.fy, ignore: m.extOnly.filter((id) => !keep.has(id)), since: now } };
+  });
+}
+
+export function stopLink(part: "mq" | "andon") {
+  update((d) => {
+    const cur = d.settings.extLink?.[part];
+    if (cur) d.settings.extLink = { ...d.settings.extLink, [part]: { ...cur, on: false } };
+  });
+}
+
+// ───────── 動かす ─────────
+
+let inflight: Promise<void> | null = null;
+/** 突き合わせ中に、こちらでデータが変わった */
+let dirty = false;
+export function runExtSync(): Promise<void> {
+  boot();
+  inflight ??= (async () => {
+    const s = getState();
+    const link = s.settings.extLink;
+    if (!link?.mq?.on && !link?.andon?.on) return;
+    set({ running: true });
+    const errs: string[] = [];
+    dirty = false;
+    try {
+      await syncMq(getState()).catch((e) => errs.push(`COATEX：${e instanceof Error ? e.message : e}`));
+      await syncAndonExt(getState()).catch((e) => errs.push(`ANDON：${e instanceof Error ? e.message : e}`));
+    } finally {
+      set({ running: false, lastRun: nowIso(), error: errs.join(" ／ ") });
+      inflight = null;
+      // 突き合わせ中にこちらで変わったものは、すぐにもう一度
+      if (dirty) setTimeout(() => void runExtSync(), 1000);
+    }
+  })();
+  return inflight;
+}
+
+let started = false;
+/** アプリ全体で1回だけ呼ぶ（AppShell） */
+export function startExtSync() {
+  if (started || typeof window === "undefined") return () => {};
+  started = true;
+  boot();
+  const tick = () => document.visibilityState === "visible" && void runExtSync();
+  const t = setInterval(tick, INTERVAL);
+  document.addEventListener("visibilitychange", tick);
+  let debounce: ReturnType<typeof setTimeout> | undefined;
+  const unsub = subscribeState(() => {
+    if (selfWriting) return;
+    const l = getState().settings.extLink;
+    if (!l?.mq?.on && !l?.andon?.on) return;
+    if (inflight) {
+      dirty = true;
+      return;
+    }
+    clearTimeout(debounce);
+    debounce = setTimeout(tick, 3000);
+  });
+  const unsnap = onSnapshot((snap) => void verifyInventory(snap));
+  setTimeout(tick, 1500);
+  void loadLinkStatus();
+  return () => {
+    started = false;
+    clearInterval(t);
+    clearTimeout(debounce);
+    document.removeEventListener("visibilitychange", tick);
+    unsub();
+    unsnap();
+  };
+}
+
+function subscribe(l: () => void) {
+  boot();
+  listeners.add(l);
+  return () => listeners.delete(l);
+}
+const server: LinkStatus = { main: null, andon: null, running: false, error: "", notices: [] };
+export function useLinkStatus(): LinkStatus {
+  return useSyncExternalStore(subscribe, () => status, () => server);
+}
+
+export { refreshSmartStock };

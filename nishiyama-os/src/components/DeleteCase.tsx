@@ -5,6 +5,7 @@ import { useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useMe } from "@/lib/store/selectors";
 import { caseFootprint, deleteCase } from "@/lib/store/actions";
+import { deleteAndonExt } from "@/lib/store/extsync";
 import { Button, Modal } from "@/components/ui";
 
 export function DeleteCaseButton({ caseId, size = "sm", className, after = "/andon" }: { caseId: string; size?: "sm" | "md"; className?: string; after?: string }) {
@@ -48,6 +49,8 @@ export function DeleteCaseButton({ caseId, size = "sm", className, after = "/and
               variant="danger"
               disabled={needType && typed.trim() !== "削除"}
               onClick={() => {
+                // ANDONとつながっていれば、ANDONからも消す（つながりの情報が消える前に）
+                void deleteAndonExt(caseId);
                 deleteCase(caseId, { withCustomer });
                 setOpen(false);
                 router.push(after);

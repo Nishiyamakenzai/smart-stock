@@ -117,6 +117,10 @@ export function syncMqFromContracts(): { added: number; updated: number; removed
   migrateRules();
   const rulesFor = (fy: number) => s.mqBooks.find((b) => b.fy === fy)?.rules ?? [...s.mqBooks].sort((a, b) => b.fy - a.fy)[0]?.rules ?? DEFAULT_RULES;
   const r = syncProjects(s.mqProjects, ctxOf(s), rulesFor, nowIso(), (cid) => `mq-${cid}`);
+  if (r.removed) {
+    const keep = new Set(r.projects.map((p) => p.id));
+    for (const p of s.mqProjects) if (!keep.has(p.id) && p.ext?.id) void import("./extsync").then((m) => m.deleteMqExt(p));
+  }
   if (r.added || r.updated || r.removed) {
     update(
       (d) => void (d.mqProjects = r.projects),
@@ -152,6 +156,8 @@ export function saveMqProject(id: string, patch: Parameters<typeof editProject>[
 export function deleteMqProject(id: string) {
   const p = getState().mqProjects.find((x) => x.id === id);
   update((d) => void (d.mqProjects = d.mqProjects.filter((x) => x.id !== id)), { action: "経営管理の案件を削除", entity: "mqProject", entityId: id, detail: p?.name });
+  // COATEXとつながっていれば、COATEXからも消す
+  if (p?.ext?.id) void import("./extsync").then((m) => m.deleteMqExt(p));
 }
 
 /** 手で直した値を捨てて、契約・発注書からの自動の値に戻す */

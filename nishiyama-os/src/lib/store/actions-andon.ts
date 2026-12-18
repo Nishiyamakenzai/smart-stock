@@ -51,7 +51,7 @@ export function syncAndon() {
 
 const idx = (st: CaseStatus) => CASE_STATUSES.indexOf(st);
 /** 工程の操作に合わせて、NISHIYAMA OS の案件状況も進める（後戻りはさせない） */
-function advanceCaseTo(d: AppState, caseId: string, to: CaseStatus, lostReason?: string) {
+export function advanceCaseTo(d: AppState, caseId: string, to: CaseStatus, lostReason?: string) {
   const c = d.cases.find((x) => x.id === caseId);
   if (!c) return;
   if (to === "失注") {

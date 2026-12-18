@@ -196,3 +196,26 @@ export function guessCoatexFy(d: CoatexData, curFy: number, curMonth: number): n
   const ahead = d.projects.filter((p) => n(p.month) > curMonth && p.status === "完了" && p.nextYear !== true).length;
   return ahead >= 3 ? curFy - 1 : curFy;
 }
+
+/** 固定費・目標などの項目を、COATEX・こちらのどちらの値でも同じ形にそろえる（比べる・写すため） */
+export const BOOK_KEYS = { mf: "mq-mf", ab: "mq-ab", targets: "mq-targets", bs: "mq-bs", prev: "mq-prev", prev2: "mq-prev2", promo: "mq-promo" } as const;
+export type BookKey = keyof typeof BOOK_KEYS;
+export function bookValue(key: BookKey, raw: unknown, targetsBase: Targets): unknown {
+  switch (key) {
+    case "mf":
+      return monthly(raw);
+    case "ab":
+      return fixed(raw);
+    case "targets":
+      return pick(raw, targetsBase);
+    case "bs":
+      return pick(raw, { cash: 0, receivable: 0, inventory: 0, fixedAsset: 0, otherAsset: 0, payable: 0, shortLoan: 0, longLoan: 0, otherDebt: 0 });
+    case "prev":
+    case "prev2":
+      return pick(raw, emptyPrev());
+    case "promo":
+      return promo(raw);
+  }
+}
+/** COATEXの案件から分かる工事種別（名前から） */
+export const coatexWorkType = guessWorkType;

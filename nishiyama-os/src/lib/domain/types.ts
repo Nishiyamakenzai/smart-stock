@@ -558,6 +558,8 @@ export interface EstimateSettings {
   marginRules?: { targets?: Partial<Record<string, number>>; portalCut?: number };
   /** スマートストックの品目 → このシステムの塗料（在庫の引当に使う） */
   stockLinks?: Record<string, { paintId?: string; ignore?: boolean }>;
+  /** 既存システム（COATEX・ANDON）との双方向連携の設定 */
+  extLink?: ExtLinkSettings;
   loanRate: number; // 年利
   loanMonths: number[];
   validDays: number; // 見積有効期間
@@ -864,3 +866,22 @@ export interface SiteSheet {
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }
+
+/** 既存システムとの双方向連携の設定（つなぎ方の合言葉はサーバー側だけに保存し、ここには入れない） */
+export interface ExtLinkSettings {
+  mq?: {
+    on: boolean;
+    /** COATEXの「今期」をこちらのどの期として扱うか */
+    fy: number;
+    /** 突き合わせで「つながない」にしたCOATEXの案件ID（こちらの案件は ext.id=0 で印をつける） */
+    ignore: number[];
+    since: string;
+  };
+  andon?: {
+    on: boolean;
+    /** 突き合わせで「つながない」にしたANDONの案件ID（こちらの案件は ext.id="" で印をつける） */
+    ignore: string[];
+    since: string;
+  };
+}
+
