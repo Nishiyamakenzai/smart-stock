@@ -14,6 +14,8 @@ import { pct, yen } from "@/lib/domain/estimate-calc";
 import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, NumberInput, Select, Textarea, cx } from "@/components/ui";
 import { jpDate, todayIso } from "@/lib/util/id";
 import type { Contract } from "@/lib/domain/types";
+import { adviceForCase, adviceText, allocate, needsOf } from "@/lib/domain/stock";
+import { useSmartStock } from "@/lib/store/smartstock";
 
 const CT_TONE = { 下書き: "neutral", 承認待ち: "warn", 締結済: "ok", 取消: "danger" } as const;
 const PO_TONE = { 案: "neutral", 承認待ち: "warn", 承認済: "info", 発注済: "ok", 取消: "danger" } as const;
@@ -199,7 +201,7 @@ export default function ContractPage() {
                 </table>
               </div>
               {!mats.length && <p className="text-sm text-muted">缶数が確定した塗料の行がありません。</p>}
-              <p className="mt-2 text-xs text-muted">在庫は手入力です。スマートストックとの連携は、既存システムに手を加えない方法（CSV取込など）を確認してから行います。</p>
+              <StockAdvicePanel ct={ct} />
               {mats.length > 0 && ct.status === "締結済" && (
                 <Button className="mt-3" onClick={() => createOrderDraft(ct.id)}>
                   発注書案をつくる
@@ -531,6 +533,43 @@ function Printable({ kind, contract: ct, caseId, onClose }: { kind: "contract" |
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+/** スマートストックの在庫から「この現場でいくつ使えて、いくつ注文が必要か」 */
+function StockAdvicePanel({ ct }: { ct: Contract }) {
+  const s = useAppState()!;
+  const ss = useSmartStock();
+  if (!ss.snap)
+    return (
+      <p className="mt-2 text-xs text-muted">
+        上の「在庫」は手入力です。<a href="/stock" className="text-accent underline">在庫（スマートストック）</a>とつなぐと、ほかの現場で使う予定を差し引いた「使える在庫」を自動で出します。
+      </p>
+    );
+  const links = s.settings.stockLinks;
+  const { needs, allocations } = allocate({ items: ss.snap.items, links, contracts: s.contracts, estimates: s.estimates, cases: s.cases, paints: s.paints });
+  const mine = needs.some((n) => n.caseId === ct.caseId) ? needs : [...needs, ...needsOf(ct, s.estimates.find((e) => e.id === ct.estimateId), s.paints)];
+  const adv = adviceForCase(ct.caseId, mine, ss.snap.items, links, allocations);
+  const caseName = (id: string) => {
+    const c = s.cases.find((x) => x.id === id);
+    return `${s.customers.find((x) => x.id === c?.customerId)?.name ?? c?.title ?? ""}様邸`;
+  };
+  if (!adv.length) return null;
+  return (
+    <div className="mt-3 rounded-xl border border-info/30 bg-info/5 p-3">
+      <div className="mb-1 flex items-center gap-2 text-sm font-semibold text-info">
+        ▦ スマートストックの在庫から
+        <span className="text-xs font-normal text-muted">{jpDate(ss.snap.fetchedAt)} 時点</span>
+      </div>
+      <ul className="space-y-1.5 text-sm">
+        {adv.map((a, i) => (
+          <li key={i} className={cx("rounded-lg px-2 py-1", a.toOrder > 0 || !a.linked ? "bg-warn/10" : "bg-ok/10")}>
+            {adviceText(a, caseName)}
+          </li>
+        ))}
+      </ul>
+      {ct.colors.some((c) => !c.color.trim()) && <p className="mt-1 text-xs text-muted">※色が未記入の部位は、色の合う在庫を探せません。上の「色」を入れてください。</p>}
     </div>
   );
 }

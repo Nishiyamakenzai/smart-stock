@@ -552,6 +552,8 @@ export interface EstimateSettings {
   marginBlockBelow: number; // 承認必須ライン
   /** 工事種別ごとの目標粗利率（%）。未設定なら既定値（margin.ts） */
   marginRules?: { targets?: Partial<Record<string, number>>; portalCut?: number };
+  /** スマートストックの品目 → このシステムの塗料（在庫の引当に使う） */
+  stockLinks?: Record<string, { paintId?: string; ignore?: boolean }>;
   loanRate: number; // 年利
   loanMonths: number[];
   validDays: number; // 見積有効期間

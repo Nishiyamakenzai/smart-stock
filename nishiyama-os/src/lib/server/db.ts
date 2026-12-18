@@ -66,6 +66,14 @@ export function ensureSchema(): Promise<void> {
         primary key (kind, id)
       )`,
       `create index if not exists records_store_rev on ${S}.records (store_id, rev)`,
+      // サーバーだけが読む値（外部システムのログイン状態など）。端末には同期しない
+      `create table if not exists ${S}.secrets (
+        store_id text not null,
+        key text not null,
+        value jsonb not null,
+        updated_at timestamptz not null default now(),
+        primary key (store_id, key)
+      )`,
     ];
     for (const s of stmts) await sql().query(s);
   })().catch((e) => {
@@ -73,4 +81,16 @@ export function ensureSchema(): Promise<void> {
     throw e;
   });
   return ready;
+}
+
+/** サーバー専用の保存値（端末へは同期しない） */
+export async function getSecret<T>(storeId: string, key: string): Promise<T | null> {
+  await ensureSchema();
+  const rows = await q<{ value: T }>(`select value from ${SCHEMA}.secrets where store_id = $1 and key = $2`, [storeId, key]);
+  return rows[0]?.value ?? null;
+}
+export async function setSecret(storeId: string, key: string, value: unknown | null): Promise<void> {
+  await ensureSchema();
+  if (value === null) await q(`delete from ${SCHEMA}.secrets where store_id = $1 and key = $2`, [storeId, key]);
+  else await q(`insert into ${SCHEMA}.secrets (store_id, key, value, updated_at) values ($1, $2, $3, now()) on conflict (store_id, key) do update set value = excluded.value, updated_at = now()`, [storeId, key, JSON.stringify(value)]);
 }

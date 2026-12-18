@@ -1,0 +1,285 @@
+"use client";
+/**
+ * 在庫（スマートストック連動）
+ * スマートストックの在庫をそのまま読み込み（読むだけ）、進行中の現場で使う予定の量を差し引いて
+ * 「本当に使える在庫」と「注文が必要なもの」を出す。
+ */
+import Link from "next/link";
+import { useMemo, useState } from "react";
+import { useAppState } from "@/lib/store/state";
+import { useMe, visibleCases } from "@/lib/store/selectors";
+import { patchSettings } from "@/lib/store/actions";
+import { connectSmartStock, disconnectSmartStock, refreshSmartStock, useSmartStock } from "@/lib/store/smartstock";
+import { allocate, guessPaint, itemLabel, orderList, paintLabel } from "@/lib/domain/stock";
+import { Badge, Button, Callout, Card, Empty, Field, Input, PageHeader, Select, cx } from "@/components/ui";
+import { jpDate, jpDateTime } from "@/lib/util/id";
+
+export default function StockPage() {
+  const s = useAppState();
+  const { can } = useMe();
+  const ss = useSmartStock();
+  const admin = can("masters.edit");
+  const [q, setQ] = useState("");
+  const [copied, setCopied] = useState(false);
+
+  const calc = useMemo(() => {
+    if (!s || !ss.snap) return null;
+    return allocate({ items: ss.snap.items, links: s.settings.stockLinks, contracts: s.contracts, estimates: s.estimates, cases: s.cases, paints: s.paints });
+  }, [s, ss.snap]);
+  if (!s) return null;
+
+  const caseName = (id: string) => {
+    const c = s.cases.find((x) => x.id === id);
+    return `${s.customers.find((x) => x.id === c?.customerId)?.name ?? c?.title ?? ""}様邸`;
+  };
+  const links = s.settings.stockLinks ?? {};
+  const setLink = (itemId: string, paintId: string) => patchSettings({ stockLinks: { ...links, [itemId]: paintId ? { paintId } : { ignore: true } } });
+  const autoLink = () => {
+    const next = { ...links };
+    for (const it of ss.snap?.items ?? []) {
+      if (next[it.id]) continue;
+      const p = guessPaint(it, s.paints);
+      if (p) next[it.id] = { paintId: p.id };
+    }
+    patchSettings({ stockLinks: next });
+  };
+
+  const items = (ss.snap?.items ?? []).filter((i) => !q || itemLabel(i).includes(q));
+  const live = visibleCases(s)
+    .filter((c) => s.contracts.some((x) => x.caseId === c.id && x.status === "締結済") && !["完工", "失注"].includes(c.status))
+    .map((c) => c.id);
+  const orders = calc ? orderList(live, calc.needs, ss.snap!.items, links, calc.allocations) : [];
+  const orderText = orders.map((o) => `${o.paintName}${o.color ? ` ${o.color}` : ""}　${o.cans}缶（${o.cases.map(caseName).join("・")}）`).join("\n");
+  const unlinked = (ss.snap?.items ?? []).filter((i) => !links[i.id]).length;
+
+  return (
+    <div className="mb-24">
+      <PageHeader title="在庫（スマートストック連動）" subtitle="スマートストックの在庫を読み込み、ほかの現場で使う予定の分を差し引いた「使える在庫」と「注文が必要なもの」を出します。スマートストック側には書き込みません。" />
+      <ConnectCard admin={admin} />
+      {ss.error && (
+        <div className="mt-3">
+          <Callout tone="danger">{ss.error}</Callout>
+        </div>
+      )}
+      {ss.snap && (
+        <>
+          <div className="mt-4 grid gap-4 lg:grid-cols-3">
+            <Card title="注文が必要なもの（進行中の現場）" className="lg:col-span-1">
+              {!orders.length ? (
+                <p className="text-sm text-muted">いまの在庫で足りています（または塗料のひも付けがまだです）。</p>
+              ) : (
+                <>
+                  <ul className="space-y-2 text-sm">
+                    {orders.map((o, i) => (
+                      <li key={i} className="rounded-xl bg-danger/10 px-3 py-2">
+                        <div className="flex justify-between gap-2 font-semibold text-danger">
+                          <span>
+                            {o.paintName}
+                            {o.color && <span className="ml-1 font-normal">{o.color}</span>}
+                          </span>
+                          <span className="shrink-0">{o.cans}缶</span>
+                        </div>
+                        <div className="text-xs text-muted">{o.cases.map(caseName).join("・")}</div>
+                      </li>
+                    ))}
+                  </ul>
+                  <Button
+                    className="mt-3 w-full"
+                    onClick={() =>
+                      navigator.clipboard?.writeText(orderText).then(() => {
+                        setCopied(true);
+                        setTimeout(() => setCopied(false), 1500);
+                      })
+                    }
+                  >
+                    {copied ? "コピーしました" : "注文リストをコピー（AP ONLINE等に貼る）"}
+                  </Button>
+                  <p className="mt-2 text-xs text-muted">自動では注文しません。AP ONLINE で注文したら、入荷はスマートストックで「入庫」してください。</p>
+                </>
+              )}
+            </Card>
+            <Card
+              title={`在庫一覧（${ss.snap.items.length}品目）`}
+              className="lg:col-span-2"
+              action={
+                admin && unlinked > 0 ? (
+                  <Button size="sm" onClick={autoLink}>
+                    塗料のひも付けをおまかせ（{unlinked}件）
+                  </Button>
+                ) : undefined
+              }
+            >
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="色番号・色名・塗料名で絞り込み" className="mb-3" />
+              {!items.length && <p className="text-sm text-muted">品目がありません。</p>}
+              <ul className="divide-y divide-line">
+                {items.map((it) => {
+                  const al = calc?.allocations.filter((a) => a.itemId === it.id) ?? [];
+                  const reserved = Math.round(al.reduce((n, a) => n + a.cans, 0) * 100) / 100;
+                  const free = Math.round((it.stock - reserved) * 100) / 100;
+                  const low = it.minStock !== undefined && it.stock <= it.minStock;
+                  return (
+                    <li key={it.id} className="py-3">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="h-6 w-6 shrink-0 rounded-md border border-line" style={{ background: it.colorHex || "#ccc" }} />
+                        <span className="font-semibold">
+                          {it.colorCode} {it.colorName}
+                        </span>
+                        <span className="text-xs text-muted">{[it.category, it.note].filter(Boolean).join(" ・ ")}</span>
+                        {low && <Badge tone="warn">残りわずか</Badge>}
+                        <span className="num ml-auto text-right">
+                          <b className="text-lg">{it.stock}</b>
+                          {it.unit}
+                        </span>
+                      </div>
+                      {al.length > 0 && (
+                        <div className="mt-1 text-xs text-muted">
+                          使う予定：{al.map((a) => `${caseName(a.caseId)} ${a.cans}${it.unit}`).join("、")} →{" "}
+                          <b className={cx(free <= 0 ? "text-danger" : "text-ok")}>
+                            空き {Math.max(0, free)}
+                            {it.unit}
+                          </b>
+                        </div>
+                      )}
+                      <div className="mt-1 flex items-center gap-2 text-xs">
+                        <span className="shrink-0 text-muted">この品目の塗料</span>
+                        <Select value={links[it.id]?.paintId ?? (links[it.id]?.ignore ? "" : "?")} disabled={!admin} onChange={(e) => setLink(it.id, e.target.value)} className="h-9 max-w-[22rem] text-xs">
+                          <option value="?" disabled>
+                            （未設定）{guessPaint(it, s.paints) ? ` 候補：${paintLabel(guessPaint(it, s.paints)!)}` : ""}
+                          </option>
+                          <option value="">現場の計算に使わない</option>
+                          {s.paints
+                            .filter((p) => p.active)
+                            .map((p) => (
+                              <option key={p.id} value={p.id}>
+                                {paintLabel(p)}（{p.target}・{p.canKg}kg）
+                              </option>
+                            ))}
+                        </Select>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </Card>
+          </div>
+          <Card title="最近の入出庫（スマートストック）" className="mt-4">
+            {!ss.snap.transactions.length && <p className="text-sm text-muted">履歴はありません。</p>}
+            <ul className="divide-y divide-line text-sm">
+              {ss.snap.transactions.slice(0, 15).map((t) => (
+                <li key={t.id} className="flex flex-wrap gap-2 py-2">
+                  <span className="text-xs text-muted">{jpDate(t.date)}</span>
+                  <Badge tone={t.type === "in" ? "ok" : "info"}>{t.type === "in" ? "入庫" : "出庫"}</Badge>
+                  <span>
+                    {t.colorCode} {t.colorName}
+                  </span>
+                  <span className="num">
+                    {t.amount}
+                    {t.unit}
+                  </span>
+                  <span className="text-xs text-muted">{t.reason}</span>
+                </li>
+              ))}
+            </ul>
+          </Card>
+        </>
+      )}
+      {!ss.snap && ss.status && !ss.status.connected && (
+        <div className="mt-4">
+          <Empty icon="▦" title="スマートストックとまだつながっていません">
+            {admin ? "上の欄から、COATEX と同じ ID・パスワードでつないでください。" : "管理者がつなぐと、ここに在庫が表示されます。"}
+          </Empty>
+        </div>
+      )}
+      <p className="mt-4 text-xs text-muted">
+        ※「使う予定」は、契約が締結済みで完工していない現場の見積（契約プラン）から、ロス率込みの缶数を着工の早い順に割り当てて計算しています。現場ごとの内訳は各案件の
+        <Link href="/andon" className="text-accent underline">
+          契約・入金
+        </Link>
+        画面の「必要材料」に出ます。
+      </p>
+    </div>
+  );
+}
+
+function ConnectCard({ admin }: { admin: boolean }) {
+  const ss = useSmartStock();
+  const [url, setUrl] = useState(() => {
+    try {
+      return localStorage.getItem("nos-coatex-url") ?? "";
+    } catch {
+      return "";
+    }
+  });
+  const [id, setId] = useState("");
+  const [pw, setPw] = useState("");
+  const [err, setErr] = useState("");
+  const [open, setOpen] = useState(false);
+  const st = ss.status;
+  const connect = async () => {
+    setErr("");
+    try {
+      await connectSmartStock(url, id, pw);
+      try {
+        localStorage.setItem("nos-coatex-url", url);
+      } catch {}
+      setPw("");
+      setOpen(false);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    }
+  };
+  const soon = st?.expiresAt && new Date(st.expiresAt).getTime() - Date.now() < 5 * 86400000;
+  return (
+    <Card>
+      <div className="flex flex-wrap items-center gap-2">
+        {st?.connected ? <Badge tone="ok">● つながっています</Badge> : <Badge tone="neutral">未接続</Badge>}
+        {ss.snap && <span className="text-sm text-muted">最終読み込み {jpDateTime(ss.snap.fetchedAt)}（5分ごと・画面を開いたときに自動で読み直し）</span>}
+        <div className="ml-auto flex gap-2">
+          {st?.connected && (
+            <Button size="sm" disabled={ss.loading} onClick={() => void refreshSmartStock()}>
+              {ss.loading ? "読み込み中…" : "今すぐ読み直す"}
+            </Button>
+          )}
+          {admin && (
+            <Button size="sm" variant={st?.connected ? "ghost" : "primary"} onClick={() => setOpen(!open)}>
+              {st?.connected ? "つなぎ直す" : "スマートストックとつなぐ"}
+            </Button>
+          )}
+        </div>
+      </div>
+      {st?.connected && (
+        <p className={cx("mt-1 text-xs", soon ? "text-warn" : "text-muted")}>
+          {st.url}
+          {st.expiresAt && ` ・ ログインの有効期限 ${jpDate(st.expiresAt)}${soon ? "（もうすぐ切れます。つなぎ直してください）" : ""}`}
+        </p>
+      )}
+      {open && admin && (
+        <div className="mt-3 rounded-xl border border-line p-3">
+          <p className="mb-2 text-sm text-muted">スマートストックは COATEX と同じアプリです。COATEX のアドレスと ID・パスワードを入れてください。パスワードは保存しません（ログインで受け取る約30日有効の合言葉だけをサーバーに保存し、期限が来たらもう一度つなぎます）。</p>
+          <div className="grid gap-2 sm:grid-cols-3">
+            <Field label="アドレス">
+              <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://〜" />
+            </Field>
+            <Field label="ID">
+              <Input value={id} onChange={(e) => setId(e.target.value)} autoComplete="username" />
+            </Field>
+            <Field label="パスワード">
+              <Input type="password" value={pw} onChange={(e) => setPw(e.target.value)} autoComplete="current-password" />
+            </Field>
+          </div>
+          {err && <p className="mt-2 text-sm text-danger">{err}</p>}
+          <div className="mt-3 flex gap-2">
+            <Button variant="primary" disabled={!url || !id || !pw || ss.loading} onClick={connect}>
+              {ss.loading ? "つないでいます…" : "つないで在庫を読む"}
+            </Button>
+            {st?.connected && (
+              <Button variant="ghost" className="text-danger" onClick={() => void disconnectSmartStock()}>
+                連携を切る
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+    </Card>
+  );
+}

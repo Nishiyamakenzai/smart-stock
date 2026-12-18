@@ -24,6 +24,7 @@ const NAV = [
   { href: "/estimates", label: "見積・積算", icon: "¥" },
   { href: "/import", label: "見積書の取り込み", icon: "⇪" },
   { href: "/vendors", label: "協力業者・単価表", icon: "⚒" },
+  { href: "/stock", label: "在庫", icon: "▦" },
   { href: "/masters", label: "マスター", icon: "≡" },
   { href: "/settings", label: "設定", icon: "⚙" },
 ];
