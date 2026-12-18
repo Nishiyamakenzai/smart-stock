@@ -31,6 +31,7 @@ export default function CaseLayout({ children }: { children: ReactNode }) {
     { href: `/cases/${id}/contract`, label: "契約・入金", done: ct?.status === "締結済", note: ct?.status },
     { href: `/cases/${id}/orders`, label: "外注発注", done: !!subOrders?.some((o) => o.status === "発注済"), note: subOrders?.length ? `${subOrders.length}件` : undefined },
     { href: `/cases/${id}/site`, label: "現場シート", done: !!sheet },
+    { href: `/cases/${id}/schedule`, label: "工程表", done: !!sheet?.steps.some((x) => x.planned) },
     { href: `/cases/${id}/billing`, label: "請求・領収", done: !!ct && ct.status === "締結済" && ct.payments.length > 0 && ct.payments.every((p) => p.paidAt), note: ct?.invoices?.length ? `${ct.invoices.length}件` : undefined },
   ];
   const andonHref = `/cases/${id}/andon`;
