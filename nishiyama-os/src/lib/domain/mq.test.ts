@@ -143,7 +143,7 @@ describe("工事種別", () => {
     expect(workTypeOf(undefined, "外壁・屋根塗装工事")).toBe("外壁・屋根塗装");
   });
   it("外装以外の工事", () => {
-    expect(workTypeOf(undefined, "架空様邸 エコキュート交換工事")).toBe("給湯器・電気設備");
+    expect(workTypeOf(undefined, "架空様邸 エコキュート交換工事")).toBe("エコキュート・給湯器");
     expect(workTypeOf(undefined, "架空様邸 ユニットバス交換")).toBe("水回り・内装");
     expect(workTypeOf(undefined, "架空様邸 カーポート設置")).toBe("外構工事");
     expect(workTypeOf({ name: "", lines: [line("諸経費", "分電盤 交換")] })).toBe("給湯器・電気設備");
@@ -282,7 +282,7 @@ describe("契約からの自動計上", () => {
   it("エコキュートの契約はロイヤリティなし", () => {
     const c2 = { ...ct, id: "ct2", caseId: "cs2", estimateId: "none" };
     const r = syncProjects([], ctx({ cases: [cs, { ...cs, id: "cs2", title: "架空 様邸 エコキュート交換" }], contracts: [c2] }), () => rules, T, id);
-    expect(r.projects[0]).toMatchObject({ workType: "給湯器・電気設備" });
+    expect(r.projects[0]).toMatchObject({ workType: "エコキュート・給湯器" });
     expect(r.projects[0].v.varRoy).toBe(0);
   });
 

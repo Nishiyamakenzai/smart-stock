@@ -41,6 +41,8 @@ export const WORK_TYPES = [
   "付帯・部分工事",
   "外構工事",
   "給湯器・電気設備",
+  "エコキュート・給湯器",
+  "蓄電池・太陽光",
   "水回り・内装",
   "その他（外装以外）",
 ] as const;
@@ -456,7 +458,9 @@ export function workTypeOf(plan: PlanLike | undefined, estimateWorkType?: string
   const exterior = lines.some((l) => ["外壁工事", "屋根工事", "付帯塗装工事", "シーリング工事", "防水工事", "カバー工事"].includes(l.category)) || /塗装|塗り|雨樋|破風|雨漏|板金|シーリング|コーキング/.test(text);
   if (exterior) return "付帯・部分工事";
   const all = text + lines.map((l) => l.name + (l.spec ?? []).join("")).join(" ");
-  if (/給湯|エコキュート|太陽光|蓄電池|電気|IH|照明|エアコン|コンセント|分電盤/.test(all)) return "給湯器・電気設備";
+  if (/蓄電|太陽光|ソーラー|パワコン|V2H/.test(all)) return "蓄電池・太陽光";
+  if (/給湯|エコキュート/.test(all)) return "エコキュート・給湯器";
+  if (/電気|IH|照明|エアコン|コンセント|分電盤/.test(all)) return "給湯器・電気設備";
   if (/ユニットバス|浴室|風呂|キッチン|トイレ|洗面|内装|クロス|フローリング|水回り/.test(all)) return "水回り・内装";
   if (/外構|フェンス|カーポート|門扉|ブロック|土間|ウッドデッキ|駐車場|物置|テラス/.test(all)) return "外構工事";
   if (!lines.length && !text.trim()) return "付帯・部分工事";

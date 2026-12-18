@@ -30,6 +30,12 @@ export function SalesInfo({ caseId }: { caseId: string }) {
           ))}
         </Select>
       </Field>
+      <Field label="案件の種類" hint="下請けだと目標粗利30%">
+        <label className="flex h-11 items-center gap-2 rounded-xl border border-line px-3 text-sm">
+          <input type="checkbox" className="h-5 w-5" checked={!!c.subcontract} onChange={(e) => patchCase(caseId, { subcontract: e.target.checked || undefined }, e.target.checked ? "下請け案件にする" : "下請けを外す")} />
+          下請け案件（元請けから請けた工事）
+        </label>
+      </Field>
       <Field label="見込み度">
         <div className="flex overflow-hidden rounded-xl border border-line">
           {(["A", "B", "C"] as const).map((h) => (

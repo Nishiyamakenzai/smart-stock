@@ -197,6 +197,17 @@ export default function Home() {
         </Card>
         <Card title="今日やること" className="lg:col-span-2">
           <ul className="space-y-2 text-sm">
+            {(() => {
+              const n = pendingEst.length + pendingRep.length + pendingCt.length + s.subOrders.filter((o) => caseIds.has(o.caseId) && o.status === "承認待ち").length;
+              return n > 0 && (can("estimate.approve") || can("order.approve") || can("report.approve")) ? (
+                <li>
+                  <Link href="/approvals" className="flex items-center justify-between rounded-xl bg-brand px-3 py-3 font-semibold text-white">
+                    <span>✓ 承認まとめを開く</span>
+                    <b>{n}件</b>
+                  </Link>
+                </li>
+              ) : null;
+            })()}
             {pendingCt.map((c) => (
               <li key={c.id}>
                 <Link href={`/cases/${c.caseId}/contract`} className="flex items-center justify-between rounded-xl bg-warn/10 px-3 py-2.5 text-warn">

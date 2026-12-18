@@ -15,7 +15,7 @@ const TYPES: { t: WorkType; p: number }[] = [
   { t: "屋根カバー工法", p: 185 },
   { t: "外壁・屋根塗装", p: 215 },
   { t: "防水工事", p: 38 },
-  { t: "給湯器・電気設備", p: 58 },
+  { t: "エコキュート・給湯器", p: 58 },
 ];
 
 function v(p: number, k: number): VBreak {

@@ -7,6 +7,7 @@ import { WORK_CATEGORIES, QTY_DEFS, type Paint, type QtyKey, type RoundingMode, 
 import { pct, yen } from "@/lib/domain/estimate-calc";
 import { Badge, Button, Callout, Card, Field, Input, NumberInput, PageHeader, Select, Tabs, Textarea, Toggle } from "@/components/ui";
 import { jpDateTime, uid } from "@/lib/util/id";
+import { MARGIN_GROUPS, MARGIN_GROUP_HINT, marginRulesOf } from "@/lib/domain/margin";
 
 type Tab = "items" | "paints" | "plans" | "settings" | "history";
 
@@ -207,6 +208,7 @@ export default function MastersPage() {
           </div>
         </Card>
       )}
+      {tab === "settings" && <MarginRulesCard editable={editable} guard={guard} />}
 
       {tab === "history" && (
         <Card>
@@ -337,5 +339,28 @@ function PaintRow({ p, editable, showCost, onPatch }: { p: Paint; editable: bool
       <td>{editable ? <NumberInput value={p.lossRate * 100} onChange={(v) => onPatch({ lossRate: (v ?? 0) / 100 })} className="h-9 w-16 text-xs" /> : pct(p.lossRate, 0)}</td>
       <td>{editable ? <input type="checkbox" checked={p.active} onChange={(e) => onPatch({ active: e.target.checked })} className="h-5 w-5" /> : p.active ? "有効" : "無効"}</td>
     </tr>
+  );
+}
+
+/** 工事種別ごとの目標粗利率 */
+function MarginRulesCard({ editable, guard }: { editable: boolean; guard: (fn: () => void) => void }) {
+  const s = useAppState()!;
+  const r = marginRulesOf(s.settings);
+  const save = (patch: Partial<typeof r>) => guard(() => patchSettings({ marginRules: { targets: { ...r.targets, ...(patch.targets ?? {}) }, portalCut: patch.portalCut ?? r.portalCut } }));
+  return (
+    <Card className="mt-4">
+      <h3 className="mb-1 font-bold">工事種別ごとの目標粗利率</h3>
+      <p className="mb-3 text-xs text-muted">見積の粗利がこの目標を下回ると、見積画面と「承認まとめ」に🚩が付きます。ポータルサイト経由の案件は、さらに下の％だけ目標を下げます。</p>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {MARGIN_GROUPS.map((g) => (
+          <Field key={g} label={`${g}（%）`} hint={MARGIN_GROUP_HINT[g]}>
+            <NumberInput value={r.targets[g]} disabled={!editable} onChange={(v) => save({ targets: { ...r.targets, [g]: v ?? 0 } })} />
+          </Field>
+        ))}
+        <Field label="ポータル案件は −（%）" hint="例 8 → 塗装48%なら40%">
+          <NumberInput value={r.portalCut} disabled={!editable} onChange={(v) => save({ portalCut: v ?? 0 })} />
+        </Field>
+      </div>
+    </Card>
   );
 }

@@ -14,6 +14,7 @@ import { LinesTable } from "@/components/estimate/LinesTable";
 import { EstimateDocument } from "@/components/estimate/EstimateDocument";
 import { jpDateTime } from "@/lib/util/id";
 import { genericCsvAdapter } from "@/lib/integrations/adapters";
+import { marginTargetOf, type MarginTarget } from "@/lib/domain/margin";
 
 export default function EstimateEditor() {
   const { id, eid } = useParams<{ id: string; eid: string }>();
@@ -50,7 +51,8 @@ export default function EstimateEditor() {
 
   const anyUnresolved = totals.some((x) => x.unresolved.length > 0);
   const anyUnconfirmed = totals.some((x) => x.unconfirmed.length > 0);
-  const lowMargin = totals.some((x) => x.margin !== null && x.margin < s.settings.marginBlockBelow);
+  const targets = est.plans.map((p) => marginTargetOf(p, est.workType, b.case, s.settings));
+  const lowMargin = totals.some((x, i) => x.margin !== null && (x.margin < s.settings.marginBlockBelow || x.margin < targets[i].target));
   const canSubmit = !anyUnresolved && !anyUnconfirmed;
 
   // 診断連携の提案
@@ -158,7 +160,7 @@ export default function EstimateEditor() {
                   {lowMargin && (
                     <label className="flex items-center gap-1 text-sm text-danger">
                       <input type="checkbox" checked={ackMargin} onChange={(e) => setAckMargin(e.target.checked)} className="h-5 w-5" />
-                      粗利率{pct(s.settings.marginBlockBelow, 0)}未満を確認した
+                      粗利が目標（{targets.map((x) => pct(x.target, 0)).filter((v, i, a) => a.indexOf(v) === i).join("・")}）未満なのを確認した
                     </label>
                   )}
                   <Input value={rejectReason} onChange={(e) => setRejectReason(e.target.value)} placeholder="差戻し理由" className="h-10 w-44" />
@@ -305,7 +307,7 @@ export default function EstimateEditor() {
           </div>
 
           <div className="space-y-4 2xl:sticky 2xl:top-20 2xl:self-start">
-            <TotalsCard t={t} plan={plan} locked={locked} showCost={showCost} onDiscount={(d) => editPlan((p) => void (p.discount = d), "値引きを変更")} />
+            <TotalsCard target={targets[planIdx]} t={t} plan={plan} locked={locked} showCost={showCost} onDiscount={(d) => editPlan((p) => void (p.discount = d), "値引きを変更")} />
             <Card title="ローン目安">
               <ul className="num space-y-1 text-sm">
                 {s.settings.loanMonths.map((m) => (
@@ -338,7 +340,7 @@ export default function EstimateEditor() {
   );
 }
 
-function TotalsCard({ t, plan, locked, showCost, onDiscount }: { t: PlanTotals; plan: EstimatePlan; locked: boolean; showCost: boolean; onDiscount: (d: Discount) => void }) {
+function TotalsCard({ t, plan, locked, showCost, onDiscount, target }: { t: PlanTotals; plan: EstimatePlan; locked: boolean; showCost: boolean; onDiscount: (d: Discount) => void; target?: MarginTarget }) {
   const d = plan.discount;
   return (
     <Card title="工事金額（プログラム計算）">
@@ -402,8 +404,16 @@ function TotalsCard({ t, plan, locked, showCost, onDiscount }: { t: PlanTotals; 
           </div>
           <div className="num flex justify-between font-semibold">
             <span>粗利益率</span>
-            <span className={cx(t.margin !== null && t.margin < 0.2 && "text-danger")}>{t.margin === null ? "—" : pct(t.margin)}</span>
+            <span className={cx(t.margin !== null && t.margin < (target?.target ?? 0.2) && "text-danger")}>{t.margin === null ? "—" : pct(t.margin)}</span>
           </div>
+          {target && (
+            <div className="num flex justify-between text-xs">
+              <span>{target.label}</span>
+              <span className={cx(t.margin !== null && t.margin < target.target ? "font-bold text-danger" : "text-ok")}>
+                {t.margin === null ? "" : t.margin < target.target ? `🚩 あと${yen(Math.ceil(target.target * t.net - t.profit))}円の粗利不足` : "✓ 目標クリア"}
+              </span>
+            </div>
+          )}
         </div>
       )}
       {t.warnings.length > 0 && (

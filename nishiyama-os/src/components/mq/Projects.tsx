@@ -347,7 +347,7 @@ function ProjectEditor({ p, targets, rules, onClose, isNew }: { p: MqProject; ta
 
 const BULK_EXAMPLE = `${BULK_HEADER}
 2027-03\t架空 様邸 外壁・屋根塗装\t180\t18\t60\t0\t22\t3\t外壁・屋根塗装\t富士吉田市\t完了
-4月\t架空 様邸 エコキュート交換\t55\t0\t0\t30\t0\t0\t給湯器・電気設備\t都留市\t契約済`;
+4月\t架空 様邸 エコキュート交換\t55\t0\t0\t30\t0\t0\tエコキュート・給湯器\t都留市\t契約済`;
 
 function BulkInput({ fy, rules, onClose }: { fy: number; rules: AutoRules; onClose: () => void }) {
   const [text, setText] = useState("");

@@ -180,6 +180,8 @@ export interface Case {
   memo?: string;
   /** 反響媒体（どこから問合せが来たか） */
   source?: InquirySource;
+  /** 下請け案件（元請けから請けた工事）。目標粗利率が変わる */
+  subcontract?: boolean;
   /** 次回アクション（追客）予定日と内容 */
   nextActionDate?: ISODate;
   nextAction?: string;
@@ -502,6 +504,8 @@ export interface EstimateSettings {
   discountUnit: number; // 端数値引きの単位（10,000円 等）
   marginWarnBelow: number; // 粗利率警告ライン
   marginBlockBelow: number; // 承認必須ライン
+  /** 工事種別ごとの目標粗利率（%）。未設定なら既定値（margin.ts） */
+  marginRules?: { targets?: Partial<Record<string, number>>; portalCut?: number };
   loanRate: number; // 年利
   loanMonths: number[];
   validDays: number; // 見積有効期間
