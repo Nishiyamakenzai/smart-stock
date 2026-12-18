@@ -18,6 +18,7 @@ const NAV = [
   { href: "/andon", label: "案件進捗", icon: "🏮" },
   { href: "/approvals", label: "承認まとめ", icon: "✓" },
   { href: "/follow", label: "追客ボード", icon: "☎" },
+  { href: "/after", label: "アフター", icon: "♡" },
   { href: "/customers", label: "顧客管理", icon: "◉" },
   { href: "/surveys", label: "現地調査", icon: "✎" },
   { href: "/reports", label: "診断報告書", icon: "▤" },
@@ -29,7 +30,7 @@ const NAV = [
   { href: "/settings", label: "設定", icon: "⚙" },
 ];
 
-const MOBILE_NAV = [NAV[0], NAV[3], NAV[4], NAV[6], NAV[9]];
+const MOBILE_NAV = ["/", "/andon", "/approvals", "/customers", "/estimates"].map((h) => NAV.find((n) => n.href === h)!);
 
 function useTheme() {
   const [dark, setDark] = useState(false);

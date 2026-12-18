@@ -5,7 +5,8 @@
  * 予報が変わったら「組み直し案」を出す（反映するかは人が決める）。印刷するとお客様・職人さんに渡せる。
  */
 import { useParams } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
+import { useWeather, weatherIcon } from "@/lib/store/weather";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle } from "@/lib/store/selectors";
 import { ensureSiteSheet, patchSiteSheet } from "@/lib/store/actions-orders";
@@ -15,30 +16,7 @@ import { Badge, Button, Callout, Card, Field, Input, Toggle, cx } from "@/compon
 import { jpDate, todayIso } from "@/lib/util/id";
 
 const WD = ["日", "月", "火", "水", "木", "金", "土"];
-const icon = (w?: DayWeather) => {
-  if (!w) return "";
-  const t = w.weather ?? "";
-  if (/雪/.test(t)) return "❄";
-  if (/雨/.test(t) || (w.pop ?? 0) >= 50) return "☂";
-  if (/くもり/.test(t) && !/晴/.test(t.split(" ")[0] ?? "")) return "☁";
-  if (/晴/.test(t) || (w.pop ?? 100) < 30) return "☀";
-  return "☁";
-};
-
-export function useWeather() {
-  const [w, setW] = useState<{ days: DayWeather[]; source?: string; report?: string; error?: string } | null>(null);
-  useEffect(() => {
-    let live = true;
-    fetch("/api/weather")
-      .then((r) => r.json())
-      .then((j) => live && setW(j))
-      .catch(() => live && setW({ days: [], error: "予報を取得できませんでした" }));
-    return () => {
-      live = false;
-    };
-  }, []);
-  return w;
-}
+const icon = weatherIcon;
 
 export default function SchedulePage() {
   const { id } = useParams<{ id: string }>();

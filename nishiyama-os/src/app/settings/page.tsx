@@ -87,6 +87,7 @@ export default function SettingsPage() {
             <Field label="本社 郵便番号（発注書用・空なら上と同じ）"><Input value={s.company.hqPostalCode ?? ""} disabled={!editable} onChange={(e) => setCompany({ hqPostalCode: e.target.value })} /></Field>
             <Field label="本社 住所（発注書用・空なら上と同じ）"><Input value={s.company.hqAddress ?? ""} disabled={!editable} onChange={(e) => setCompany({ hqAddress: e.target.value })} /></Field>
             <Field label="代表者（例：代表取締役 〇〇 〇〇）"><Input value={s.company.representative ?? ""} disabled={!editable} onChange={(e) => setCompany({ representative: e.target.value })} /></Field>
+            <Field label="Googleの口コミ投稿ページのURL（口コミ依頼の文面に入ります）"><Input value={s.company.reviewUrl ?? ""} disabled={!editable} onChange={(e) => setCompany({ reviewUrl: e.target.value })} placeholder="https://g.page/r/〜/review" /></Field>
             <Field label="振込先 銀行名（請求書用）"><Input value={s.company.bankName ?? ""} disabled={!editable} onChange={(e) => setCompany({ bankName: e.target.value })} placeholder="例 〇〇銀行" /></Field>
             <Field label="振込先 支店名"><Input value={s.company.bankBranch ?? ""} disabled={!editable} onChange={(e) => setCompany({ bankBranch: e.target.value })} placeholder="例 〇〇支店" /></Field>
             <Field label="口座種別"><Input value={s.company.bankAccountType ?? ""} disabled={!editable} onChange={(e) => setCompany({ bankAccountType: e.target.value })} placeholder="普通" /></Field>

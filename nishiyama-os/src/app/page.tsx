@@ -10,6 +10,7 @@ import { computePlanTotals, yen } from "@/lib/domain/estimate-calc";
 import { jpDate, jpDateTime, todayIso } from "@/lib/util/id";
 import { followState, liveContracts, monthKey } from "@/lib/domain/sales";
 import { receivables } from "@/lib/domain/invoice";
+import { MorningBrief } from "@/components/MorningBrief";
 import { currentProcess, PHASE_ICONS, PHASES, phaseOf, stagnationDays } from "@/lib/domain/andon";
 
 const MENUS = [
@@ -19,8 +20,8 @@ const MENUS = [
   { n: 4, label: "追客・契約", desc: "連絡記録・LINE文面・契約・入金", href: "/follow", icon: "✍", ready: true },
   { n: 5, label: "案件進捗", desc: "工程が自動で進むANDON方式", href: "/andon", icon: "🏮", ready: true },
   { n: 6, label: "施工写真", desc: "工程ごとの写真台帳", href: "/future/photos", icon: "◫", ready: false },
-  { n: 7, label: "工程表", desc: "ガントチャート", href: "/future/schedule", icon: "▦", ready: false },
-  { n: 8, label: "完了検査", desc: "検査項目・お客様立会い", href: "/future/inspection", icon: "✓", ready: false },
+  { n: 7, label: "承認まとめ", desc: "見積・報告書・契約・発注をまとめて承認", href: "/approvals", icon: "✓", ready: true },
+  { n: 8, label: "アフター・在庫", desc: "点検・口コミのお知らせ／在庫", href: "/after", icon: "♡", ready: true },
   { n: 9, label: "社長ダッシュボード", desc: "今月の数字・成約率・反響媒体", href: "/dashboard", icon: "▥", ready: true },
 ];
 
@@ -71,6 +72,8 @@ export default function Home() {
           {greet}、{me?.name}さん
         </h1>
       </div>
+
+      <MorningBrief />
 
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="進行中の案件" value={cases.filter((c) => !["完工", "失注"].includes(c.status)).length} sub="件" />

@@ -53,6 +53,8 @@ export interface CompanyProfile {
   /** 社印・代表印の画像（発注書の印影欄） */
   sealDataUrl?: string;
   repSealDataUrl?: string;
+  /** Googleの口コミ投稿ページのURL（口コミ依頼の文面に入れる） */
+  reviewUrl?: string;
   /** 請求書の振込先（例：〇〇銀行 〇〇支店 普通 1234567） */
   bankName?: string;
   bankBranch?: string;
@@ -189,6 +191,8 @@ export interface Case {
   source?: InquirySource;
   /** 下請け案件（元請けから請けた工事）。目標粗利率が変わる */
   subcontract?: boolean;
+  /** アフターフォロー（点検・口コミ依頼）の記録 */
+  afterCare?: { key: string; doneAt: string; skipped?: boolean; note?: string }[];
   /** 次回アクション（追客）予定日と内容 */
   nextActionDate?: ISODate;
   nextAction?: string;

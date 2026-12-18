@@ -389,3 +389,23 @@ export function recordInvoicePaid(contractId: string, invoiceId: string, paidAt:
     paidAt ? "請求書の入金を記録" : "請求書の入金記録を取消",
   );
 }
+
+// ───── アフターフォロー ─────
+export function markAfterCare(caseId: string, key: string, label: string, opts: { skipped?: boolean; note?: string; at?: string } = {}) {
+  update(
+    (d) => {
+      const c = d.cases.find((x) => x.id === caseId);
+      if (!c) return;
+      c.afterCare = [...(c.afterCare ?? []).filter((a) => a.key !== key), { key, doneAt: opts.at ?? todayIso(), skipped: opts.skipped || undefined, note: opts.note }];
+      c.updatedAt = nowIso();
+    },
+    { action: opts.skipped ? `アフター見送り：${label}` : `アフター済：${label}`, entity: "case", entityId: caseId },
+  );
+}
+
+export function undoAfterCare(caseId: string, key: string) {
+  update((d) => {
+    const c = d.cases.find((x) => x.id === caseId);
+    if (c) c.afterCare = (c.afterCare ?? []).filter((a) => a.key !== key);
+  });
+}

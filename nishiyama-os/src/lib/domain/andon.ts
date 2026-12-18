@@ -289,6 +289,8 @@ export function autoEvents(caseId: string, ctx: AndonContext, today: string): Au
     if (rc.length && ct.payments.every((p) => p.paidAt)) add("領収書", maxOf(rc.map((i) => i.receipt!.issueDate)), "領収書を発行");
   }
 
+  const review = cs.afterCare?.find((a) => a.key === "review" && !a.skipped);
+  if (review) add("口コミ訴求", review.doneAt, "口コミのお願いを送った");
   const so = ctx.subOrders.filter((o) => o.caseId === caseId && o.status !== "取消");
   if (so.length) add("発注書作成", minOf(so.map((o) => o.createdAt)), "外注発注書を作成");
   const placed = so.filter((o) => o.status === "承認済" || o.status === "発注済");
