@@ -233,6 +233,7 @@ export interface AutoEvent {
 
 const iso = (d?: string) => (d ? (d.length === 10 ? `${d}T09:00:00.000Z` : d) : undefined);
 const minOf = (xs: (string | undefined)[]) => xs.filter((x): x is string => !!x).sort()[0];
+const maxOf = (xs: (string | undefined)[]) => xs.filter((x): x is string => !!x).sort().at(-1);
 
 const AFTER_SURVEY: Case["status"][] = ["診断書作成", "見積作成", "提出済", "商談中", "契約", "施工中", "完工"];
 const AFTER_NEGO: Case["status"][] = ["商談中", "契約", "施工中", "完工"];
@@ -279,6 +280,13 @@ export function autoEvents(caseId: string, ctx: AndonContext, today: string): Au
     if (first?.paidAt) add("入金確認・着手金", first.paidAt, `${first.label}の入金を確認`);
     const last = ct.payments.length > 1 ? ct.payments[ct.payments.length - 1] : undefined;
     if (last?.paidAt) add("入金確認・完工金", last.paidAt, `${last.label}の入金を確認`);
+    const invs = ct.invoices ?? [];
+    const dep = invs.filter((i) => i.kind === "着手金");
+    if (dep.length) add("着手金請求書", minOf(dep.map((i) => i.createdAt)), "着手金の請求書を作成");
+    const fin = invs.filter((i) => i.kind === "完工金");
+    if (fin.length) add("完工金請求書", minOf(fin.map((i) => i.createdAt)), "完工金の請求書を作成");
+    const rc = invs.filter((i) => i.receipt);
+    if (rc.length && ct.payments.every((p) => p.paidAt)) add("領収書", maxOf(rc.map((i) => i.receipt!.issueDate)), "領収書を発行");
   }
 
   const so = ctx.subOrders.filter((o) => o.caseId === caseId && o.status !== "取消");

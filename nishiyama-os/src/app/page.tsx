@@ -9,6 +9,7 @@ import { Badge, Card, cx, Stat } from "@/components/ui";
 import { computePlanTotals, yen } from "@/lib/domain/estimate-calc";
 import { jpDate, jpDateTime, todayIso } from "@/lib/util/id";
 import { followState, liveContracts, monthKey } from "@/lib/domain/sales";
+import { receivables } from "@/lib/domain/invoice";
 import { currentProcess, PHASE_ICONS, PHASES, phaseOf, stagnationDays } from "@/lib/domain/andon";
 
 const MENUS = [
@@ -33,6 +34,7 @@ export default function Home() {
   const pendingRep = s.reports.filter((r) => caseIds.has(r.caseId) && r.status === "承認待ち");
   const pendingFindings = s.findings.filter((f) => caseIds.has(f.caseId) && f.status === "候補");
   const today = todayIso();
+  const recv = receivables(s.contracts.filter((c) => caseIds.has(c.caseId)), today).filter((r) => r.overdueDays !== null && (r.overdueDays > 0 || (!r.invoiced && r.overdueDays >= -7)));
   const pendingCt = s.contracts.filter((c) => caseIds.has(c.caseId) && c.status === "承認待ち");
   const follows = cases
     .map((c) => ({ c, f: followState(c, s.contacts, today, s.goals) }))
@@ -208,6 +210,20 @@ export default function Home() {
                 </li>
               ) : null;
             })()}
+            {recv.map((r) => {
+              const cu = s.customers.find((x) => x.id === s.cases.find((c) => c.id === r.caseId)?.customerId);
+              const late = (r.overdueDays ?? 0) > 0;
+              return (
+                <li key={r.paymentId}>
+                  <Link href={`/cases/${r.caseId}/billing`} className={cx("flex items-center justify-between gap-2 rounded-xl px-3 py-2.5", late ? "bg-danger/10 text-danger" : "bg-warn/10 text-warn")}>
+                    <span className="truncate">
+                      {late ? "入金遅れ" : "請求書をつくる"}：{cu?.name ?? ""}様 {r.label} ¥{yen(r.amount)}
+                    </span>
+                    <b className="shrink-0 text-xs">{late ? `${r.overdueDays}日超過` : r.overdueDays === 0 ? "今日が期日" : `期日まで${-(r.overdueDays ?? 0)}日`}</b>
+                  </Link>
+                </li>
+              );
+            })}
             {pendingCt.map((c) => (
               <li key={c.id}>
                 <Link href={`/cases/${c.caseId}/contract`} className="flex items-center justify-between rounded-xl bg-warn/10 px-3 py-2.5 text-warn">
@@ -257,7 +273,7 @@ export default function Home() {
                 </Link>
               </li>
             ))}
-            {pendingFindings.length + pendingEst.length + pendingRep.length + pendingCt.length + follows.length === 0 && <li className="text-muted">現在ありません</li>}
+            {pendingFindings.length + pendingEst.length + pendingRep.length + pendingCt.length + follows.length + recv.length === 0 && <li className="text-muted">現在ありません</li>}
           </ul>
         </Card>
       </div>

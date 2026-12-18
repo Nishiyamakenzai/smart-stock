@@ -18,6 +18,8 @@ export const DEFAULT_GOALS: Goals = {
 // ───────── 契約・入金 ─────────
 
 export const DEFAULT_PAYMENT_PATTERNS: Record<string, { label: string; rate: number }[]> = {
+  /** 空＝標準ルール（50万円以上・着工1か月以上先なら着手金30%） */
+  "標準（着手金ルール）": [],
   一括: [{ label: "完工時 一括", rate: 1 }],
   "2回（着手金30%）": [
     { label: "着手金", rate: 0.3 },

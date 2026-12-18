@@ -53,6 +53,13 @@ export interface CompanyProfile {
   /** 社印・代表印の画像（発注書の印影欄） */
   sealDataUrl?: string;
   repSealDataUrl?: string;
+  /** 請求書の振込先（例：〇〇銀行 〇〇支店 普通 1234567） */
+  bankName?: string;
+  bankBranch?: string;
+  bankAccountType?: string;
+  bankAccountNumber?: string;
+  /** 口座名義（空なら会社名＋代表者） */
+  bankAccountHolder?: string;
 }
 
 // ───────── 顧客・物件・案件 ─────────
@@ -244,11 +251,50 @@ export interface Contract {
   /** 契約仕様（塗料・色） */
   colors: { part: string; color: string }[];
   specialNote: string;
+  /** 契約後の追加工事（完工金に上乗せして請求） */
+  additions?: AdditionalWork[];
+  /** 発行した請求書（領収書もここに付く） */
+  invoices?: Invoice[];
   createdBy: ID;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
   approvedBy?: ID;
   approvedAt?: ISODateTime;
+}
+
+export interface AdditionalWork {
+  id: ID;
+  name: string;
+  date: ISODate;
+  subtotal: number; // 税抜
+  tax: number;
+  total: number; // 税込
+}
+
+export interface InvoiceLine {
+  label: string;
+  /** 税込 */
+  amount: number;
+}
+
+export interface Invoice {
+  id: ID;
+  /** 請求書No.（例 2612-261218-01） */
+  number: string;
+  kind: "着手金" | "完工金" | "その他";
+  issueDate: ISODate;
+  dueDate: ISODate;
+  /** 今回請求金額の内訳（税込） */
+  lines: InvoiceLine[];
+  /** この請求で受け取る支払条件（入金記録と結びつける） */
+  paymentIds: ID[];
+  /** 工事内容（空なら契約のプラン名。追加工事があるときは「内訳をご参照ください」） */
+  workContent?: string;
+  note?: string;
+  createdBy: ID;
+  createdAt: ISODateTime;
+  /** 領収書（入金後に発行） */
+  receipt?: { number: string; issueDate: ISODate; paidAt: ISODate; amount: number; proviso: string };
 }
 
 export interface Goals {

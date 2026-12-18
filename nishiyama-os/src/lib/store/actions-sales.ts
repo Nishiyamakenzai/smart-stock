@@ -8,7 +8,8 @@ import { advanceCase, createCustomerWithCase, currentUser } from "./actions";
 import { can } from "../domain/permissions";
 import { contractFigures, materialsFromPlan, splitPayments } from "../domain/sales";
 import type { AssistantAction } from "../domain/assistant";
-import type { Case, ContactLog, Contract, Goals, PaymentTerm } from "../domain/types";
+import type { Case, ContactLog, Contract, Goals, Invoice, PaymentTerm } from "../domain/types";
+import { draftInvoice, grandTotal, makeAddition, standardPayments } from "../domain/invoice";
 import { addDays, nowIso, todayIso, uid } from "../util/id";
 
 // ───── 追客 ─────
@@ -112,7 +113,7 @@ export function createContract(caseId: string, estimateId: string, planId: strin
     tax: f.tax,
     total: f.total,
     cost: f.cost,
-    payments: withDueDates(splitPayments(f.total, pattern), today, addDays(today, 21), addDays(today, 35)),
+    payments: pattern.length ? withDueDates(splitPayments(f.total, pattern), today, addDays(today, 21), addDays(today, 35)) : standardPayments(f.total, today, addDays(today, 21), addDays(today, 35)).map((p) => ({ ...p, id: uid("pay") })),
     colors: [
       { part: "外壁", color: "" },
       { part: "屋根", color: "" },
@@ -148,7 +149,10 @@ export function repartitionPayments(id: string, pattern: { label: string; rate: 
   patchContract(
     id,
     (c) => {
-      c.payments = withDueDates(splitPayments(c.total, pattern), c.contractDate, c.startDate ?? addDays(c.contractDate, 21), c.endDate ?? addDays(c.contractDate, 35));
+      const total = grandTotal(c);
+      c.payments = pattern.length
+        ? withDueDates(splitPayments(total, pattern), c.contractDate, c.startDate ?? addDays(c.contractDate, 21), c.endDate ?? addDays(c.contractDate, 35))
+        : standardPayments(total, c.contractDate, c.startDate, c.endDate).map((p) => ({ ...p, id: uid("pay") }));
     },
     "支払条件を変更",
   );
@@ -284,4 +288,104 @@ export function runAssistantAction(a: AssistantAction): { href?: string; message
     case "navigate":
       return { href: a.href, message: a.label };
   }
+}
+
+// ───── 追加工事・請求書・領収書 ─────
+
+/** 契約後の追加工事を足す（完工金に上乗せ。完工金が入金済なら「追加工事」の支払を新しく作る） */
+export function addAddition(contractId: string, name: string, subtotal: number, date: string) {
+  const s = getState();
+  const a = makeAddition(name, subtotal, s.settings.taxRate, date, uid("add"));
+  patchContract(
+    contractId,
+    (c) => {
+      c.additions = [...(c.additions ?? []), a];
+      const last = c.payments[c.payments.length - 1];
+      if (last && !last.paidAt) last.amount += a.total;
+      else c.payments.push({ id: uid("pay"), label: `追加工事（${name}）`, rate: 0, amount: a.total, dueDate: c.endDate ? addDays(c.endDate, 10) : undefined });
+      const t = grandTotal(c);
+      for (const p of c.payments) p.rate = t ? Math.round((p.amount / t) * 1000) / 1000 : 0;
+    },
+    `追加工事を登録：${name} ¥${a.total.toLocaleString()}`,
+  );
+}
+
+export function removeAddition(contractId: string, additionId: string) {
+  patchContract(
+    contractId,
+    (c) => {
+      const a = c.additions?.find((x) => x.id === additionId);
+      if (!a) return;
+      c.additions = c.additions!.filter((x) => x.id !== additionId);
+      const own = c.payments.find((p) => p.label === `追加工事（${a.name}）` && !p.paidAt && p.amount === a.total);
+      if (own) c.payments = c.payments.filter((p) => p !== own);
+      else {
+        const last = c.payments[c.payments.length - 1];
+        if (last && !last.paidAt) last.amount = Math.max(0, last.amount - a.total);
+      }
+    },
+    `追加工事を削除：${additionId}`,
+  );
+}
+
+/** 請求書の下書きを作って契約に付ける（発行してもお客様へは自動送信しない） */
+export function createInvoice(contractId: string, kind: Invoice["kind"], issueDate = todayIso()) {
+  const s = getState();
+  const c = s.contracts.find((x) => x.id === contractId);
+  if (!c) throw new Error("契約が見つかりません");
+  const id = uid("inv");
+  const sheet = s.siteSheets.find((x) => x.caseId === c.caseId);
+  const done = sheet && [...sheet.steps, ...sheet.extraSteps].find((x) => x.name === "自社完了検査・手直し")?.done;
+  const inv: Invoice = { ...draftInvoice(c, kind, issueDate, done || sheet?.inspectionDate || undefined), id, createdBy: s.currentUserId, createdAt: nowIso() };
+  patchContract(contractId, (x) => void (x.invoices = [...(x.invoices ?? []), inv]), `${kind}の請求書を作成 ${inv.number}`);
+  return id;
+}
+
+export function patchInvoice(contractId: string, invoiceId: string, fn: (i: Invoice) => void, audit?: string) {
+  patchContract(
+    contractId,
+    (c) => {
+      const i = c.invoices?.find((x) => x.id === invoiceId);
+      if (i) fn(i);
+    },
+    audit,
+  );
+}
+
+export function deleteInvoice(contractId: string, invoiceId: string) {
+  patchContract(contractId, (c) => void (c.invoices = (c.invoices ?? []).filter((x) => x.id !== invoiceId)), "請求書を削除");
+}
+
+/** 領収書を発行（入金の記録があるときだけ） */
+export function issueReceipt(contractId: string, invoiceId: string, proviso?: string) {
+  patchContract(
+    contractId,
+    (c) => {
+      const i = c.invoices?.find((x) => x.id === invoiceId);
+      if (!i) return;
+      const ps = c.payments.filter((p) => i.paymentIds.includes(p.id));
+      if (!ps.length || ps.some((p) => !p.paidAt)) throw new Error("入金を記録してから領収書を発行してください");
+      const paidAt = ps.map((p) => p.paidAt!).sort().at(-1)!;
+      const amount = ps.reduce((n, p) => n + (p.paidAmount ?? p.amount), 0);
+      i.receipt = { number: `R${i.number}`, issueDate: todayIso(), paidAt, amount, proviso: proviso ?? `${c.planName}${c.additions?.length ? "・追加工事" : ""} ${i.kind}として` };
+    },
+    "領収書を発行",
+  );
+}
+
+/** 請求書に結びついた支払条件をまとめて入金済にする */
+export function recordInvoicePaid(contractId: string, invoiceId: string, paidAt: string | undefined) {
+  patchContract(
+    contractId,
+    (c) => {
+      const i = c.invoices?.find((x) => x.id === invoiceId);
+      if (!i) return;
+      for (const p of c.payments.filter((x) => i.paymentIds.includes(x.id))) {
+        p.paidAt = paidAt;
+        p.paidAmount = paidAt ? p.amount : undefined;
+      }
+      if (!paidAt) i.receipt = undefined;
+    },
+    paidAt ? "請求書の入金を記録" : "請求書の入金記録を取消",
+  );
 }

@@ -6,6 +6,7 @@
 import { computePlanTotals } from "./estimate-calc";
 import { mainPlanOf, marginTargetOf } from "./margin";
 import { subOrderTotals } from "./suborder";
+import { grandTotal } from "./invoice";
 import type { Case, Contract, Estimate, EstimateSettings, Report, SubOrder } from "./types";
 
 export type ApprovalKind = "estimate" | "report" | "contract" | "subOrder";
@@ -90,7 +91,8 @@ export function contractItem(c: Contract, cs: Case | undefined, est: Estimate | 
   if (margin !== null && margin < tg.target) flags.push({ level: "red", text: `粗利${pc(margin)}が目標${pc(tg.target)}（${tg.group}${tg.portal ? "・ポータル" : ""}）を下回る` });
   if (est && est.status !== "承認済" && est.status !== "提出済") flags.push({ level: "warn", text: `元の見積がまだ承認されていない（${est.status}）` });
   const paySum = c.payments.reduce((n, p) => n + (p.amount || 0), 0);
-  if (c.payments.length && paySum !== c.total) flags.push({ level: "red", text: `支払条件の合計¥${yen(paySum)}が契約金額¥${yen(c.total)}と合わない` });
+  const gt = grandTotal(c);
+  if (c.payments.length && paySum !== gt) flags.push({ level: "red", text: `支払条件の合計¥${yen(paySum)}が契約金額¥${yen(gt)}と合わない` });
   if (!c.startDate) flags.push({ level: "warn", text: "着工予定日が入っていない" });
   if (!c.colors.length) flags.push({ level: "warn", text: "色（契約仕様）が入っていない" });
   const points = [`税込¥${yen(c.total)}（税抜¥${yen(c.subtotal)}）`, `契約日 ${c.contractDate}${c.startDate ? ` ・着工 ${c.startDate}` : ""}`, ...c.payments.map((p) => `${p.label} ¥${yen(p.amount)}${p.dueDate ? `（${p.dueDate}まで）` : ""}`)];

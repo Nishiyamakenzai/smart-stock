@@ -351,7 +351,7 @@ function Review({
 function AfterImport({ done, doc }: { done: Done; doc: ImportedDoc }) {
   const s = useAppState()!;
   const { can } = useMe();
-  const [pattern, setPattern] = useState("2回（着手金30%）");
+  const [pattern, setPattern] = useState("標準（着手金ルール）");
   const [start, setStart] = useState(addDays(todayIso(), 21));
   const [end, setEnd] = useState(addDays(todayIso(), 42));
   const [result, setResult] = useState<{ closed: boolean } | null>(null);

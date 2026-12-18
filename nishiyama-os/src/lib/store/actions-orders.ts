@@ -3,6 +3,7 @@
  * 外部見積の取り込み・すぐ契約・外注発注書・現場管理シート
  * 発注の確定（承認）は必ず承認権限のある人が行う。
  */
+import { standardPayments } from "../domain/invoice";
 import { getState, update } from "./state";
 import { addMediaFiles, advanceCase, createCustomerWithCase, currentUser } from "./actions";
 import { approveContract, createContract, submitContract } from "./actions-sales";
@@ -204,6 +205,8 @@ export function quickContract(caseId: string, estimateId: string, planId: string
       if (!c) return;
       if (dates.start) c.startDate = dates.start;
       if (dates.end) c.endDate = dates.end;
+      // 標準ルールは着工日で着手金が変わるので、日付が決まってから計算し直す
+      if (!pattern.length) c.payments = standardPayments(c.total, c.contractDate, c.startDate, c.endDate).map((p) => ({ ...p, id: uid("pay") }));
     });
   }
   submitContract(id);

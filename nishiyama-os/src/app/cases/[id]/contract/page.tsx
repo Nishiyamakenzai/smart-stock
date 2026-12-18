@@ -307,6 +307,9 @@ export default function ContractPage() {
             })}
           </ul>
           {ct.status !== "締結済" && <p className="mt-2 text-xs text-muted">入金の記録は契約締結後にできます。</p>}
+          <LinkButton href={`/cases/${id}/billing`} className="mt-3 w-full">
+            請求書・領収書・追加工事へ
+          </LinkButton>
         </Card>
         <Card title="お客様">
           <div className="text-base font-semibold">{b.customer.name} 様</div>
@@ -325,7 +328,7 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
   const [estId, setEstId] = useState(ests.find((e) => e.status === "承認済" || e.status === "提出済")?.id ?? ests[0]?.id ?? "");
   const est = ests.find((e) => e.id === estId);
   const [planId, setPlanId] = useState("");
-  const [pattern, setPattern] = useState("2回（着手金30%）");
+  const [pattern, setPattern] = useState("標準（着手金ルール）");
   const [err, setErr] = useState<string | null>(null);
   const chosen = est?.plans.find((p) => p.id === planId) ?? est?.plans.find((p) => p.id === est.chosenPlanId) ?? est?.plans[0];
 

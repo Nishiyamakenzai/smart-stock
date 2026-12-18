@@ -495,7 +495,7 @@ export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRu
   const prop = ctx.properties.find((p) => p.id === cs?.propertyId);
   const cust = ctx.customers.find((c) => c.id === cs?.customerId);
   const salesDate = ct.endDate || ct.startDate || ct.contractDate;
-  const p = man(ct.subtotal);
+  const p = man(ct.subtotal + (ct.additions ?? []).reduce((n, a) => n + a.subtotal, 0));
 
   const v = newV();
   const orders = ctx.subOrders.filter((o) => o.caseId === ct.caseId && o.status !== "取消" && (!o.contractId || o.contractId === ct.id));
