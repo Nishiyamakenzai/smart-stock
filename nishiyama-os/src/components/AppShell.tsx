@@ -15,10 +15,12 @@ const NAV = [
   { href: "/", label: "ホーム", icon: "⌂" },
   { href: "/dashboard", label: "ダッシュボード", icon: "▥" },
   { href: "/mq", label: "経営管理", icon: "∑" },
+  { href: "/monthly", label: "月次レポート", icon: "▧" },
   { href: "/andon", label: "案件進捗", icon: "🏮" },
   { href: "/approvals", label: "承認まとめ", icon: "✓" },
   { href: "/follow", label: "追客ボード", icon: "☎" },
   { href: "/after", label: "アフター", icon: "♡" },
+  { href: "/daily", label: "声で日報", icon: "🎙" },
   { href: "/customers", label: "顧客管理", icon: "◉" },
   { href: "/surveys", label: "現地調査", icon: "✎" },
   { href: "/reports", label: "診断報告書", icon: "▤" },
@@ -117,7 +119,7 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="mt-0.5 text-sm font-semibold">{state?.company.brandName ?? "プロタイムズ富士吉田店"}</div>
         </div>
         <nav className="flex-1 space-y-0.5 px-3">
-          {NAV.filter((n) => n.href !== "/mq" || can(state?.users.find((u) => u.id === state.currentUserId)?.role, "mq.view")).map((n) => (
+          {NAV.filter((n) => (n.href !== "/mq" && n.href !== "/monthly") || can(state?.users.find((u) => u.id === state.currentUserId)?.role, "mq.view")).map((n) => (
             <Link
               key={n.href}
               href={n.href}

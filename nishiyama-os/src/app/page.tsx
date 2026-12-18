@@ -19,7 +19,7 @@ const MENUS = [
   { n: 3, label: "見積・積算", desc: "自然言語から複数プラン", href: "/estimates", icon: "¥", ready: true },
   { n: 4, label: "追客・契約", desc: "連絡記録・LINE文面・契約・入金", href: "/follow", icon: "✍", ready: true },
   { n: 5, label: "案件進捗", desc: "工程が自動で進むANDON方式", href: "/andon", icon: "🏮", ready: true },
-  { n: 6, label: "施工写真", desc: "工程ごとの写真台帳", href: "/future/photos", icon: "◫", ready: false },
+  { n: 6, label: "声で日報", desc: "話すだけで工程・案件進捗が進む", href: "/daily", icon: "🎙", ready: true },
   { n: 7, label: "承認まとめ", desc: "見積・報告書・契約・発注をまとめて承認", href: "/approvals", icon: "✓", ready: true },
   { n: 8, label: "アフター・在庫", desc: "点検・口コミのお知らせ／在庫", href: "/after", icon: "♡", ready: true },
   { n: 9, label: "社長ダッシュボード", desc: "今月の数字・成約率・反響媒体", href: "/dashboard", icon: "▥", ready: true },
