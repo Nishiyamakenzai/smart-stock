@@ -23,13 +23,15 @@ interface MainSaved {
   expiresAt?: string;
 }
 interface AndonSaved {
+  /** ANDON のアドレス（スマートストック・COATEX とは別のアプリ）。古い保存には無い＝①と同じアドレス */
+  url?: string;
   token: string;
   expiresAt?: string;
   connectedAt: string;
   connectedBy: string;
 }
 
-const Conn = z.object({ url: z.string().max(300), token: z.string().max(4000), andonToken: z.string().max(4000).optional() }).optional();
+const Conn = z.object({ url: z.string().max(300), token: z.string().max(4000), andonToken: z.string().max(4000).optional(), andonUrl: z.string().max(300).optional() }).optional();
 const num = z.number().finite();
 const InvOpZ = z.discriminatedUnion("op", [
   z.object({ op: z.literal("move"), txId: z.string().min(1).max(100), itemId: z.string().min(1).max(200), type: z.enum(["in", "out"]), amount: num.min(0).max(100000), reason: z.string().max(300), date: z.string().max(20) }),
@@ -66,7 +68,7 @@ const AndonOpZ = z.discriminatedUnion("op", [
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("status"), conn: Conn }),
-  z.object({ action: z.literal("andonConnect"), id: z.string().min(1).max(200), pw: z.string().min(1).max(500), conn: Conn }),
+  z.object({ action: z.literal("andonConnect"), url: z.string().trim().min(1).max(300), id: z.string().min(1).max(200), pw: z.string().min(1).max(500), conn: Conn }),
   z.object({ action: z.literal("andonDisconnect") }),
   z.object({ action: z.literal("inv.apply"), ops: z.array(InvOpZ).min(1).max(200), conn: Conn }),
   z.object({ action: z.literal("mq.get"), conn: Conn }),
@@ -80,8 +82,9 @@ async function connOf(b: BodyT, m: Member | null) {
   const conn = "conn" in b ? b.conn : undefined;
   const main: MainSaved | null = m ? await getSecret<MainSaved>(m.store_id, "smartstock") : conn ? { url: conn.url, token: conn.token } : null;
   if (!main) throw new HttpError(409, "スマートストック・COATEXとまだつながっていません（管理者が「連携」画面でつなぎます）");
-  const andon: AndonSaved | null = m ? await getSecret<AndonSaved>(m.store_id, "andon") : conn?.andonToken ? { token: conn.andonToken, connectedAt: "", connectedBy: "この端末" } : null;
-  return { base: coatexBase(main.url), main, andon };
+  const andon: AndonSaved | null = m ? await getSecret<AndonSaved>(m.store_id, "andon") : conn?.andonToken ? { url: conn.andonUrl, token: conn.andonToken, connectedAt: "", connectedBy: "この端末" } : null;
+  const base = coatexBase(main.url);
+  return { base, main, andon, andonBase: andon?.url ? coatexBase(andon.url) : base };
 }
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -104,22 +107,23 @@ export async function POST(req: Request) {
       return Response.json({ ok: true });
     }
 
-    const { base, main, andon } = await connOf(b, m);
+    const { base, main, andon, andonBase } = await connOf(b, m);
     const mainCookie = `mq-token=${main.token}`;
     const andonCookie = andon ? `project-token=${andon.token}` : "";
 
     if (b.action === "status") {
-      return Response.json({ main: { connected: true, url: base.origin, expiresAt: main.expiresAt ?? tokenExpiry(main.token) }, andon: andon ? { connected: true, expiresAt: andon.expiresAt ?? tokenExpiry(andon.token), connectedAt: andon.connectedAt, connectedBy: andon.connectedBy } : { connected: false } }, noStore);
+      return Response.json({ main: { connected: true, url: base.origin, expiresAt: main.expiresAt ?? tokenExpiry(main.token) }, andon: andon ? { connected: true, url: andonBase.origin, expiresAt: andon.expiresAt ?? tokenExpiry(andon.token), connectedAt: andon.connectedAt, connectedBy: andon.connectedBy } : { connected: false } }, noStore);
     }
 
     if (b.action === "andonConnect") {
       if (!admin) throw new HttpError(403, "連携の設定は管理者のみできます");
-      const token = await andonLogin(base, b.id, b.pw);
-      const projects = await coatexGetWithCookie(base, "/api/projects", `project-token=${token}`);
-      if (!Array.isArray(projects)) throw new HttpError(502, "ANDONの案件として読めませんでした");
-      const saved: AndonSaved = { token, expiresAt: tokenExpiry(token), connectedAt: new Date().toISOString(), connectedBy: m?.name ?? "この端末" };
+      const aBase = coatexBase(b.url);
+      const token = await andonLogin(aBase, b.id, b.pw);
+      const projects = await coatexGetWithCookie(aBase, "/api/projects", `project-token=${token}`);
+      if (!Array.isArray(projects)) throw new HttpError(502, "ANDONの案件として読めませんでした（ANDONのアドレスか確かめてください）");
+      const saved: AndonSaved = { url: aBase.origin, token, expiresAt: tokenExpiry(token), connectedAt: new Date().toISOString(), connectedBy: m?.name ?? "この端末" };
       if (m) await setSecret(m.store_id, "andon", saved);
-      return Response.json({ andon: { connected: true, expiresAt: saved.expiresAt, connectedAt: saved.connectedAt, connectedBy: saved.connectedBy }, token: m ? undefined : token, count: projects.length }, noStore);
+      return Response.json({ andon: { connected: true, url: saved.url, expiresAt: saved.expiresAt, connectedAt: saved.connectedAt, connectedBy: saved.connectedBy }, token: m ? undefined : token, count: projects.length }, noStore);
     }
 
     if (b.action === "inv.apply") {
@@ -156,18 +160,18 @@ export async function POST(req: Request) {
     // ── ANDON ──
     if (!andon) throw new HttpError(409, "ANDONとまだつながっていません（管理者が「連携」画面でつなぎます）");
     const getProjects = async () => {
-      const x = await coatexGetWithCookie(base, "/api/projects", andonCookie);
+      const x = await coatexGetWithCookie(andonBase, "/api/projects", andonCookie);
       if (!Array.isArray(x)) throw new HttpError(502, "ANDONの案件として読めませんでした");
       return x as Record<string, unknown>[];
     };
     if (b.action === "andon.get") {
-      const [projects, sources, lostReasons] = await Promise.all([getProjects(), coatexGetWithCookie(base, "/api/project-sources", andonCookie).catch(() => []), coatexGetWithCookie(base, "/api/project-lost-reasons", andonCookie).catch(() => [])]);
+      const [projects, sources, lostReasons] = await Promise.all([getProjects(), coatexGetWithCookie(andonBase, "/api/project-sources", andonCookie).catch(() => []), coatexGetWithCookie(andonBase, "/api/project-lost-reasons", andonCookie).catch(() => [])]);
       return Response.json({ projects, sources, lostReasons, fetchedAt: new Date().toISOString() }, noStore);
     }
 
     // andon.apply
     const needNames = b.ops.some((o) => (o.op === "create" || o.op === "patch") && (o.fields.source != null || o.fields.lost_reason != null));
-    const [sources, reasons] = needNames ? await Promise.all([coatexGetWithCookie(base, "/api/project-sources", andonCookie).then(named).catch(() => new Map()), coatexGetWithCookie(base, "/api/project-lost-reasons", andonCookie).then(named).catch(() => new Map())]) : [new Map<string, string>(), new Map<string, string>()];
+    const [sources, reasons] = needNames ? await Promise.all([coatexGetWithCookie(andonBase, "/api/project-sources", andonCookie).then(named).catch(() => new Map()), coatexGetWithCookie(andonBase, "/api/project-lost-reasons", andonCookie).then(named).catch(() => new Map())]) : [new Map<string, string>(), new Map<string, string>()];
     const body = (f: z.infer<typeof AndonFields>) => {
       const { source, lost_reason, ...rest } = f;
       const out: Record<string, unknown> = { ...rest };
@@ -190,22 +194,22 @@ export async function POST(req: Request) {
             continue;
           }
           const { status, won_at, contract_amount, lost_at, lost_reason_detail, ...basic } = body(o.fields);
-          const created = (await coatexSend(base, "/api/projects", "POST", andonCookie, basic)) as Record<string, unknown>;
+          const created = (await coatexSend(andonBase, "/api/projects", "POST", andonCookie, basic)) as Record<string, unknown>;
           const id = String(created?.id ?? "");
           if (!id) throw new HttpError(502, "作った案件のIDが返ってきませんでした");
           const extra = Object.fromEntries(Object.entries({ status, won_at, contract_amount, lost_at, lost_reason_detail }).filter(([, v]) => v !== undefined && v !== null && v !== "進行中"));
-          if (Object.keys(extra).length) await coatexSend(base, `/api/projects/${id}`, "PATCH", andonCookie, extra);
+          if (Object.keys(extra).length) await coatexSend(andonBase, `/api/projects/${id}`, "PATCH", andonCookie, extra);
           results.push({ op: o.op, key: o.nosId, ok: true, id });
         } else if (o.op === "patch") {
           const f = body(o.fields);
-          if (Object.keys(f).length) await coatexSend(base, `/api/projects/${o.id}`, "PATCH", andonCookie, f);
+          if (Object.keys(f).length) await coatexSend(andonBase, `/api/projects/${o.id}`, "PATCH", andonCookie, f);
           results.push({ op: o.op, key: o.id, ok: true, id: o.id });
         } else if (o.op === "proc") {
           const { op: _o, id, processId, ...rest } = o;
-          await coatexSend(base, `/api/projects/${id}/processes/${processId}`, "PATCH", andonCookie, rest);
+          await coatexSend(andonBase, `/api/projects/${id}/processes/${processId}`, "PATCH", andonCookie, rest);
           results.push({ op: o.op, key: processId, ok: true, id });
         } else {
-          await coatexSend(base, `/api/projects/${o.id}`, "DELETE", andonCookie);
+          await coatexSend(andonBase, `/api/projects/${o.id}`, "DELETE", andonCookie);
           results.push({ op: o.op, key: o.id, ok: true, id: o.id });
         }
       } catch (e) {

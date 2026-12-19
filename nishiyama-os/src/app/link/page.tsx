@@ -182,6 +182,7 @@ export default function LinkPage() {
 function AndonConnect({ admin, disabled }: { admin: boolean; disabled: boolean }) {
   const st = useLinkStatus();
   const [open, setOpen] = useState(false);
+  const [url, setUrl] = useState("");
   const [id, setId] = useState("");
   const [pw, setPw] = useState("");
   const [busy, setBusy] = useState(false);
@@ -192,7 +193,7 @@ function AndonConnect({ admin, disabled }: { admin: boolean; disabled: boolean }
     setBusy(true);
     setErr("");
     try {
-      const n = await connectAndon(id, pw);
+      const n = await connectAndon(url || a?.url || "", id, pw);
       setMsg(`つながりました（ANDONの案件 ${n}件）`);
       setPw("");
       setOpen(false);
@@ -206,6 +207,7 @@ function AndonConnect({ admin, disabled }: { admin: boolean; disabled: boolean }
     <Card>
       <div className="flex flex-wrap items-center gap-2">
         {a?.connected ? <Badge tone="ok">● つながっています</Badge> : <Badge tone="neutral">未接続</Badge>}
+        {a?.connected && a.url && <span className="text-xs text-muted">{a.url}</span>}
         {a?.expiresAt && <span className="text-xs text-muted">ログインの有効期限 {jpDate(a.expiresAt)}</span>}
         {msg && <span className="text-sm text-ok">{msg}</span>}
         {admin && (
@@ -221,11 +223,14 @@ function AndonConnect({ admin, disabled }: { admin: boolean; disabled: boolean }
           </div>
         )}
       </div>
-      {disabled && <p className="mt-1 text-xs text-muted">先に①でつないでください（ANDONは同じアドレスを使います）。</p>}
+      {disabled && <p className="mt-1 text-xs text-muted">先に①でつないでください。</p>}
       {open && (
         <div className="mt-3 rounded-xl border border-line p-3">
-          <p className="mb-2 text-sm text-muted">ANDON（案件進捗）のログインに使う ID・パスワードを入れてください。パスワードは保存しません。</p>
-          <div className="grid gap-2 sm:grid-cols-2">
+          <p className="mb-2 text-sm text-muted">ANDON（案件進捗）のアドレスと、ログインに使う ID・パスワードを入れてください。ANDONは①（スマートストック・COATEX）とは別のアプリなので、アドレスも別です。パスワードは保存しません。</p>
+          <Field label="ANDONのアドレス" hint="ANDONをブラウザで開いたときのアドレス（https://〜）">
+            <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={a?.url || "https://〜.vercel.app"} inputMode="url" autoComplete="url" />
+          </Field>
+          <div className="mt-2 grid gap-2 sm:grid-cols-2">
             <Field label="ID">
               <Input value={id} onChange={(e) => setId(e.target.value)} autoComplete="username" />
             </Field>
@@ -234,7 +239,7 @@ function AndonConnect({ admin, disabled }: { admin: boolean; disabled: boolean }
             </Field>
           </div>
           {err && <p className="mt-2 text-sm text-danger">{err}</p>}
-          <Button className="mt-3" variant="primary" disabled={!id || !pw || busy} onClick={go}>
+          <Button className="mt-3" variant="primary" disabled={!(url || a?.url) || !id || !pw || busy} onClick={go}>
             {busy ? "つないでいます…" : "つなぐ"}
           </Button>
         </div>

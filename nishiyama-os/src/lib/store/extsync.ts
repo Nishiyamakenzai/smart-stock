@@ -35,7 +35,7 @@ export interface Notice {
 }
 export interface LinkStatus {
   main: { connected: boolean; url?: string; expiresAt?: string } | null;
-  andon: { connected: boolean; expiresAt?: string; connectedAt?: string; connectedBy?: string } | null;
+  andon: { connected: boolean; url?: string; expiresAt?: string; connectedAt?: string; connectedBy?: string } | null;
   running: boolean;
   lastRun?: string;
   error: string;
@@ -97,8 +97,8 @@ export function clearNotices() {
 /** サーバーの連携の入口へ送る（端末だけのモードでは接続情報を一緒に送る） */
 export async function linkPost<T = Obj>(body: Obj): Promise<T> {
   const main = localConn();
-  const andon = isCloud() ? null : read<{ token: string }>(ANDON_LOCAL);
-  const conn = main ? { url: main.url, token: main.token, andonToken: andon?.token } : undefined;
+  const andon = isCloud() ? null : read<{ token: string; url?: string }>(ANDON_LOCAL);
+  const conn = main ? { url: main.url, token: main.token, andonToken: andon?.token, andonUrl: andon?.url } : undefined;
   const r = await fetch("/api/link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, ...(conn ? { conn } : {}) }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error ?? `連携に失敗しました（${r.status}）`), { status: r.status });
@@ -116,9 +116,9 @@ export async function loadLinkStatus() {
   }
 }
 
-export async function connectAndon(id: string, pw: string) {
-  const j = await linkPost<{ andon: LinkStatus["andon"]; token?: string; count: number }>({ action: "andonConnect", id, pw });
-  if (j.token) write(ANDON_LOCAL, { token: j.token });
+export async function connectAndon(url: string, id: string, pw: string) {
+  const j = await linkPost<{ andon: LinkStatus["andon"]; token?: string; count: number }>({ action: "andonConnect", url, id, pw });
+  if (j.token) write(ANDON_LOCAL, { token: j.token, url: j.andon?.url ?? url });
   set({ andon: j.andon });
   return j.count;
 }
