@@ -25,6 +25,8 @@ import {
   type PromoPlan,
 } from "../domain/mq";
 import { nowIso, uid } from "../util/id";
+import { planWorkTypes } from "../domain/worktype";
+import type { WorkType } from "../domain/mq";
 
 export function canMq() {
   return can(currentUser().role, "mq.view");
@@ -127,7 +129,76 @@ export function syncMqFromContracts(): { added: number; updated: number; removed
       r.added || r.removed ? { action: "経営管理に契約を自動計上", entity: "mqProject", detail: `追加${r.added}・更新${r.updated}・除外${r.removed}` } : undefined,
     );
   }
+  autoClassifyMq();
   return r;
+}
+
+/**
+ * 工事種別を自動で振り分ける（さかのぼって全案件）。
+ * 案件画面で選んだ種別・見積の工事項目・ANDONの工事内容・案件名から判別し、手で選んだものは変えない。
+ */
+export function autoClassifyMq(): number {
+  const s = getState();
+  const changes = planWorkTypes(s.mqProjects, { cases: s.cases, customers: s.customers, estimates: s.estimates, contracts: s.contracts, andonTracks: s.andonTracks ?? [] });
+  if (!changes.length) return 0;
+  const by = new Map(changes.map((c) => [c.id, c]));
+  const t = nowIso();
+  update(
+    (d) => {
+      for (const p of d.mqProjects) {
+        const c = by.get(p.id);
+        if (!c) continue;
+        p.workType = c.workType;
+        p.workTypeFrom = c.from;
+        p.updatedAt = t;
+      }
+    },
+    { action: "工事種別を自動で振り分け", entity: "mqProject", detail: `${changes.length}件` },
+  );
+  return changes.length;
+}
+
+/** 工事種別を手で選ぶ（自動の振り分けで上書きしない）。空なら「未分類」に固定 */
+export function setMqWorkType(id: string, workType: WorkType | undefined) {
+  update(
+    (d) => {
+      const p = d.mqProjects.find((x) => x.id === id);
+      if (!p) return;
+      p.workType = workType;
+      delete p.workTypeFrom;
+      p.manual = { ...(p.manual ?? {}), workType: true };
+      p.updatedAt = nowIso();
+    },
+    { action: "工事種別を変更", entity: "mqProject", entityId: id, detail: workType ?? "未分類" },
+  );
+}
+
+/** 案件画面で工事種別を選ぶ（空＝自動）。経営管理の案件にもすぐ反映する */
+export function setCaseWorkType(caseId: string, workType: string | undefined) {
+  update(
+    (d) => {
+      const c = d.cases.find((x) => x.id === caseId);
+      if (!c) return;
+      if (workType) c.workType = workType;
+      else delete c.workType;
+      c.updatedAt = nowIso();
+    },
+    { action: "案件の工事種別を変更", entity: "case", entityId: caseId, detail: workType ?? "自動" },
+  );
+  syncMqFromContracts();
+}
+
+/** 手で選んだ工事種別をやめて、自動の振り分けに戻す */
+export function resetMqWorkType(id: string) {
+  update((d) => {
+    const p = d.mqProjects.find((x) => x.id === id);
+    if (!p?.manual?.workType) return;
+    const { workType: _w, ...rest } = p.manual;
+    void _w;
+    p.manual = rest;
+    p.updatedAt = nowIso();
+  });
+  autoClassifyMq();
 }
 
 export function addMqProject(fy: number, month: number): string {
@@ -149,7 +220,14 @@ export function createMqProjects(drafts: MqDraft[]): string[] {
 export function saveMqProject(id: string, patch: Parameters<typeof editProject>[1]) {
   update((d) => {
     const i = d.mqProjects.findIndex((x) => x.id === id);
-    if (i >= 0) d.mqProjects[i] = editProject(d.mqProjects[i], patch, nowIso());
+    if (i < 0) return;
+    const next = editProject(d.mqProjects[i], patch, nowIso());
+    if ("workType" in patch) {
+      // 手で選んだ種別は自動の振り分けで変えない
+      next.manual = { ...(next.manual ?? {}), workType: true };
+      delete next.workTypeFrom;
+    }
+    d.mqProjects[i] = next;
   });
 }
 

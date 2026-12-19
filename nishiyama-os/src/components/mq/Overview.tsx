@@ -2,6 +2,9 @@
 import { areaName, demandOf, fmt1, hintsOverall, MS, shareStats, totalV, WORK_TYPES, YAMANASHI, type Computed, type MqBook, type MqProject } from "@/lib/domain/mq";
 import { BreakEvenChart, FmGauge, MonthlyChart } from "./charts";
 import { Bar, Hints, Man, Section, SERIES } from "./common";
+import { useState } from "react";
+import { autoClassifyMq, resetMqWorkType, setMqWorkType } from "@/lib/store/actions-mq";
+import type { WorkType } from "@/lib/domain/mq";
 
 export function workTypeStats(projects: MqProject[]) {
   const m = new Map<string, { q: number; pq: number; mq: number }>();
@@ -127,25 +130,7 @@ export function Overview({ c, book, projects, allProjects, elapsed, onPickMonth,
         </div>
       </Section>
 
-      <Section title="工事種別">
-        {wt.length === 0 ? (
-          <p className="text-sm text-muted">案件がありません</p>
-        ) : (
-          <ul className="space-y-2.5">
-            {wt.map(([k, s]) => (
-              <li key={k}>
-                <div className="mb-1 flex justify-between text-sm">
-                  <span>{k}</span>
-                  <span className="num text-muted">
-                    {s.q}件 ・ {fmt1(s.pq)}万 ・ 粗利率 {s.pq > 0 ? ((s.mq / s.pq) * 100).toFixed(1) : "0.0"}%
-                  </span>
-                </div>
-                <Bar value={s.pq} max={c.totalPQ} color={SERIES.pq} />
-              </li>
-            ))}
-          </ul>
-        )}
-      </Section>
+      <WorkTypeSection projects={projects} totalPQ={c.totalPQ} />
 
       <Section title="エリア別シェア（今期の見込み）" action={<button className="text-sm text-accent" onClick={() => onGo("share")}>すべての市町村</button>}>
         <ul className="space-y-2">
@@ -193,5 +178,90 @@ export function Overview({ c, book, projects, allProjects, elapsed, onPickMonth,
         </ul>
       </Section>
     </div>
+  );
+}
+
+/** 工事種別ごとの件数・売上・粗利率。行を押すと案件が開き、その場で種別を選び直せる */
+function WorkTypeSection({ projects, totalPQ }: { projects: MqProject[]; totalPQ: number }) {
+  const wt = workTypeStats(projects);
+  const unc = projects.filter((p) => !p.workType);
+  const [open, setOpen] = useState<string | null>(null);
+  const [msg, setMsg] = useState("");
+  return (
+    <Section
+      title="工事種別"
+      action={
+        <button
+          className="text-sm text-accent"
+          onClick={() => {
+            const n = autoClassifyMq();
+            setMsg(n ? `${n}件を振り分けました` : "変わったものはありませんでした");
+          }}
+        >
+          自動で振り分け直す
+        </button>
+      }
+    >
+      {msg && <p className="mb-2 text-xs text-ok">{msg}</p>}
+      {unc.length > 0 && (
+        <p className="mb-2 text-xs text-muted">
+          未分類 {unc.length}件：案件名・見積・ANDONの工事内容から判別できなかったものです。行を押して種別を選んでください（選んだものは自動で変えません）。
+        </p>
+      )}
+      {wt.length === 0 ? (
+        <p className="text-sm text-muted">案件がありません</p>
+      ) : (
+        <ul className="space-y-1">
+          {wt.map(([k, st]) => (
+            <li key={k}>
+              <button className="block w-full rounded-lg px-1 py-1 text-left hover:bg-surface-2" onClick={() => setOpen(open === k ? null : k)} aria-expanded={open === k}>
+                <div className="mb-1 flex justify-between gap-2 text-sm">
+                  <span className={k === "未分類" ? "text-warn" : undefined}>
+                    {open === k ? "▾" : "▸"} {k}
+                  </span>
+                  <span className="num text-muted">
+                    {st.q}件 ・ {fmt1(st.pq)}万 ・ 粗利率 {st.pq > 0 ? ((st.mq / st.pq) * 100).toFixed(1) : "0.0"}%
+                  </span>
+                </div>
+                <Bar value={st.pq} max={totalPQ} color={SERIES.pq} />
+              </button>
+              {open === k && (
+                <ul className="mt-1 mb-2 divide-y divide-line rounded-lg border border-line">
+                  {projects
+                    .filter((p) => (p.workType ?? "未分類") === k)
+                    .sort((a, b) => b.p - a.p)
+                    .map((p) => (
+                      <li key={p.id} className="flex flex-wrap items-center gap-2 px-2 py-1.5 text-sm">
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{p.name}</span>
+                          <span className="block text-xs text-muted">
+                            {fmt1(p.p)}万{p.manual?.workType ? "・手で選択" : p.workTypeFrom ? `・${p.workTypeFrom}から` : ""}
+                          </span>
+                        </span>
+                        <select
+                          className="h-8 rounded-md border border-line bg-surface px-1 text-sm"
+                          value={p.workType ?? ""}
+                          aria-label={`${p.name}の工事種別`}
+                          onChange={(e) => setMqWorkType(p.id, (e.target.value || undefined) as WorkType | undefined)}
+                        >
+                          <option value="">未分類</option>
+                          {WORK_TYPES.map((w) => (
+                            <option key={w}>{w}</option>
+                          ))}
+                        </select>
+                        {p.manual?.workType && !p.contractId && (
+                          <button className="text-xs text-accent" onClick={() => resetMqWorkType(p.id)}>
+                            自動に戻す
+                          </button>
+                        )}
+                      </li>
+                    ))}
+                </ul>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
+    </Section>
   );
 }

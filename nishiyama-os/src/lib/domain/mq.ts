@@ -38,6 +38,7 @@ export const WORK_TYPES = [
   "外壁カバー工法",
   "屋根葺き替え",
   "防水工事",
+  "雨漏り修繕",
   "付帯・部分工事",
   "外構工事",
   "給湯器・電気設備",
@@ -49,7 +50,7 @@ export const WORK_TYPES = [
 export type WorkType = (typeof WORK_TYPES)[number];
 
 /** 変動ロイヤリティがかかる工事種別（塗装・屋根・外壁・カバー・防水など外装の工事） */
-export const ROYALTY_WORK_TYPES: ReadonlySet<string> = new Set<WorkType>(["外壁・屋根塗装", "外壁塗装", "屋根塗装", "屋根カバー工法", "外壁カバー工法", "屋根葺き替え", "防水工事", "付帯・部分工事"]);
+export const ROYALTY_WORK_TYPES: ReadonlySet<string> = new Set<WorkType>(["外壁・屋根塗装", "外壁塗装", "屋根塗装", "屋根カバー工法", "外壁カバー工法", "屋根葺き替え", "防水工事", "雨漏り修繕", "付帯・部分工事"]);
 
 /** 変動ロイヤリティ（万円）：外装の工事だけ、税抜売上 × 率 */
 export function royaltyOf(p: number, workType: string | undefined, ratePct: number): number {
@@ -76,6 +77,8 @@ export interface MqProject {
   /** 契約年月 "YYYY-MM" */
   contractDate?: string;
   workType?: WorkType;
+  /** 工事種別を自動で振り分けたときの根拠（例「ANDONの工事内容」）。手で選んだら消える */
+  workTypeFrom?: string;
   memo?: string;
   /** 自動連携元 */
   caseId?: string;
@@ -515,12 +518,13 @@ export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRu
   }
   for (const k of ["scaffold", "paint", "sub", "material"] as const) v[k] = man(v[k]);
   v.fee = r1((p * rules.feeRate) / 100);
-  const wt = workTypeOf(plan, est?.workType || cs?.title);
+  const picked = cs?.workType && (WORK_TYPES as readonly string[]).includes(cs.workType) ? (cs.workType as WorkType) : undefined;
+  const wt = picked ?? workTypeOf(plan, est?.workType || cs?.title);
   v.fixRoy = ROYALTY_WORK_TYPES.has(wt) ? r1(rules.fixRoy) : 0;
   v.varRoy = royaltyOf(p, wt, rules.varRoyRate);
 
   const status: MqStatus = cs?.status === "完工" ? "完了" : cs?.status === "施工中" ? "施工中" : "契約済";
-  const name = `${cust?.name ?? cs?.title ?? "お客様"}様邸 ${workTypeOf(plan, est?.workType || cs?.title)}`.replace("様様", "様");
+  const name = `${cust?.name ?? cs?.title ?? "お客様"}様邸 ${wt}`.replace("様様", "様");
   return {
     fy: fyOf(salesDate),
     name,
@@ -530,7 +534,7 @@ export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRu
     status,
     area: areaFromAddress(prop?.address),
     contractDate: ct.contractDate.slice(0, 7),
-    workType: workTypeOf(plan, est?.workType || cs?.title),
+    workType: wt,
     caseId: ct.caseId,
     contractId: ct.id,
     provisional,

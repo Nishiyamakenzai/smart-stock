@@ -206,6 +206,8 @@ export interface Case {
   lostReason?: string;
   /** 登録した人 */
   createdBy?: ID;
+  /** 工事種別（手で選んだもの）。経営管理の種別の振り分けで一番に使う */
+  workType?: string;
   /** OneDrive（共有ドキュメント）でのこの案件のフォルダ（ライブラリの一番上からの場所） */
   driveFolder?: string;
   createdAt: ISODateTime;

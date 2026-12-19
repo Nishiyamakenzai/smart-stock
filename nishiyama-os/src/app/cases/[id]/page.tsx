@@ -5,6 +5,9 @@ import { StepGuide } from "@/components/cases/StepGuide";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle } from "@/lib/store/selectors";
 import { patchCase } from "@/lib/store/actions";
+import { setCaseWorkType } from "@/lib/store/actions-mq";
+import { WORK_TYPES } from "@/lib/domain/mq";
+import { inferCaseWorkType } from "@/lib/domain/worktype";
 import { CASE_STATUSES, type CaseStatus } from "@/lib/domain/types";
 import { Card, Field, Input, LinkButton, Select, Textarea } from "@/components/ui";
 import { BuildingInfoCard, QuantitiesCard } from "@/components/PropertyEditor";
@@ -44,6 +47,7 @@ export default function CaseOverview() {
   const s = useAppState()!;
   const b = useCaseBundle(id)!;
   const c = b.case;
+  const autoType = inferCaseWorkType(id, { cases: s.cases, customers: s.customers, estimates: s.estimates, contracts: s.contracts, andonTracks: s.andonTracks ?? [] });
   const partsDone = Object.values(b.survey?.parts ?? {}).filter((p) => p?.status === "調査済").length;
   const pending = b.findings.filter((f) => f.status === "候補").length;
 
@@ -81,6 +85,14 @@ export default function CaseOverview() {
                   <option key={u.id} value={u.id}>
                     {u.name}
                   </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="工事種別" hint="経営管理の種別別の集計に使います。空なら見積・ANDONの工事内容から自動">
+              <Select value={c.workType ?? ""} onChange={(e) => setCaseWorkType(id, e.target.value || undefined)}>
+                <option value="">自動（{autoType ?? "判別できず"}）</option>
+                {WORK_TYPES.map((w) => (
+                  <option key={w}>{w}</option>
                 ))}
               </Select>
             </Field>
