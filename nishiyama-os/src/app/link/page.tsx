@@ -7,7 +7,7 @@ import { useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useMe } from "@/lib/store/selectors";
 import { ConnectCard } from "@/components/stock/ConnectCard";
-import { applyAndonMatch, applyMqMatch, clearNotices, connectAndon, disconnectAndon, prepareAndonMatch, prepareMqMatch, runExtSync, stopLink, useLinkStatus, type AndonMatch, type MqMatch } from "@/lib/store/extsync";
+import { applyAndonMatch, applyMqMatch, clearNotices, connectAndon, connectCoatex, disconnectAndon, disconnectCoatex, prepareAndonMatch, prepareMqMatch, runExtSync, stopLink, useLinkStatus, type AndonMatch, type MqMatch } from "@/lib/store/extsync";
 import { useSmartStock } from "@/lib/store/smartstock";
 import { fyOf } from "@/lib/domain/mq";
 import { Badge, Button, Callout, Card, Field, Input, Modal, PageHeader, Select, cx } from "@/components/ui";
@@ -51,13 +51,16 @@ export default function LinkPage() {
         </div>
       )}
 
-      <h2 className="mt-2 mb-2 font-semibold">① スマートストック・COATEX にログイン（同じアプリ・同じID）</h2>
+      <h2 className="mt-2 mb-2 font-semibold">① スマートストック（在庫）にログイン</h2>
       <ConnectCard admin={admin} />
 
-      <h2 className="mt-6 mb-2 font-semibold">② ANDON（案件進捗）にログイン</h2>
-      <AndonConnect admin={admin} disabled={!mainOk} />
+      <h2 className="mt-6 mb-2 font-semibold">② COATEX（経営管理）にログイン</h2>
+      {mqOk ? <AppConnect kind="coatex" admin={admin} /> : <Card><p className="text-sm text-muted">社長・管理者だけが使えます。</p></Card>}
 
-      <h2 className="mt-6 mb-2 font-semibold">③ 何をつなぐか</h2>
+      <h2 className="mt-6 mb-2 font-semibold">③ ANDON（案件進捗）にログイン</h2>
+      <AppConnect kind="andon" admin={admin} />
+
+      <h2 className="mt-6 mb-2 font-semibold">④ 何をつなぐか</h2>
       <div className="grid gap-3 md:grid-cols-3">
         <Card title="在庫（スマートストック）">
           {mainOk ? <Badge tone="ok">● 連携中{ss.snap ? `（全${ss.snap.items.length}品目）` : ""}</Badge> : <Badge tone="neutral">未接続（①でログインすると全品目が自動でつながります）</Badge>}
@@ -65,6 +68,7 @@ export default function LinkPage() {
         </Card>
         <Card title="経営管理（COATEX）">
           {link?.mq?.on ? <Badge tone="ok">● 連携中（COATEXの今期＝{link.mq.fy}年11月期）</Badge> : <Badge tone="neutral">オフ</Badge>}
+          {!st.coatex?.connected && <p className="mt-2 text-xs text-warn">先に②でCOATEXにログインしてください。</p>}
           <p className="mt-2 text-sm text-muted">案件（売上・原価・状況）と、固定費・目標・B/S・前期実績・販促計画をつなぎます。</p>
           {!mqOk ? (
             <p className="mt-2 text-xs text-muted">社長・管理者だけが使えます。</p>
@@ -83,7 +87,7 @@ export default function LinkPage() {
                   </Field>
                 )}
                 <div className="flex flex-wrap gap-2">
-                  <Button size="sm" variant={link?.mq?.on ? "secondary" : "primary"} disabled={!mainOk || !!busy} onClick={() => run("mq", async () => setMq(await prepareMqMatch(link?.mq?.on ? link.mq.fy : fy)))}>
+                  <Button size="sm" variant={link?.mq?.on ? "secondary" : "primary"} disabled={!st.coatex?.connected || !!busy} onClick={() => run("mq", async () => setMq(await prepareMqMatch(link?.mq?.on ? link.mq.fy : fy)))}>
                     {busy === "mq" ? "読み込み中…" : link?.mq?.on ? "突き合わせをやり直す" : "突き合わせて連携を始める"}
                   </Button>
                   {link?.mq?.on && (
@@ -179,8 +183,14 @@ export default function LinkPage() {
   );
 }
 
-function AndonConnect({ admin, disabled }: { admin: boolean; disabled: boolean }) {
+const APPS = {
+  coatex: { name: "COATEX（経営管理）", hint: "COATEXをブラウザで開いたときのアドレス（https://〜）。スマートストックとは別のアドレスです", note: "COATEXのアドレスと、ログインに使う ID・パスワードを入れてください。つなぐ前に、そのアドレスにCOATEXの経営データがあるかを確かめます。パスワードは保存しません。", unit: "COATEXの案件" },
+  andon: { name: "ANDON", hint: "ANDONをブラウザで開いたときのアドレス（https://〜）", note: "ANDON（案件進捗）のアドレスと、ログインに使う ID・パスワードを入れてください。ANDONは①（スマートストック）とは別のアプリなので、アドレスも別です。パスワードは保存しません。", unit: "ANDONの案件" },
+} as const;
+
+function AppConnect({ kind, admin }: { kind: keyof typeof APPS; admin: boolean }) {
   const st = useLinkStatus();
+  const app = APPS[kind];
   const [open, setOpen] = useState(false);
   const [url, setUrl] = useState("");
   const [id, setId] = useState("");
@@ -188,13 +198,13 @@ function AndonConnect({ admin, disabled }: { admin: boolean; disabled: boolean }
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const [msg, setMsg] = useState("");
-  const a = st.andon;
+  const a = st[kind];
   const go = async () => {
     setBusy(true);
     setErr("");
     try {
-      const n = await connectAndon(url || a?.url || "", id, pw);
-      setMsg(`つながりました（ANDONの案件 ${n}件）`);
+      const n = await (kind === "coatex" ? connectCoatex : connectAndon)(url || a?.url || "", id, pw);
+      setMsg(`つながりました（${app.unit} ${n}件）`);
       setPw("");
       setOpen(false);
     } catch (e) {
@@ -212,22 +222,21 @@ function AndonConnect({ admin, disabled }: { admin: boolean; disabled: boolean }
         {msg && <span className="text-sm text-ok">{msg}</span>}
         {admin && (
           <div className="ml-auto flex gap-2">
-            <Button size="sm" variant={a?.connected ? "ghost" : "primary"} disabled={disabled} onClick={() => setOpen(!open)}>
-              {a?.connected ? "つなぎ直す" : "ANDONとつなぐ"}
+            <Button size="sm" variant={a?.connected ? "ghost" : "primary"} onClick={() => setOpen(!open)}>
+              {a?.connected ? "つなぎ直す" : `${app.name}とつなぐ`}
             </Button>
             {a?.connected && (
-              <Button size="sm" variant="ghost" className="text-danger" onClick={() => void disconnectAndon()}>
+              <Button size="sm" variant="ghost" className="text-danger" onClick={() => confirm(`${app.name}との接続を切りますか？（ほかの連携はそのままです）`) && void (kind === "coatex" ? disconnectCoatex : disconnectAndon)()}>
                 切る
               </Button>
             )}
           </div>
         )}
       </div>
-      {disabled && <p className="mt-1 text-xs text-muted">先に①でつないでください。</p>}
       {open && (
         <div className="mt-3 rounded-xl border border-line p-3">
-          <p className="mb-2 text-sm text-muted">ANDON（案件進捗）のアドレスと、ログインに使う ID・パスワードを入れてください。ANDONは①（スマートストック・COATEX）とは別のアプリなので、アドレスも別です。パスワードは保存しません。</p>
-          <Field label="ANDONのアドレス" hint="ANDONをブラウザで開いたときのアドレス（https://〜）">
+          <p className="mb-2 text-sm text-muted">{app.note}</p>
+          <Field label={`${app.name}のアドレス`} hint={app.hint}>
             <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder={a?.url || "https://〜.vercel.app"} inputMode="url" autoComplete="url" />
           </Field>
           <div className="mt-2 grid gap-2 sm:grid-cols-2">
@@ -240,7 +249,7 @@ function AndonConnect({ admin, disabled }: { admin: boolean; disabled: boolean }
           </div>
           {err && <p className="mt-2 text-sm text-danger">{err}</p>}
           <Button className="mt-3" variant="primary" disabled={!(url || a?.url) || !id || !pw || busy} onClick={go}>
-            {busy ? "つないでいます…" : "つなぐ"}
+            {busy ? "確かめています…" : "つなぐ"}
           </Button>
         </div>
       )}

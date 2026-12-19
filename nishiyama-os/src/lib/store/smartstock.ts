@@ -6,7 +6,7 @@
  * - こちらからの入庫・出庫・品目の追加/変更は lib/store/extsync.ts からスマートストックへ書き込む
  */
 import { useEffect, useSyncExternalStore } from "react";
-import { isCloud } from "./cloud";
+import { isCloud, sessionReady } from "./cloud";
 import type { SsSnapshot } from "../domain/stock";
 
 const SNAP_KEY = "nos-smartstock-snap";
@@ -88,6 +88,7 @@ export function refreshSmartStock(): Promise<void> {
   inflight ??= (async () => {
     set({ loading: true });
     try {
+      await sessionReady();
       const local = isCloud() ? null : read<{ url: string; token: string }>(LOCAL_KEY);
       if (!isCloud() && !local) {
         set({ status: { connected: false } });
@@ -110,6 +111,7 @@ export function refreshSmartStock(): Promise<void> {
 
 export async function loadSmartStockStatus() {
   boot();
+  await sessionReady();
   if (!isCloud()) {
     const local = read<{ url: string; token: string; expiresAt?: string }>(LOCAL_KEY);
     set({ status: local ? { connected: true, url: local.url, expiresAt: local.expiresAt, connectedBy: "この端末" } : { connected: false } });

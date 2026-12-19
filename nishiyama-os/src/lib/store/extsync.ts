@@ -10,7 +10,7 @@
  */
 import { useSyncExternalStore } from "react";
 import { getState, subscribeState, update as rawUpdate, type AppState } from "./state";
-import { isCloud } from "./cloud";
+import { isCloud, sessionReady } from "./cloud";
 import { advanceCaseTo } from "./actions-andon";
 import { bookOf, canMq } from "./actions-mq";
 import { localConn, onSnapshot, refreshSmartStock, saveSnapshot } from "./smartstock";
@@ -24,6 +24,7 @@ import { nowIso, todayIso, uid } from "../util/id";
 
 type Obj = Record<string, unknown>;
 const ANDON_LOCAL = "nos-andon-local";
+const COATEX_LOCAL = "nos-coatex-local";
 const PENDING_KEY = "nos-inv-pending";
 const NOTICE_KEY = "nos-link-notices";
 const INTERVAL = 60_000;
@@ -35,6 +36,7 @@ export interface Notice {
 }
 export interface LinkStatus {
   main: { connected: boolean; url?: string; expiresAt?: string } | null;
+  coatex?: { connected: boolean; url?: string; expiresAt?: string; connectedAt?: string; connectedBy?: string } | null;
   andon: { connected: boolean; url?: string; expiresAt?: string; connectedAt?: string; connectedBy?: string } | null;
   running: boolean;
   lastRun?: string;
@@ -96,9 +98,11 @@ export function clearNotices() {
 
 /** サーバーの連携の入口へ送る（端末だけのモードでは接続情報を一緒に送る） */
 export async function linkPost<T = Obj>(body: Obj): Promise<T> {
+  await sessionReady();
   const main = localConn();
   const andon = isCloud() ? null : read<{ token: string; url?: string }>(ANDON_LOCAL);
-  const conn = main ? { url: main.url, token: main.token, andonToken: andon?.token, andonUrl: andon?.url } : undefined;
+  const coatex = isCloud() ? null : read<{ token: string; url: string }>(COATEX_LOCAL);
+  const conn = main || andon || coatex ? { url: main?.url ?? "", token: main?.token ?? "", andonToken: andon?.token, andonUrl: andon?.url, coatexUrl: coatex?.url, coatexToken: coatex?.token } : undefined;
   const r = await fetch("/api/link", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...body, ...(conn ? { conn } : {}) }) });
   const j = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(j.error ?? `連携に失敗しました（${r.status}）`), { status: r.status });
@@ -108,8 +112,8 @@ export async function linkPost<T = Obj>(body: Obj): Promise<T> {
 export async function loadLinkStatus() {
   boot();
   try {
-    const j = await linkPost<{ main: LinkStatus["main"]; andon: LinkStatus["andon"] }>({ action: "status" });
-    set({ main: j.main, andon: j.andon, error: "" });
+    const j = await linkPost<{ main: LinkStatus["main"]; coatex: LinkStatus["coatex"]; andon: LinkStatus["andon"] }>({ action: "status" });
+    set({ main: j.main, coatex: j.coatex, andon: j.andon, error: "" });
   } catch (e) {
     if ((e as { status?: number }).status === 409) set({ main: { connected: false }, andon: { connected: false } });
     else set({ error: e instanceof Error ? e.message : String(e) });
@@ -121,6 +125,17 @@ export async function connectAndon(url: string, id: string, pw: string) {
   if (j.token) write(ANDON_LOCAL, { token: j.token, url: j.andon?.url ?? url });
   set({ andon: j.andon });
   return j.count;
+}
+export async function connectCoatex(url: string, id: string, pw: string) {
+  const j = await linkPost<{ coatex: LinkStatus["coatex"]; token?: string; count: number }>({ action: "coatexConnect", url, id, pw });
+  if (j.token) write(COATEX_LOCAL, { token: j.token, url: j.coatex?.url ?? url });
+  set({ coatex: j.coatex });
+  return j.count;
+}
+export async function disconnectCoatex() {
+  await linkPost({ action: "coatexDisconnect" }).catch(() => {});
+  write(COATEX_LOCAL, null);
+  set({ coatex: { connected: false } });
 }
 export async function disconnectAndon() {
   await linkPost({ action: "andonDisconnect" }).catch(() => {});

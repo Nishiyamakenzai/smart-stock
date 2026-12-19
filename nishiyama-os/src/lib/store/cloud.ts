@@ -40,6 +40,18 @@ export function useSession(): Session {
     () => session,
   );
 }
+/** ログインの確認（クラウドか端末だけか）が終わるのを待つ。確認前に「端末だけ」と決めつけないため */
+export function sessionReady(): Promise<void> {
+  if (session.mode !== "loading") return Promise.resolve();
+  return new Promise((res) => {
+    const l = () => {
+      if (session.mode === "loading") return;
+      sessionListeners.delete(l);
+      res();
+    };
+    sessionListeners.add(l);
+  });
+}
 export function isCloud() {
   return session.mode === "cloud";
 }

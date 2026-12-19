@@ -10,7 +10,7 @@
 import { z } from "zod";
 import { cloudEnabled, getSecret, setSecret } from "@/lib/server/db";
 import { assertSameOrigin, HttpError, httpError, requireMember, type Member } from "@/lib/server/auth";
-import { andonLogin, coatexBase, coatexGetJson, coatexGetWithCookie, coatexSend, tokenExpiry } from "@/lib/server/coatex-client";
+import { andonLogin, coatexBase, coatexGetJson, coatexGetWithCookie, coatexLogin, coatexSend, tokenExpiry } from "@/lib/server/coatex-client";
 import { applyInvOps, applyMqOps, mergeDeep, type InvOp, type MqOp } from "@/lib/domain/ext-apply";
 import { can } from "@/lib/domain/permissions";
 
@@ -22,6 +22,14 @@ interface MainSaved {
   token: string;
   expiresAt?: string;
 }
+/** COATEX（経営管理）。スマートストックとは別のアプリ（別のアドレス・ID）。古い保存には無い＝①と同じアプリ */
+interface CoatexSaved {
+  url: string;
+  token: string;
+  expiresAt?: string;
+  connectedAt: string;
+  connectedBy: string;
+}
 interface AndonSaved {
   /** ANDON のアドレス（スマートストック・COATEX とは別のアプリ）。古い保存には無い＝①と同じアドレス */
   url?: string;
@@ -31,7 +39,7 @@ interface AndonSaved {
   connectedBy: string;
 }
 
-const Conn = z.object({ url: z.string().max(300), token: z.string().max(4000), andonToken: z.string().max(4000).optional(), andonUrl: z.string().max(300).optional() }).optional();
+const Conn = z.object({ url: z.string().max(300), token: z.string().max(4000), andonToken: z.string().max(4000).optional(), andonUrl: z.string().max(300).optional(), coatexUrl: z.string().max(300).optional(), coatexToken: z.string().max(4000).optional() }).optional();
 const num = z.number().finite();
 const InvOpZ = z.discriminatedUnion("op", [
   z.object({ op: z.literal("move"), txId: z.string().min(1).max(100), itemId: z.string().min(1).max(200), type: z.enum(["in", "out"]), amount: num.min(0).max(100000), reason: z.string().max(300), date: z.string().max(20) }),
@@ -70,6 +78,8 @@ const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("status"), conn: Conn }),
   z.object({ action: z.literal("andonConnect"), url: z.string().trim().min(1).max(300), id: z.string().min(1).max(200), pw: z.string().min(1).max(500), conn: Conn }),
   z.object({ action: z.literal("andonDisconnect") }),
+  z.object({ action: z.literal("coatexConnect"), url: z.string().trim().min(1).max(300), id: z.string().min(1).max(200), pw: z.string().min(1).max(500), conn: Conn }),
+  z.object({ action: z.literal("coatexDisconnect") }),
   z.object({ action: z.literal("inv.apply"), ops: z.array(InvOpZ).min(1).max(200), conn: Conn }),
   z.object({ action: z.literal("mq.get"), conn: Conn }),
   z.object({ action: z.literal("mq.apply"), ops: z.array(MqOpZ).max(500), keys: z.record(z.enum(MQ_KEYS), z.unknown()).optional(), conn: Conn }),
@@ -80,11 +90,18 @@ type BodyT = z.infer<typeof Body>;
 
 async function connOf(b: BodyT, m: Member | null) {
   const conn = "conn" in b ? b.conn : undefined;
-  const main: MainSaved | null = m ? await getSecret<MainSaved>(m.store_id, "smartstock") : conn ? { url: conn.url, token: conn.token } : null;
-  if (!main) throw new HttpError(409, "スマートストック・COATEXとまだつながっていません（管理者が「連携」画面でつなぎます）");
+  const main: MainSaved | null = m ? await getSecret<MainSaved>(m.store_id, "smartstock") : conn?.url && conn.token ? { url: conn.url, token: conn.token } : null;
   const andon: AndonSaved | null = m ? await getSecret<AndonSaved>(m.store_id, "andon") : conn?.andonToken ? { url: conn.andonUrl, token: conn.andonToken, connectedAt: "", connectedBy: "この端末" } : null;
-  const base = coatexBase(main.url);
-  return { base, main, andon, andonBase: andon?.url ? coatexBase(andon.url) : base };
+  const coatex: CoatexSaved | null = m ? await getSecret<CoatexSaved>(m.store_id, "coatex") : conn?.coatexUrl && conn.coatexToken ? { url: conn.coatexUrl, token: conn.coatexToken, connectedAt: "", connectedBy: "この端末" } : null;
+  const base = main ? coatexBase(main.url) : null;
+  const andonBase = andon?.url ? coatexBase(andon.url) : base;
+  return { base, main, andon, andonBase, coatex, coatexBase: coatex ? coatexBase(coatex.url) : null };
+}
+const NO_MAIN = "スマートストックとまだつながっていません（管理者が「連携」画面の①でつなぎます）";
+const NO_COATEX = "COATEX（経営管理）とまだつながっていません（管理者が「連携」画面の②でCOATEXのアドレスを入れてつなぎます）";
+function needs<T>(x: T | null | undefined, msg: string): T {
+  if (!x) throw new HttpError(409, msg);
+  return x;
 }
 
 const isObj = (x: unknown): x is Record<string, unknown> => !!x && typeof x === "object" && !Array.isArray(x);
@@ -107,12 +124,22 @@ export async function POST(req: Request) {
       return Response.json({ ok: true });
     }
 
-    const { base, main, andon, andonBase } = await connOf(b, m);
-    const mainCookie = `mq-token=${main.token}`;
+    if (b.action === "coatexDisconnect") {
+      if (!admin) throw new HttpError(403, "連携の設定は管理者のみできます");
+      if (m) await setSecret(m.store_id, "coatex", null);
+      return Response.json({ ok: true });
+    }
+
+    const c = await connOf(b, m);
+    const { main, andon, coatex } = c;
+    const mainCookie = main ? `mq-token=${main.token}` : "";
     const andonCookie = andon ? `project-token=${andon.token}` : "";
 
     if (b.action === "status") {
-      return Response.json({ main: { connected: true, url: base.origin, expiresAt: main.expiresAt ?? tokenExpiry(main.token) }, andon: andon ? { connected: true, url: andonBase.origin, expiresAt: andon.expiresAt ?? tokenExpiry(andon.token), connectedAt: andon.connectedAt, connectedBy: andon.connectedBy } : { connected: false } }, noStore);
+      return Response.json({
+        main: main && c.base ? { connected: true, url: c.base.origin, expiresAt: main.expiresAt ?? tokenExpiry(main.token) } : { connected: false },
+        coatex: coatex && c.coatexBase ? { connected: true, url: c.coatexBase.origin, expiresAt: coatex.expiresAt ?? tokenExpiry(coatex.token), connectedAt: coatex.connectedAt, connectedBy: coatex.connectedBy } : { connected: false },
+        andon: andon && c.andonBase ? { connected: true, url: c.andonBase.origin, expiresAt: andon.expiresAt ?? tokenExpiry(andon.token), connectedAt: andon.connectedAt, connectedBy: andon.connectedBy } : { connected: false } }, noStore);
     }
 
     if (b.action === "andonConnect") {
@@ -126,8 +153,23 @@ export async function POST(req: Request) {
       return Response.json({ andon: { connected: true, url: saved.url, expiresAt: saved.expiresAt, connectedAt: saved.connectedAt, connectedBy: saved.connectedBy }, token: m ? undefined : token, count: projects.length }, noStore);
     }
 
+    if (b.action === "coatexConnect") {
+      if (!admin) throw new HttpError(403, "連携の設定は管理者のみできます");
+      if (!mqOk) throw new HttpError(403, "経営管理は社長・管理者のみ使えます");
+      const cb = coatexBase(b.url);
+      const token = await coatexLogin(cb, b.id, b.pw);
+      const data = await coatexGetJson(cb, "/api/data", token).catch((e) => {
+        throw new HttpError(502, `ログインはできましたが、COATEXの経営データが見つかりませんでした（${e instanceof Error ? e.message : e}）。COATEXのアドレスか確かめてください`);
+      });
+      if (!isObj(data) || !Array.isArray(data["mq-projects"])) throw new HttpError(502, "COATEXの経営データとして読めませんでした。COATEXのアドレスか確かめてください");
+      const saved: CoatexSaved = { url: cb.origin, token, expiresAt: tokenExpiry(token), connectedAt: new Date().toISOString(), connectedBy: m?.name ?? "この端末" };
+      if (m) await setSecret(m.store_id, "coatex", saved);
+      return Response.json({ coatex: { connected: true, url: saved.url, expiresAt: saved.expiresAt, connectedAt: saved.connectedAt, connectedBy: saved.connectedBy }, token: m ? undefined : token, count: (data["mq-projects"] as unknown[]).length }, noStore);
+    }
+
     if (b.action === "inv.apply") {
-      const fresh = await coatexGetJson(base, "/api/inventory", main.token);
+      const base = needs(c.base, NO_MAIN);
+      const fresh = await coatexGetJson(base, "/api/inventory", needs(main, NO_MAIN).token);
       const r = applyInvOps(fresh, b.ops as InvOp[], new Date().toISOString());
       if (r.results.some((x) => x.status === "applied")) await coatexSend(base, "/api/inventory", "POST", mainCookie, r.data);
       return Response.json({ results: r.results, data: { items: r.data.items, transactions: r.data.transactions.slice(0, 300) }, fetchedAt: new Date().toISOString() }, noStore);
@@ -135,7 +177,14 @@ export async function POST(req: Request) {
 
     if (b.action === "mq.get" || b.action === "mq.apply") {
       if (!mqOk) throw new HttpError(403, "経営管理は社長・管理者のみ使えます");
-      const fresh = (await coatexGetJson(base, "/api/data", main.token)) as Record<string, unknown>;
+      // COATEX を別につないでいればそちら、無ければ①と同じアプリ（以前の使い方）
+      const mq = needs(coatex && c.coatexBase ? { base: c.coatexBase, token: coatex.token } : main && c.base ? { base: c.base, token: main.token } : null, NO_COATEX);
+      const base = mq.base;
+      const mqCookie = `mq-token=${mq.token}`;
+      const fresh = (await coatexGetJson(base, "/api/data", mq.token).catch((e) => {
+        if (e instanceof HttpError && /（404）/.test(e.message)) throw new HttpError(502, `${e.message}。COATEXのアドレスが違うようです。「連携」画面の②でCOATEXのアドレスを入れてつないでください`);
+        throw e;
+      })) as Record<string, unknown>;
       if (!isObj(fresh) || !Array.isArray(fresh["mq-projects"])) throw new HttpError(502, "COATEXのデータとして読めませんでした");
       if (b.action === "mq.get") return Response.json({ data: fresh }, noStore);
       let ids: Record<string, number> = {};
@@ -145,13 +194,13 @@ export async function POST(req: Request) {
         const r = applyMqOps(fresh["mq-projects"], b.ops as MqOp[], () => t + k++);
         ids = r.ids;
         if (r.changed) {
-          await coatexSend(base, "/api/data", "POST", mainCookie, { key: "mq-projects", value: r.projects });
+          await coatexSend(base, "/api/data", "POST", mqCookie, { key: "mq-projects", value: r.projects });
           fresh["mq-projects"] = r.projects;
         }
       }
       for (const [key, value] of Object.entries(b.keys ?? {})) {
         const merged = mergeDeep(fresh[key], value);
-        await coatexSend(base, "/api/data", "POST", mainCookie, { key, value: merged });
+        await coatexSend(base, "/api/data", "POST", mqCookie, { key, value: merged });
         fresh[key] = merged;
       }
       return Response.json({ ids, data: fresh }, noStore);
@@ -159,6 +208,7 @@ export async function POST(req: Request) {
 
     // ── ANDON ──
     if (!andon) throw new HttpError(409, "ANDONとまだつながっていません（管理者が「連携」画面でつなぎます）");
+    const andonBase = needs(c.andonBase, "ANDONのアドレスがわかりません。「連携」画面でANDONをつなぎ直してください");
     const getProjects = async () => {
       const x = await coatexGetWithCookie(andonBase, "/api/projects", andonCookie);
       if (!Array.isArray(x)) throw new HttpError(502, "ANDONの案件として読めませんでした");

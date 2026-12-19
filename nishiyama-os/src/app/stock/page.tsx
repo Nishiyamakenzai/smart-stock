@@ -218,7 +218,7 @@ export default function StockPage() {
       {!ss.snap && ss.status && !ss.status.connected && (
         <div className="mt-4">
           <Empty icon="▦" title="スマートストックとまだつながっていません">
-            {admin ? "上の欄から、COATEX と同じ ID・パスワードでつないでください。" : "管理者がつなぐと、ここに在庫が表示されます。"}
+            {admin ? "上の欄から、スマートストックの ID・パスワードでつないでください。" : "管理者がつなぐと、ここに在庫が表示されます。"}
           </Empty>
         </div>
       )}
