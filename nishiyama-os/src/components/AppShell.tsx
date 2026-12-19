@@ -29,6 +29,7 @@ const NAV = [
   { href: "/vendors", label: "協力業者・単価表", icon: "⚒" },
   { href: "/stock", label: "在庫", icon: "▦" },
   { href: "/masters", label: "マスター", icon: "≡" },
+  { href: "/files", label: "ファイル", icon: "🗂" },
   { href: "/link", label: "連携", icon: "⇄" },
   { href: "/settings", label: "設定", icon: "⚙" },
 ];

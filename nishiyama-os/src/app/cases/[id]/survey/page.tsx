@@ -2,11 +2,12 @@
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useCaseBundle } from "@/lib/store/selectors";
-import { addAudioNote, ensureSurvey, patchPart, patchSurvey } from "@/lib/store/actions";
+import { addAudioNote, ensureSurvey, patchCase, patchPart, patchSurvey } from "@/lib/store/actions";
 import { PARTS, PART_MAP, RATING_DEFS, partRating } from "@/lib/domain/diagnosis";
 import type { Media, PartKey, Presence, Rating } from "@/lib/domain/types";
 import { Badge, Button, Card, Field, Input, LinkButton, Tabs, Textarea, cx } from "@/components/ui";
-import { MediaDetailModal, MediaDropZone, MediaGrid } from "@/components/MediaWidgets";
+import { MediaDetailModal, MediaDropZone, MediaGrid, mediaSaveItems } from "@/components/MediaWidgets";
+import { SaveToOneDriveModal } from "@/components/files/SaveToOneDrive";
 import { MediaThumb } from "@/components/MediaThumb";
 import { VoiceInput } from "@/components/VoiceInput";
 import { BuildingInfoCard, QuantitiesCard } from "@/components/PropertyEditor";
@@ -20,6 +21,7 @@ export default function SurveyPage() {
   const [tab, setTab] = useState<"parts" | "building" | "media">("parts");
   const [part, setPart] = useState<PartKey>("wall");
   const [open, setOpen] = useState<Media | null>(null);
+  const [toDrive, setToDrive] = useState(false);
 
   useEffect(() => {
     if (b && !b.survey) ensureSurvey(id);
@@ -62,6 +64,21 @@ export default function SurveyPage() {
       {tab === "media" && (
         <Card>
           <MediaDropZone caseId={id} />
+          {b.media.some((m) => m.kind !== "audio") && (
+            <div className="mt-3 flex justify-end">
+              <Button size="sm" onClick={() => setToDrive(true)}>
+                🗂 写真・動画をまとめてOneDriveに保存
+              </Button>
+            </div>
+          )}
+          <SaveToOneDriveModal
+            open={toDrive}
+            onClose={() => setToDrive(false)}
+            title="写真・動画をOneDriveに保存"
+            items={mediaSaveItems(b.media.filter((m) => m.kind !== "audio"))}
+            startPath={b.case.driveFolder}
+            onSaved={(f) => !b.case.driveFolder && f.path && patchCase(id, { driveFolder: f.path }, "案件のOneDriveフォルダを設定")}
+          />
           <div className="mt-4 space-y-5">
             {[...PARTS.map((p) => p.key), undefined].map((k) => {
               const list = b.media.filter((m) => m.part === k && m.kind !== "audio");

@@ -7,6 +7,24 @@ import { Button, Field, Input, Modal, Select, Textarea, Toggle, cx } from "./ui"
 import { MediaThumb } from "./MediaThumb";
 import { AnnotationEditor } from "./AnnotationEditor";
 import { jpDateTime } from "@/lib/util/id";
+import { SaveToOneDriveModal, type SaveItem } from "./files/SaveToOneDrive";
+import { getBlob } from "@/lib/store/useBlobUrl";
+import { getState } from "@/lib/store/state";
+
+const EXT: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp", "image/heic": "heic", "video/mp4": "mp4", "video/quicktime": "mov", "audio/webm": "webm", "audio/mp4": "m4a", "application/pdf": "pdf", "image/svg+xml": "svg" };
+
+/** メディアを OneDrive に保存するときの中身（書き込みがあれば「_書き込み」も一緒に） */
+export function mediaSaveItems(list: Media[], withAnnotated = true): SaveItem[] {
+  const out: SaveItem[] = [];
+  for (const m of list) {
+    const ext = EXT[m.mimeType] ?? m.mimeType.split("/")[1]?.replace(/[^a-z0-9]/gi, "") ?? "bin";
+    const base = (m.fileName?.replace(/\.[^.]+$/, "") || `${m.kind}_${m.takenAt.slice(0, 10)}_${m.id.slice(-6)}`).slice(0, 120);
+    out.push({ name: `${base}.${ext}`, get: () => getBlob(m.blobKey) });
+    if (withAnnotated && m.annotatedBlobKey) out.push({ name: `${base}_書き込み.png`, get: () => getBlob(m.annotatedBlobKey!) });
+  }
+  return out;
+}
+export const caseDriveFolder = (caseId: string) => getState()?.cases.find((c) => c.id === caseId)?.driveFolder;
 
 const DIRECTIONS: Direction[] = ["-", "北", "北東", "東", "南東", "南", "南西", "西", "北西", "全景", "上空"];
 
@@ -73,6 +91,7 @@ export function MediaGrid({ media, onOpen, selectedId }: { media: Media[]; onOpe
 export function MediaDetailModal({ media, onClose }: { media: Media | null; onClose: () => void }) {
   const [annotate, setAnnotate] = useState(false);
   const [showOriginal, setShowOriginal] = useState(false);
+  const [toDrive, setToDrive] = useState(false);
   if (!media) return null;
   if (annotate) return <AnnotationEditor media={media} onClose={() => setAnnotate(false)} />;
   const set = (p: Partial<Media>) => patchMedia(media.id, p);
@@ -96,12 +115,14 @@ export function MediaDetailModal({ media, onClose }: { media: Media | null; onCl
           >
             削除
           </Button>
+          <Button onClick={() => setToDrive(true)}>🗂 OneDriveに保存</Button>
           <Button variant="primary" onClick={onClose}>
             完了
           </Button>
         </>
       }
     >
+      <SaveToOneDriveModal open={toDrive} onClose={() => setToDrive(false)} items={mediaSaveItems([media])} startPath={caseDriveFolder(media.caseId)} />
       <div className="grid gap-4 md:grid-cols-2">
         <div>
           <MediaThumb media={media} annotated={!showOriginal} className="aspect-[4/3] w-full" />

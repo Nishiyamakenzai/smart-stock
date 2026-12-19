@@ -4,7 +4,7 @@ import { idb } from "./idb";
 import { fetchRemoteBlob } from "./cloud";
 
 /** 端末にあればそれを、なければクラウドから取り寄せる */
-async function getBlob(key: string): Promise<Blob | null> {
+export async function getBlob(key: string): Promise<Blob | null> {
   return (await idb.getBlob(key)) ?? (await fetchRemoteBlob(key));
 }
 

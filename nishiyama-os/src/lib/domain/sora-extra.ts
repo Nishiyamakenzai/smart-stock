@@ -44,6 +44,7 @@ const PAGES: [RegExp, string, string][] = [
   [/月次|月報|レポート/, "/monthly", "月次レポート"],
   [/日報/, "/daily", "声で日報"],
   [/承認/, "/approvals", "承認まとめ"],
+  [/ファイル|ワンドライブ|OneDrive|共有ドキュメント|書類/i, "/files", "ファイル（OneDrive）"],
   [/連携|スマートストック|コーテックス|COATEX|アンドン|ANDON/i, "/link", "連携"],
   [/アフター|点検|口コミ/, "/after", "アフター"],
   [/経営|MQ|固定費|粗利/i, "/mq", "経営管理"],

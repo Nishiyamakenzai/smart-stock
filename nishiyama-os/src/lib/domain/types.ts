@@ -201,6 +201,8 @@ export interface Case {
   /** 見込み金額（税込）。見積がまだない案件の着地見込みに使う */
   expectedAmount?: number;
   lostReason?: string;
+  /** OneDrive（共有ドキュメント）でのこの案件のフォルダ（ライブラリの一番上からの場所） */
+  driveFolder?: string;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }
