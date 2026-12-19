@@ -374,10 +374,12 @@ export function applyAuto(track: AndonTrack, ctx: AndonContext, today: string): 
   if (ct) {
     const period = ct.startDate && ct.endDate ? `${fmtDate(ct.startDate)}〜${fmtDate(ct.endDate)}` : undefined;
     const cur = t ?? track;
-    if (cur.wonAt !== ct.contractDate || cur.contractAmount !== ct.total || (period && cur.constructionPeriod !== period)) {
+    // 契約金額は当初＋承認済みの追加工事の合計（税込）
+    const amount = ct.total + (ct.additions ?? []).reduce((n, a) => n + a.total, 0);
+    if (cur.wonAt !== ct.contractDate || cur.contractAmount !== amount || (period && cur.constructionPeriod !== period)) {
       const d = w();
       d.wonAt = ct.contractDate;
-      d.contractAmount = ct.total;
+      d.contractAmount = amount;
       if (period) d.constructionPeriod = period;
     }
   }

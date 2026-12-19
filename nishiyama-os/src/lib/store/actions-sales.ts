@@ -8,7 +8,7 @@ import { advanceCase, createCustomerWithCase, currentUser } from "./actions";
 import { can } from "../domain/permissions";
 import { contractFigures, materialsFromPlan, splitPayments } from "../domain/sales";
 import type { AssistantAction } from "../domain/assistant";
-import type { Case, ContactLog, Contract, Goals, Invoice, PaymentTerm } from "../domain/types";
+import type { AdditionalWork, Case, ContactLog, Contract, Goals, Invoice, PaymentTerm } from "../domain/types";
 import { draftInvoice, grandTotal, makeAddition, standardPayments } from "../domain/invoice";
 import { addDays, nowIso, todayIso, uid } from "../util/id";
 
@@ -293,39 +293,38 @@ export function runAssistantAction(a: AssistantAction): { href?: string; message
 // ───── 追加工事・請求書・領収書 ─────
 
 /** 契約後の追加工事を足す（完工金に上乗せ。完工金が入金済なら「追加工事」の支払を新しく作る） */
+/** 契約に追加工事を足す（支払いの最後の回に上乗せ） */
+export function pushAddition(c: Contract, a: AdditionalWork) {
+  c.additions = [...(c.additions ?? []), a];
+  const last = c.payments[c.payments.length - 1];
+  if (last && !last.paidAt) last.amount += a.total;
+  else c.payments.push({ id: uid("pay"), label: `追加工事（${a.name}）`, rate: 0, amount: a.total, dueDate: c.endDate ? addDays(c.endDate, 10) : undefined });
+  const t = grandTotal(c);
+  for (const p of c.payments) p.rate = t ? Math.round((p.amount / t) * 1000) / 1000 : 0;
+}
+/** 契約から追加工事を外す（上乗せした支払いも戻す） */
+export function pullAddition(c: Contract, additionId: string) {
+  const a = c.additions?.find((x) => x.id === additionId);
+  if (!a) return;
+  c.additions = c.additions!.filter((x) => x.id !== additionId);
+  const own = c.payments.find((p) => p.label === `追加工事（${a.name}）` && !p.paidAt && p.amount === a.total);
+  if (own) c.payments = c.payments.filter((p) => p !== own);
+  else {
+    const last = c.payments[c.payments.length - 1];
+    if (last && !last.paidAt) last.amount = Math.max(0, last.amount - a.total);
+  }
+  const t = grandTotal(c);
+  for (const p of c.payments) p.rate = t ? Math.round((p.amount / t) * 1000) / 1000 : 0;
+}
+
 export function addAddition(contractId: string, name: string, subtotal: number, date: string) {
   const s = getState();
   const a = makeAddition(name, subtotal, s.settings.taxRate, date, uid("add"));
-  patchContract(
-    contractId,
-    (c) => {
-      c.additions = [...(c.additions ?? []), a];
-      const last = c.payments[c.payments.length - 1];
-      if (last && !last.paidAt) last.amount += a.total;
-      else c.payments.push({ id: uid("pay"), label: `追加工事（${name}）`, rate: 0, amount: a.total, dueDate: c.endDate ? addDays(c.endDate, 10) : undefined });
-      const t = grandTotal(c);
-      for (const p of c.payments) p.rate = t ? Math.round((p.amount / t) * 1000) / 1000 : 0;
-    },
-    `追加工事を登録：${name} ¥${a.total.toLocaleString()}`,
-  );
+  patchContract(contractId, (c) => pushAddition(c, a), `追加工事を登録：${name} ¥${a.total.toLocaleString()}`);
 }
 
 export function removeAddition(contractId: string, additionId: string) {
-  patchContract(
-    contractId,
-    (c) => {
-      const a = c.additions?.find((x) => x.id === additionId);
-      if (!a) return;
-      c.additions = c.additions!.filter((x) => x.id !== additionId);
-      const own = c.payments.find((p) => p.label === `追加工事（${a.name}）` && !p.paidAt && p.amount === a.total);
-      if (own) c.payments = c.payments.filter((p) => p !== own);
-      else {
-        const last = c.payments[c.payments.length - 1];
-        if (last && !last.paidAt) last.amount = Math.max(0, last.amount - a.total);
-      }
-    },
-    `追加工事を削除：${additionId}`,
-  );
+  patchContract(contractId, (c) => pullAddition(c, additionId), `追加工事を削除：${additionId}`);
 }
 
 /** 請求書の下書きを作って契約に付ける（発行してもお客様へは自動送信しない） */

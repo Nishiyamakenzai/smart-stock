@@ -282,7 +282,16 @@ export interface AdditionalWork {
   subtotal: number; // 税抜
   tax: number;
   total: number; // 税込
+  /** 追加見積から入ったもの（その見積のID・番号） */
+  estimateId?: ID;
+  no?: number;
+  /** 原価（税抜）。分かるときだけ（経営管理の仮計上に使う） */
+  cost?: number;
 }
+
+/** 追加見積の状態。「承認済み」だけが契約金額（売上）に入る */
+export type AdditionState = "作成中" | "提出済み" | "承認済み" | "見送り";
+export const ADDITION_STATES: AdditionState[] = ["作成中", "提出済み", "承認済み", "見送り"];
 
 export interface InvoiceLine {
   label: string;
@@ -647,6 +656,8 @@ export interface Estimate {
   linkedReportId?: ID;
   /** 外部の見積書（他システムで作ったPDF・Excel）から取り込んだもの */
   imported?: { mediaId?: ID; fileName: string; importedAt: ISODateTime; mode: "claude" | "rule"; originalTotal?: number | null };
+  /** 契約後の追加見積（当初の契約に足す見積）。無ければ通常の見積 */
+  addition?: { contractId: ID; no: number; state: AdditionState; date: ISODate; stateAt?: ISODateTime; stateBy?: ID };
   /** 複数プランのうち、進めるプラン（発注書・現場シートの元になる。契約があれば契約のプランが優先） */
   chosenPlanId?: ID;
   createdBy: ID;

@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { buildDrafts, classifyLine, guessRule, initialAssignment, nextSubOrderNumber, subOrderTotals, defaultWorkName } from "./suborder";
+import { buildDrafts, classifyLine, guessRule, initialAssignment, linesForVendor, nextSubOrderNumber, painterTemplate, subOrderTotals, defaultWorkName } from "./suborder";
 import { autoFillSiteSheet, blankSiteSheet } from "./site-sheet";
 import { parseDocument, parseDocuments, parseJaDate, parseQtyUnit, type PosItem } from "./doc-import";
 import { SAMPLE_SUBCONTRACTORS } from "../store/seed-orders";
-import type { EstimateLine, EstimatePlan, WorkCategory } from "./types";
+import type { EstimateLine, EstimatePlan, Subcontractor, WorkCategory } from "./types";
 
 // すべて架空のデータ
 let n = 0;
@@ -207,5 +207,32 @@ describe("塗り回数ごとの単価", () => {
     const p = mk([L("外壁工事", "施工費", 80, "㎡", 2400)]);
     const r = buildDrafts(p, { lineTrade: { [p.lines[0].id]: "塗装" }, tradeVendor: { 塗装: vendor.id } }, [vendor]);
     expect(r.drafts[0].lines[0].unitPrice).toBe(1050);
+  });
+});
+
+describe("塗り回数の選択と発注書の並び", () => {
+  // 架空の業者（単価も架空）
+  let k = 0;
+  const v = {
+    id: "v-test",
+    name: "架空塗装",
+    trades: ["塗装", "シーリング", "防水"],
+    sortOrder: 0,
+    active: true,
+    rate: 0,
+    paymentTerms: "",
+    standardNotes: [],
+    priceList: painterTemplate(() => `t${++k}`).map((p) => ({ ...p, unitPrice: p.coats ? p.coats * 100 : 10 })),
+  } as unknown as Subcontractor;
+  const ln = plan.lines.filter((l) => l.category !== "仮設工事" && l.category !== "諸経費" && l.unit !== "缶");
+  it("見積どおり（3回）／選んだ回数の単価に入れ替わる", () => {
+    const wall = (c?: 2 | 3 | 4) => linesForVendor(v, ln, { wall: c }).lines.find((l) => l.name.startsWith("外壁塗装"))!;
+    expect(wall().unitPrice).toBe(300);
+    expect(wall(4).unitPrice).toBe(400);
+    expect(wall(2).unitPrice).toBe(200);
+  });
+  it("シーリング → 洗浄 → 外壁 → 付帯 → 諸経費 の順に並ぶ", () => {
+    const names = linesForVendor(v, ln).lines.map((l) => l.name.replace(/（.*|※.*/, ""));
+    expect(names).toEqual(["シーリング打替", "シーリング打増", "高圧洗浄", "外壁下地処理", "外壁塗装", "付帯部一式", "諸経費"]);
   });
 });

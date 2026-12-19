@@ -69,3 +69,18 @@ export async function uploadToOneDrive(file: Blob, name: string, parentId: strin
   if (!last) throw new Error("保存の完了を確認できませんでした");
   return last;
 }
+
+/**
+ * 案件の OneDrive フォルダの中の「sub」フォルダ（無ければ作る）に保存する。
+ * OneDriveが未設定・案件のフォルダが未設定なら保存せず、理由を返す。
+ */
+export async function saveToCaseFolder(caseFolder: string | undefined, sub: string, file: Blob, name: string): Promise<{ ok: true; path: string } | { ok: false; reason: string }> {
+  const st = await loadOdStatus().catch(() => null);
+  if (!odReady(st)) return { ok: false, reason: "OneDriveがまだつながっていません（ファイル画面で設定）" };
+  if (!caseFolder) return { ok: false, reason: "この案件のOneDriveフォルダが決まっていません（案件の「🗂 ファイル」でフォルダを選ぶと、次から自動で保存します）" };
+  const parent = await odPost<{ folder: FileEntry; items: FileEntry[] }>("list", { path: caseFolder });
+  let target = parent.items.find((x) => x.isFolder && x.name === sub);
+  if (!target) target = (await odPost<{ item: FileEntry }>("mkdir", { parentId: parent.folder.id, name: sub })).item;
+  await uploadToOneDrive(file, name, target.id);
+  return { ok: true, path: `${caseFolder}/${sub}` };
+}

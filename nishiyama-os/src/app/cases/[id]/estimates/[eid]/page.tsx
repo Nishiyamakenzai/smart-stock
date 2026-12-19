@@ -11,6 +11,10 @@ import type { Estimate, EstimatePlan, Discount, Quantities } from "@/lib/domain/
 import { WORK_CATEGORIES } from "@/lib/domain/types";
 import { Badge, Button, Callout, Card, Field, Input, Modal, NumberInput, Select, Tabs, cx } from "@/components/ui";
 import { LinesTable } from "@/components/estimate/LinesTable";
+import { setAdditionState } from "@/lib/store/actions-additions";
+import { additionFigures } from "@/lib/domain/additions";
+import { ADDITION_STATES, type AdditionState } from "@/lib/domain/types";
+import Link from "next/link";
 import { EstimateDocument } from "@/components/estimate/EstimateDocument";
 import { jpDateTime } from "@/lib/util/id";
 import { genericCsvAdapter } from "@/lib/integrations/adapters";
@@ -33,7 +37,8 @@ export default function EstimateEditor() {
   const totals = useMemo(() => (est ? est.plans.map((p) => computePlanTotals(p, s.settings)) : []), [est, s.settings]);
   if (!est) return <div>見積が見つかりません</div>;
 
-  const locked = est.status !== "下書き" && est.status !== "差戻し";
+  // 追加見積は「承認済み」になるまで直せる（直した金額は承認済みのとき契約にも反映）
+  const locked = est.addition ? est.addition.state === "承認済み" : est.status !== "下書き" && est.status !== "差戻し";
   const planIdx = tab.startsWith("plan-") ? Number(tab.slice(5)) : -1;
   const plan = planIdx >= 0 ? est.plans[planIdx] : undefined;
   const t = plan ? totals[planIdx] : undefined;
@@ -126,7 +131,10 @@ export default function EstimateEditor() {
         </div>
       </div>
 
-      {/* 承認フロー */}
+      {est.addition ? (
+        <AdditionPanel est={est} caseId={id} />
+      ) : (
+        <>
       <Card className="mb-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="space-y-1 text-sm">
@@ -187,6 +195,9 @@ export default function EstimateEditor() {
         )}
         {est.parseNotes.length > 0 && <div className="mt-2 text-xs text-muted">{est.parseNotes.join(" ／ ")}</div>}
       </Card>
+
+        </>
+      )}
 
       {/* 基本情報 */}
       <Card className="mb-4">
@@ -651,3 +662,45 @@ function BulkModal({ plan, onClose, onApply }: { plan: EstimatePlan; onClose: ()
   );
 }
 
+
+/** 追加見積の状態（作成中・提出済み・承認済み・見送り） */
+function AdditionPanel({ est, caseId }: { est: Estimate; caseId: string }) {
+  const s = useAppState()!;
+  const { can } = useMe();
+  const [err, setErr] = useState("");
+  const a = est.addition!;
+  const f = additionFigures(est, s.settings);
+  const by = s.users.find((u) => u.id === a.stateBy)?.name;
+  return (
+    <Card className="mb-4" title={`追加見積${a.no}（契約後の追加工事）`}>
+      <p className="text-sm text-muted">
+        金額 <b className="num text-fg">¥{f.total.toLocaleString("ja-JP")}</b>（税込）。「承認（契約）済み」にしたものだけが、契約金額（売上）・請求・経営管理・ANDONに加算されます。
+      </p>
+      <div className="mt-3 flex flex-wrap gap-2">
+        {ADDITION_STATES.map((x) => (
+          <button
+            key={x}
+            disabled={x === "承認済み" && !can("estimate.approve")}
+            onClick={() => {
+              setErr("");
+              try {
+                setAdditionState(est.id, x as AdditionState);
+              } catch (e) {
+                setErr(e instanceof Error ? e.message : String(e));
+              }
+            }}
+            className={cx("h-10 rounded-xl border px-3 text-sm disabled:opacity-40", a.state === x ? "border-accent bg-accent text-accent-fg" : "border-line")}
+          >
+            {x === "承認済み" ? "承認（契約）済み" : x}
+          </button>
+        ))}
+      </div>
+      {a.stateAt && <p className="mt-2 text-xs text-muted">「{a.state}」{by ? `：${by}` : ""} {jpDateTime(a.stateAt)}</p>}
+      {!can("estimate.approve") && <p className="mt-1 text-xs text-muted">承認（契約）済みにできるのは、見積の承認ができる人です。</p>}
+      {err && <p className="mt-2 text-sm text-danger">{err}</p>}
+      <Link href={`/cases/${caseId}`} className="mt-2 inline-block text-sm text-accent">
+        案件の契約金額の内訳を見る →
+      </Link>
+    </Card>
+  );
+}

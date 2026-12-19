@@ -512,8 +512,10 @@ export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRu
     for (const m of materialsFromPlan(plan, ctx.paints)) v.material += m.orderCans * (byId.get(m.paintId)?.costPerCan ?? 0);
   }
   let provisional = false;
+  // 追加工事の原価（追加見積で分かっているもの）
+  const addCost = (ct.additions ?? []).reduce((n, a) => n + (a.cost ?? 0), 0);
   if (!orders.length && rules.provisionalFromEstimate && ct.cost !== null && ct.cost > 0) {
-    v.sub = Math.max(0, ct.cost - v.material);
+    v.sub = Math.max(0, ct.cost + addCost - v.material);
     provisional = true;
   }
   for (const k of ["scaffold", "paint", "sub", "material"] as const) v[k] = man(v[k]);

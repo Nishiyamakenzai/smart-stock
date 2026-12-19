@@ -4,12 +4,15 @@ import { readDocumentFile } from "@/lib/client/read-document";
  * 外部の見積書を取り込む（ペイントブレイン等で作ったPDF）
  * PDFを選ぶ → 読み取り結果を確認・修正 → 見積として登録 → そのまま契約 → 外注発注・現場シートへ
  */
-import { Suspense, useMemo, useState } from "react";
+import { Suspense, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { useAppState } from "@/lib/store/state";
 import { useMe, visibleCases } from "@/lib/store/selectors";
 import { importEstimate, quickContract } from "@/lib/store/actions-orders";
+import { markAsAddition } from "@/lib/store/actions-additions";
+import { additionFigures } from "@/lib/domain/additions";
+import { saveToCaseFolder } from "@/lib/store/onedrive";
 import { logAiUsage } from "@/lib/store/actions";
 import { UNREADABLE, importedSum, type ImportedDoc } from "@/lib/domain/doc-import";
 import { DEFAULT_PAYMENT_PATTERNS } from "@/lib/domain/sales";
@@ -31,6 +34,8 @@ type Done = { caseId: string; estimateId: string; planId: string };
 function ImportInner() {
   const params = useSearchParams();
   const fixedCase = params.get("caseId") ?? undefined;
+  // 契約後の追加見積として取り込む（案件の「＋追加見積」から来たとき）
+  const asAddition = params.get("addition") === "1" && !!fixedCase;
   const s = useAppState()!;
   const [file, setFile] = useState<File | null>(null);
   const [busy, setBusy] = useState(false);
@@ -72,11 +77,13 @@ function ImportInner() {
     }
   };
 
-  if (done) return <AfterImport done={done} doc={doc!} />;
+  if (done) return asAddition ? <AfterAddition done={done} file={file} /> : <AfterImport done={done} doc={doc!} />;
 
   return (
     <div className="mx-auto max-w-5xl space-y-4">
-      <PageHeader title="外部の見積書を取り込む" subtitle="ペイントブレイン等で作った見積書のPDFから、明細・金額・お客様情報を読み取って見積として登録します" back={fixed ? { href: `/cases/${fixed.id}/estimates`, label: "案件に戻る" } : undefined} />
+      <PageHeader
+        title={asAddition ? "追加見積を取り込む" : "外部の見積書を取り込む"}
+        subtitle={asAddition ? "追加工事の見積書PDFから明細・金額を読み取り、この案件の追加見積として登録します（承認済みにすると契約金額に加算）" : "ペイントブレイン等で作った見積書のPDFから、明細・金額・お客様情報を読み取って見積として登録します"} back={fixed ? { href: `/cases/${fixed.id}/estimates`, label: "案件に戻る" } : undefined} />
       <Card>
         <label className={cx("flex cursor-pointer flex-col items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-line p-8 text-center hover:bg-surface-2", busy && "opacity-60")}>
           <span className="text-3xl">⇪</span>
@@ -92,7 +99,10 @@ function ImportInner() {
         )}
       </Card>
       {docs.length > 1 && <PlanChooser docs={docs} sel={sel} onSelect={setSel} taxRate={s.settings.taxRate} />}
-      {doc && file && <Review key={sel ?? 0} doc={doc} allPlans={docs} setDoc={setDoc} mode={mode} file={file} target={target} setTarget={setTarget} fixed={fixed} cases={cases} onDone={setDone} />}
+      {doc && file && <Review key={sel ?? 0} doc={doc} allPlans={docs} setDoc={setDoc} mode={mode} file={file} target={target} setTarget={setTarget} fixed={fixed} cases={cases} onDone={(d) => {
+            if (asAddition) markAsAddition(d.estimateId);
+            setDone(d);
+          }} />}
     </div>
   );
 }
@@ -175,7 +185,8 @@ function Review({
   const subtotalCalc = sum - (doc.discount ?? 0);
   const totalCalc = subtotalCalc + Math.floor(subtotalCalc * s.settings.taxRate);
   const matches = doc.total !== null ? doc.total === totalCalc : null;
-  const badName = doc.customerName.includes(UNREADABLE);
+  // 既存の案件に取り込むときはお名前を使わないので止めない
+  const badName = target === "new" && doc.customerName.includes(UNREADABLE);
 
   if (doc.kind === "order") {
     return (
@@ -345,6 +356,41 @@ function Review({
         <p className="mt-2 text-center text-xs text-muted">元のPDFも案件に保存されます。金額はPDFの数字をそのまま使い、システムで計算し直して照合しています。</p>
       </Card>
     </>
+  );
+}
+
+function AfterAddition({ done, file }: { done: Done; file: File | null }) {
+  const s = useAppState()!;
+  const e = s.estimates.find((x) => x.id === done.estimateId);
+  const cs = s.cases.find((x) => x.id === done.caseId);
+  const [od, setOd] = useState<string>(file ? "OneDriveに保存しています…" : "");
+  useEffect(() => {
+    if (!file) return;
+    let alive = true;
+    const name = `${e?.addition ? `追加見積${e.addition.no}_` : ""}${file.name}`;
+    saveToCaseFolder(cs?.driveFolder, "見積書", file, name)
+      .then((r) => alive && setOd(r.ok ? `OneDriveの「${r.path}」に保存しました` : `OneDriveには保存していません：${r.reason}`))
+      .catch((x) => alive && setOd(`OneDriveに保存できませんでした：${x instanceof Error ? x.message : x}`));
+    return () => {
+      alive = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  const amount = e ? additionFigures(e, s.settings).total : 0;
+  return (
+    <div className="mx-auto max-w-3xl space-y-4">
+      <Callout tone="ok" title={`追加見積${e?.addition?.no ?? ""}として登録しました`}>
+        金額 ¥{amount.toLocaleString("ja-JP")}（税込）・状態「提出済み」。お客様の了承が取れたら「承認済み」にすると、契約金額（売上）・請求・経営管理・ANDONに加算されます。
+        <br />
+        元のPDFは案件のファイルに保存しました。{od && <span className="block">{od}</span>}
+      </Callout>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <LinkButton variant="primary" href={`/cases/${done.caseId}/estimates/${done.estimateId}`}>
+          追加見積を確認する
+        </LinkButton>
+        <LinkButton href={`/cases/${done.caseId}`}>案件に戻る（内訳を見る）</LinkButton>
+      </div>
+    </div>
   );
 }
 

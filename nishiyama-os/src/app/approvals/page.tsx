@@ -1,4 +1,5 @@
 "use client";
+import { setAdditionState } from "@/lib/store/actions-additions";
 /**
  * 承認まとめ：見積・診断報告書・契約・外注発注の「承認待ち」を1画面に。
  * スマホで要点と🚩（見ておくべき点）を見て、その場で承認／差戻しできる。
@@ -20,6 +21,7 @@ const KIND: Record<ApprovalKind, { label: string; perm: "estimate.approve" | "re
   report: { label: "診断報告書", perm: "report.approve", href: (i) => `/cases/${i.caseId}/report` },
   contract: { label: "契約", perm: "estimate.approve", href: (i) => `/cases/${i.caseId}/contract` },
   subOrder: { label: "外注発注", perm: "order.approve", href: (i) => `/cases/${i.caseId}/orders` },
+  addition: { label: "追加見積", perm: "estimate.approve", href: (i) => `/cases/${i.caseId}/estimates/${i.id}` },
 };
 
 export default function ApprovalsPage() {
@@ -46,7 +48,7 @@ export default function ApprovalsPage() {
     <div>
       <PageHeader title="承認まとめ" subtitle="承認待ちの書類をここでまとめて確認・承認できます。🚩は承認前に見ておきたい点です（最後に決めるのは承認する人です）。" />
       <div className="mb-4 flex flex-wrap gap-2">
-        {(["all", "estimate", "report", "contract", "subOrder"] as const).map((k) => (
+        {(["all", "estimate", "addition", "report", "contract", "subOrder"] as const).map((k) => (
           <button key={k} onClick={() => setFilter(k)} className={cx("h-10 rounded-full border px-4 text-sm", filter === k ? "border-brand bg-brand text-white" : "border-line bg-surface")}>
             {k === "all" ? `すべて ${items.length}` : `${KIND[k].label} ${count(k)}`}
           </button>
@@ -77,6 +79,7 @@ function ItemCard({ i, canApprove, showProfit, meId }: { i: ApprovalItem; canApp
       if (i.kind === "report") patchReport(i.id, (r) => ((r.status = "確定"), (r.approvedBy = meId), (r.approvedAt = now())), "報告書を承認・確定（承認まとめ）");
       if (i.kind === "contract") approveContract(i.id);
       if (i.kind === "subOrder") approveSubOrder(i.id);
+      if (i.kind === "addition") setAdditionState(i.id, "承認済み");
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     }
@@ -86,13 +89,14 @@ function ItemCard({ i, canApprove, showProfit, meId }: { i: ApprovalItem; canApp
     if (i.kind === "estimate") patchEstimate(i.id, (e) => ((e.status = "差戻し"), (e.rejectReason = why)), { action: "見積を差戻し（承認まとめ）", detail: why });
     if (i.kind === "report") patchReport(i.id, (r) => void (r.status = "下書き"), `報告書を差戻し：${why}`);
     if (i.kind === "contract") patchContract(i.id, (c) => void (c.status = "下書き"), `契約を差戻し：${why}`);
+    if (i.kind === "addition") setAdditionState(i.id, "作成中");
     if (i.kind === "subOrder") patchSubOrder(i.id, (o) => void (o.status = "案"), `外注発注を差戻し：${why}`);
   };
 
   return (
     <Card className={cx(reds.length > 0 && "border-danger/40")}>
       <div className="flex items-start gap-2">
-        <Badge tone={i.kind === "estimate" ? "accent" : i.kind === "report" ? "info" : i.kind === "contract" ? "brand" : "warn"}>{KIND[i.kind].label}</Badge>
+        <Badge tone={i.kind === "estimate" || i.kind === "addition" ? "accent" : i.kind === "report" ? "info" : i.kind === "contract" ? "brand" : "warn"}>{KIND[i.kind].label}</Badge>
         <Link href={KIND[i.kind].href(i)} className="min-w-0 flex-1 font-semibold hover:underline">
           {i.title}
         </Link>

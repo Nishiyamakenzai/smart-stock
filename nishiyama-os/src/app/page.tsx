@@ -66,7 +66,7 @@ export default function Home() {
       const cu = s.customers.find((x) => x.id === c?.customerId);
       return cu ? `${cu.name}様` : (c?.title ?? "");
     };
-    const perm = { estimate: can("estimate.approve"), contract: can("estimate.approve"), report: can("report.approve"), subOrder: can("order.approve") } as const;
+    const perm = { estimate: can("estimate.approve"), addition: can("estimate.approve"), contract: can("estimate.approve"), report: can("report.approve"), subOrder: can("order.approve") } as const;
     return approvalQueue({ cases: s.cases, estimates: inCase(s.estimates), reports: inCase(s.reports), contracts: inCase(s.contracts), subOrders: inCase(s.subOrders), settings: s.settings, customerName }).filter((i) => perm[i.kind]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s, me?.role]);
@@ -117,7 +117,7 @@ export default function Home() {
                 {myApprovals.slice(0, 6).map((i) => (
                   <li key={`${i.kind}-${i.id}`}>
                     <Link href="/approvals" className="flex items-center gap-2 rounded-xl bg-warn/10 px-3 py-2.5 text-sm">
-                      <span className="shrink-0 rounded-md bg-warn px-1.5 py-0.5 text-[11px] font-semibold text-white">{{ estimate: "見積", report: "報告書", contract: "契約", subOrder: "発注" }[i.kind]}</span>
+                      <span className="shrink-0 rounded-md bg-warn px-1.5 py-0.5 text-[11px] font-semibold text-white">{{ estimate: "見積", addition: "追加見積", report: "報告書", contract: "契約", subOrder: "発注" }[i.kind]}</span>
                       <span className="min-w-0 flex-1 truncate">{i.title}</span>
                       {i.amount !== undefined && <span className="num shrink-0 text-xs text-muted">¥{yen(i.amount)}</span>}
                       {i.flags.length > 0 && <span className="shrink-0">🚩</span>}

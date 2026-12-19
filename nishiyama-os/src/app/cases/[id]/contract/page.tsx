@@ -326,7 +326,7 @@ export default function ContractPage() {
 
 function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number }) {
   const s = useAppState()!;
-  const ests = s.estimates.filter((e) => e.caseId === caseId && e.status !== "失効").sort((a, z) => z.createdAt.localeCompare(a.createdAt));
+  const ests = s.estimates.filter((e) => e.caseId === caseId && e.status !== "失効" && !e.addition).sort((a, z) => z.createdAt.localeCompare(a.createdAt));
   const [estId, setEstId] = useState(ests.find((e) => e.status === "承認済" || e.status === "提出済")?.id ?? ests[0]?.id ?? "");
   const est = ests.find((e) => e.id === estId);
   const [planId, setPlanId] = useState("");

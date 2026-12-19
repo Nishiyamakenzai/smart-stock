@@ -227,6 +227,24 @@ function Builder({
             </Field>
           ))}
         </div>
+        {trades.includes("塗装") && (
+          <div className="mt-3 flex flex-wrap items-end gap-3 rounded-xl bg-surface-2 p-3">
+            {(["wall", "roof"] as const).map((k) => (
+              <Field key={k} label={k === "wall" ? "外壁の塗り回数" : "屋根の塗り回数"} className="w-48">
+                <Select
+                  value={a.coats?.[k] ?? ""}
+                  onChange={(e) => setA({ ...a, coats: { ...a.coats, [k]: e.target.value ? (Number(e.target.value) as 2 | 3 | 4) : undefined } })}
+                >
+                  <option value="">見積どおり（標準3回）</option>
+                  <option value="2">2回塗り</option>
+                  <option value="3">3回塗り</option>
+                  <option value="4">4回塗り</option>
+                </Select>
+              </Field>
+            ))}
+            <span className="pb-2 text-xs text-muted">選んだ回数の単価（業者の単価表）に自動で入れ替わります。金額は発注書をつくった後にその場で直せます。</span>
+          </div>
+        )}
         <button className="mt-2 text-sm text-accent underline" onClick={() => setOpen(!open)}>
           {open ? "見積の行の振り分けを閉じる" : "見積の行の振り分けを確認・変更する"}
         </button>

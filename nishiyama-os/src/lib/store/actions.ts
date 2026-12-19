@@ -1,4 +1,5 @@
 "use client";
+import { syncAdditionAfterEdit } from "./actions-additions";
 /**
  * 業務操作（ユースケース）。画面はここを通してデータを変更する。
  * 本番ではこれらをサーバー側 API（Server Actions / Route Handlers + RLS）に置き換える。
@@ -351,6 +352,7 @@ export function patchEstimate(id: string, fn: (e: Estimate) => void, audit?: { a
       if (e) {
         fn(e);
         e.updatedAt = nowIso();
+        if (e.addition) syncAdditionAfterEdit(d, e.id);
       }
     },
     audit ? { action: audit.action, entity: "estimate", entityId: id, detail: audit.detail } : undefined,

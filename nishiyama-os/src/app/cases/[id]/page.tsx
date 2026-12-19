@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useParams, useSearchParams } from "next/navigation";
 import { StepGuide } from "@/components/cases/StepGuide";
+import { AdditionsCard } from "@/components/cases/AdditionsCard";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle } from "@/lib/store/selectors";
 import { patchCase } from "@/lib/store/actions";
@@ -148,6 +149,7 @@ export default function CaseOverview() {
             </li>
           </ul>
         </Card>
+        <AdditionsCard caseId={id} />
         {b.estimates.length > 0 && (
           <Card title="見積">
             <ul className="space-y-2 text-sm">
@@ -156,9 +158,10 @@ export default function CaseOverview() {
                   <Link href={`/cases/${id}/estimates/${e.id}`} className="block rounded-xl bg-surface-2 px-3 py-2">
                     <div className="flex justify-between">
                       <span>
+                        {e.addition ? `追加${e.addition.no}　` : ""}
                         {e.number} 第{e.revision}版
                       </span>
-                      <span className="text-muted">{e.status}</span>
+                      <span className="text-muted">{e.addition ? e.addition.state : e.status}</span>
                     </div>
                     {e.plans.map((p) => (
                       <div key={p.id} className="num flex justify-between text-xs text-muted">

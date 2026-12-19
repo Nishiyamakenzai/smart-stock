@@ -9,7 +9,7 @@ import { subOrderTotals } from "./suborder";
 import { grandTotal } from "./invoice";
 import type { Case, Contract, Estimate, EstimateSettings, Report, SubOrder } from "./types";
 
-export type ApprovalKind = "estimate" | "report" | "contract" | "subOrder";
+export type ApprovalKind = "estimate" | "addition" | "report" | "contract" | "subOrder";
 export interface Flag {
   level: "red" | "warn";
   text: string;
@@ -118,6 +118,13 @@ export function approvalQueue(x: ApprovalInput): ApprovalItem[] {
   const cs = (id: string) => x.cases.find((c) => c.id === id);
   const items: ApprovalItem[] = [
     ...x.estimates.filter((e) => e.status === "承認待ち").map((e) => estimateItem(e, cs(e.caseId), x.settings, x.customerName(e.caseId))),
+    // 提出済みの追加見積（お客様の了承が取れたら承認＝契約金額に加算）
+    ...x.estimates
+      .filter((e) => e.addition?.state === "提出済み")
+      .map((e) => {
+        const it = estimateItem(e, cs(e.caseId), x.settings, x.customerName(e.caseId));
+        return { ...it, kind: "addition" as const, title: `${x.customerName(e.caseId)} 追加見積${e.addition!.no}`, requestedAt: e.addition!.stateAt ?? it.requestedAt };
+      }),
     ...x.reports.filter((r) => r.status === "承認待ち").map((r) => reportItem(r, x.customerName(r.caseId))),
     ...x.contracts
       .filter((c) => c.status === "承認待ち")
