@@ -9,32 +9,64 @@ import { ROLE_LABEL } from "@/lib/domain/types";
 import { can } from "@/lib/domain/permissions";
 import { cx } from "./ui";
 import { SoraAssistant } from "./SoraAssistant";
+import { urgentTasks } from "@/lib/domain/tasks";
+import { todayIso } from "@/lib/util/id";
 import { AutoSync } from "./AutoSync";
 
-const NAV = [
-  { href: "/", label: "ホーム", icon: "⌂" },
-  { href: "/dashboard", label: "ダッシュボード", icon: "▥" },
-  { href: "/mq", label: "経営管理", icon: "∑" },
-  { href: "/monthly", label: "月次レポート", icon: "▧" },
-  { href: "/andon", label: "案件進捗", icon: "🏮" },
-  { href: "/approvals", label: "承認まとめ", icon: "✓" },
-  { href: "/follow", label: "追客ボード", icon: "☎" },
-  { href: "/after", label: "アフター", icon: "♡" },
-  { href: "/daily", label: "声で日報", icon: "🎙" },
-  { href: "/customers", label: "顧客管理", icon: "◉" },
-  { href: "/surveys", label: "現地調査", icon: "✎" },
-  { href: "/reports", label: "診断報告書", icon: "▤" },
-  { href: "/estimates", label: "見積・積算", icon: "¥" },
-  { href: "/import", label: "見積書の取り込み", icon: "⇪" },
-  { href: "/vendors", label: "協力業者・単価表", icon: "⚒" },
-  { href: "/stock", label: "在庫", icon: "▦" },
-  { href: "/masters", label: "マスター", icon: "≡" },
-  { href: "/files", label: "ファイル", icon: "🗂" },
-  { href: "/link", label: "連携", icon: "⇄" },
-  { href: "/settings", label: "設定", icon: "⚙" },
+type NavItem = { href: string; label: string; icon: string; mq?: boolean };
+const GROUPS: { title: string; items: NavItem[] }[] = [
+  {
+    title: "毎日",
+    items: [
+      { href: "/", label: "ホーム", icon: "⌂" },
+      { href: "/tasks", label: "タスク", icon: "☑" },
+      { href: "/cases", label: "案件一覧", icon: "▤" },
+      { href: "/andon", label: "案件進捗", icon: "🏮" },
+      { href: "/approvals", label: "承認まとめ", icon: "✓" },
+      { href: "/daily", label: "声で日報", icon: "🎙" },
+    ],
+  },
+  {
+    title: "お客様",
+    items: [
+      { href: "/customers", label: "顧客管理", icon: "◉" },
+      { href: "/follow", label: "追客ボード", icon: "☎" },
+      { href: "/line", label: "LINE送信", icon: "💬" },
+      { href: "/after", label: "アフター", icon: "♡" },
+    ],
+  },
+  {
+    title: "書類",
+    items: [
+      { href: "/surveys", label: "現地調査", icon: "✎" },
+      { href: "/reports", label: "報告書", icon: "▧" },
+      { href: "/estimates", label: "見積・積算", icon: "¥" },
+      { href: "/import", label: "見積書の取り込み", icon: "⇪" },
+      { href: "/files", label: "ファイル", icon: "🗂" },
+    ],
+  },
+  {
+    title: "経営",
+    items: [
+      { href: "/dashboard", label: "ダッシュボード", icon: "▥" },
+      { href: "/mq", label: "経営管理", icon: "∑", mq: true },
+      { href: "/monthly", label: "月次レポート", icon: "▨", mq: true },
+    ],
+  },
+  {
+    title: "資材・設定",
+    items: [
+      { href: "/stock", label: "在庫", icon: "▦" },
+      { href: "/vendors", label: "協力業者・単価表", icon: "⚒" },
+      { href: "/masters", label: "マスター", icon: "≡" },
+      { href: "/link", label: "連携", icon: "⇄" },
+      { href: "/settings", label: "設定", icon: "⚙" },
+    ],
+  },
 ];
+const NAV = GROUPS.flatMap((g) => g.items);
 
-const MOBILE_NAV = ["/", "/andon", "/approvals", "/customers", "/estimates"].map((h) => NAV.find((n) => n.href === h)!);
+const MOBILE_NAV = ["/", "/cases", "/tasks", "/andon"].map((h) => NAV.find((n) => n.href === h)!);
 
 function useTheme() {
   const [dark, setDark] = useState(false);
@@ -101,6 +133,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const state = useAppState();
   const theme = useTheme();
   const session = useSession();
+  const [menu, setMenu] = useState(false);
+  useEffect(() => setMenu(false), [pathname]);
   useEffect(() => {
     void boot();
   }, []);
@@ -111,6 +145,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const cloud = session.mode === "cloud";
 
   const user = state?.users.find((u) => u.id === state.currentUserId);
+  const mqOk = can(user?.role, "mq.view");
+  const taskCount = state ? urgentTasks(state.tasks ?? [], state.currentUserId, todayIso()).length : 0;
 
   return (
     <div className="min-h-dvh">
@@ -120,20 +156,27 @@ export function AppShell({ children }: { children: ReactNode }) {
           <div className="text-[11px] font-semibold tracking-[.2em] text-brand">NISHIYAMA OS</div>
           <div className="mt-0.5 text-sm font-semibold">{state?.company.brandName ?? "プロタイムズ富士吉田店"}</div>
         </div>
-        <nav className="flex-1 space-y-0.5 px-3">
-          {NAV.filter((n) => (n.href !== "/mq" && n.href !== "/monthly") || can(state?.users.find((u) => u.id === state.currentUserId)?.role, "mq.view")).map((n) => (
-            <Link
-              key={n.href}
-              href={n.href}
-              className={cx(
-                "flex h-11 items-center gap-3 rounded-xl px-3 text-[15px] transition",
-                isActive(pathname, n.href) ? "bg-accent text-accent-fg font-semibold" : "text-fg hover:bg-surface-2",
-              )}
-            >
-              <span className="w-5 text-center text-base opacity-80">{n.icon}</span>
-              {n.label}
-            </Link>
-          ))}
+        <nav className="flex-1 overflow-y-auto px-3 pb-3">
+          {GROUPS.map((g) => {
+            const items = g.items.filter((n) => !n.mq || mqOk);
+            if (!items.length) return null;
+            return (
+              <div key={g.title} className="mb-2">
+                <div className="px-3 pt-2 pb-1 text-[11px] font-semibold tracking-wider text-muted">{g.title}</div>
+                {items.map((n) => (
+                  <Link
+                    key={n.href}
+                    href={n.href}
+                    className={cx("flex h-10 items-center gap-3 rounded-xl px-3 text-[15px] transition", isActive(pathname, n.href) ? "bg-accent font-semibold text-accent-fg" : "text-fg hover:bg-surface-2")}
+                  >
+                    <span className="w-5 text-center text-base opacity-80">{n.icon}</span>
+                    {n.label}
+                    {n.href === "/tasks" && taskCount > 0 && <span className={cx("num ml-auto rounded-full px-2 text-xs", isActive(pathname, n.href) ? "bg-white/20" : "bg-danger text-white")}>{taskCount}</span>}
+                  </Link>
+                ))}
+              </div>
+            );
+          })}
         </nav>
         <div className="space-y-3 border-t border-line p-4">
           {state && cloud && (
@@ -193,6 +236,46 @@ export function AppShell({ children }: { children: ReactNode }) {
       {state && <SoraAssistant />}
       {state && <AutoSync />}
 
+      {/* 全メニュー（iPhone・iPad縦） */}
+      {menu && (
+        <div className="no-print fixed inset-0 z-30 overflow-y-auto bg-bg/95 px-4 pt-4 pb-28 backdrop-blur-xl lg:hidden" onClick={() => setMenu(false)}>
+          {GROUPS.map((g) => {
+            const items = g.items.filter((n) => !n.mq || mqOk);
+            if (!items.length) return null;
+            return (
+              <div key={g.title} className="mb-4">
+                <div className="mb-1.5 text-xs font-semibold tracking-wider text-muted">{g.title}</div>
+                <div className="grid grid-cols-3 gap-2">
+                  {items.map((n) => (
+                    <Link key={n.href} href={n.href} className={cx("flex h-20 flex-col items-center justify-center gap-1 rounded-2xl border text-xs", isActive(pathname, n.href) ? "border-accent bg-accent text-accent-fg" : "border-line bg-surface")}>
+                      <span className="text-xl">{n.icon}</span>
+                      {n.label}
+                    </Link>
+                  ))}
+                </div>
+              </div>
+            );
+          })}
+          {state && !cloud && (
+            <label className="block text-xs text-muted" onClick={(e) => e.stopPropagation()}>
+              ログイン中（デモ切替）
+              <select className="mt-1 h-11 w-full rounded-lg border border-line bg-surface-2 px-2 text-sm text-fg" value={state.currentUserId} onChange={(e) => update((d) => void (d.currentUserId = e.target.value), { action: "ユーザー切替", entity: "user", entityId: e.target.value })}>
+                {state.users.map((u) => (
+                  <option key={u.id} value={u.id}>
+                    {u.name}（{ROLE_LABEL[u.role]}）
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          {cloud && (
+            <button onClick={() => void signOut()} className="h-11 w-full rounded-xl border border-line text-sm text-muted">
+              ログアウト（{user?.name}）
+            </button>
+          )}
+        </div>
+      )}
+
       {/* 下部タブ（iPhone・iPad縦） */}
       <nav className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden">
         <div className="grid grid-cols-5">
@@ -200,12 +283,18 @@ export function AppShell({ children }: { children: ReactNode }) {
             <Link
               key={n.href}
               href={n.href}
-              className={cx("flex h-16 flex-col items-center justify-center gap-0.5 text-[11px]", isActive(pathname, n.href) ? "text-accent font-semibold" : "text-muted")}
+              onClick={() => setMenu(false)}
+              className={cx("relative flex h-16 flex-col items-center justify-center gap-0.5 text-[11px]", isActive(pathname, n.href) && !menu ? "font-semibold text-accent" : "text-muted")}
             >
               <span className="text-lg">{n.icon}</span>
               {n.label}
+              {n.href === "/tasks" && taskCount > 0 && <span className="num absolute top-2 right-[calc(50%-1.4rem)] rounded-full bg-danger px-1.5 text-[10px] text-white">{taskCount}</span>}
             </Link>
           ))}
+          <button onClick={() => setMenu(!menu)} className={cx("flex h-16 flex-col items-center justify-center gap-0.5 text-[11px]", menu ? "font-semibold text-accent" : "text-muted")}>
+            <span className="text-lg">☰</span>
+            メニュー
+          </button>
         </div>
       </nav>
     </div>

@@ -3,7 +3,11 @@ import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle, useMe } from "@/lib/store/selectors";
-import { patchReport, saveNewReport } from "@/lib/store/actions";
+import { importReportFile, patchReport, saveNewReport } from "@/lib/store/actions";
+import { useBlobUrl } from "@/lib/store/useBlobUrl";
+import { getBlob } from "@/lib/store/useBlobUrl";
+import { SaveToOneDriveModal } from "@/components/files/SaveToOneDrive";
+import { useRef } from "react";
 import { callAi, aiStatus } from "@/lib/ai/client";
 import { buildReportSections, ratingsOf, type ReportInput } from "@/lib/domain/report-builder";
 import type { Report, ReportSection } from "@/lib/domain/types";
@@ -100,13 +104,20 @@ export default function ReportPage() {
     download(new Blob(["﻿", html], { type: "application/msword" }), `${b.customer.name}様邸_診断報告書_v${report.version}.doc`);
   }
 
-  if (!b.survey)
+  const importBtn = <ImportReportButton caseId={id} onDone={setSelId} />;
+
+  if (!b.survey && !report)
     return (
-      <Empty title="現地調査がまだありません">
-        <LinkButton href={`/cases/${id}/survey`} variant="primary" className="mt-3">
-          現地調査を始める
-        </LinkButton>
-      </Empty>
+      <Card>
+        <h2 className="text-xl font-bold">現地調査報告書</h2>
+        <p className="mt-1 text-sm text-muted">ここで作るには、先に現地調査（写真・チェック）を記録します。すでに別で作った報告書（PDF・写真）があれば、そのまま取り込めます。</p>
+        <div className="mt-4 flex flex-wrap gap-2">
+          <LinkButton href={`/cases/${id}/survey`} variant="primary" size="lg">
+            ✎ 現地調査を始める
+          </LinkButton>
+          {importBtn}
+        </div>
+      </Card>
     );
 
   const GenerateButtons = (
@@ -123,7 +134,7 @@ export default function ReportPage() {
   if (!report)
     return (
       <Card>
-        <h2 className="text-xl font-bold">診断報告書を作成</h2>
+        <h2 className="text-xl font-bold">現地調査報告書を作成</h2>
         <p className="mt-1 text-sm text-muted">現地調査の記録と、担当者が確定した所見（{confirmedFindings.length}件）・報告書掲載の写真から下書きを作成します。</p>
         {pending > 0 && (
           <div className="mt-3">
@@ -132,9 +143,35 @@ export default function ReportPage() {
             </Callout>
           </div>
         )}
-        <div className="mt-4">{GenerateButtons}</div>
+        <div className="mt-4 flex flex-wrap gap-2">
+          {GenerateButtons}
+          {importBtn}
+        </div>
         {err && <p className="mt-2 text-sm text-danger">{err}</p>}
       </Card>
+    );
+
+  if (report.importedFile)
+    return (
+      <div>
+        <div className="no-print mb-4 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Select value={report.id} onChange={(e) => setSelId(e.target.value)} className="h-10 w-auto">
+              {b.reports.map((r) => (
+                <option key={r.id} value={r.id}>
+                  第{r.version}版（{r.status}・{r.generatedBy}）{jpDateTime(r.createdAt)}
+                </option>
+              ))}
+            </Select>
+            <Badge tone="ok">取り込み済み</Badge>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {importBtn}
+            {b.survey && GenerateButtons}
+          </div>
+        </div>
+        <ImportedReportView report={report} caseId={id} who={s.users.find((u) => u.id === report.createdBy)?.name} />
+      </div>
     );
 
   const setSection = (key: string, patch: Partial<ReportSection>) =>
@@ -281,4 +318,72 @@ function download(blob: Blob, name: string) {
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 2000);
+}
+
+function ImportReportButton({ caseId, onDone }: { caseId: string; onDone: (id: string) => void }) {
+  const ref = useRef<HTMLInputElement>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <>
+      <Button
+        size="lg"
+        disabled={busy}
+        onClick={() => ref.current?.click()}
+      >
+        {busy ? "取り込み中…" : "⇪ 作ってある報告書を取り込む"}
+      </Button>
+      <input
+        ref={ref}
+        type="file"
+        hidden
+        accept="application/pdf,image/*"
+        onChange={async (e) => {
+          const f = e.target.files?.[0];
+          e.target.value = "";
+          if (!f) return;
+          if (f.size > 25 * 1024 * 1024) return alert("25MBまでのファイルを選んでください");
+          setBusy(true);
+          try {
+            onDone(await importReportFile(caseId, f));
+          } finally {
+            setBusy(false);
+          }
+        }}
+      />
+    </>
+  );
+}
+
+function ImportedReportView({ report, caseId, who }: { report: Report; caseId: string; who?: string }) {
+  const f = report.importedFile!;
+  const url = useBlobUrl(f.blobKey);
+  const [toDrive, setToDrive] = useState(false);
+  const cs = useAppState()?.cases.find((c) => c.id === caseId);
+  return (
+    <Card>
+      <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-sm">
+        <div>
+          <b>{report.title}</b>
+          <span className="ml-2 text-muted">
+            {f.fileName} ・ {who ?? ""} が {jpDateTime(report.createdAt)} に取り込み
+          </span>
+        </div>
+        <div className="flex gap-2">
+          {url && (
+            <a href={url} download={f.fileName} className="inline-flex h-9 items-center rounded-xl border border-line px-3">
+              ⬇ ダウンロード
+            </a>
+          )}
+          <Button size="sm" onClick={() => setToDrive(true)}>
+            🗂 OneDriveに保存
+          </Button>
+        </div>
+      </div>
+      {!url && <div className="p-10 text-center text-muted">読み込んでいます…</div>}
+      {/* eslint-disable-next-line @next/next/no-img-element */}
+      {url && f.mimeType.startsWith("image/") && <img src={url} alt={report.title} className="mx-auto max-h-[80dvh] rounded-xl" />}
+      {url && !f.mimeType.startsWith("image/") && <iframe src={url} title={report.title} className="h-[80dvh] w-full rounded-xl border border-line bg-white" />}
+      <SaveToOneDriveModal open={toDrive} onClose={() => setToDrive(false)} items={[{ name: f.fileName, get: () => getBlob(f.blobKey) }]} startPath={cs?.driveFolder} />
+    </Card>
+  );
 }

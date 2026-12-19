@@ -249,6 +249,20 @@ async function createBaseSeed(): Promise<AppState> {
     mqProjects: [],
     mqBooks: [],
     andonTracks: [],
+    tasks: demoTasks(t),
     andonConfig: structuredClone(DEFAULT_ANDON_CONFIG),
   };
+}
+
+/** デモ用のタスク（架空） */
+function demoTasks(t: string): import("../domain/tasks").Task[] {
+  const d = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
+  const T = (id: string, title: string, p: Partial<import("../domain/tasks").Task>) => ({ id, title, assigneeId: "u-president", requestedById: "u-president", createdAt: t, updatedAt: t, ...p });
+  return [
+    T("tk-1", "銀行へ決算書類を提出", { due: d(2), priority: "高" }),
+    T("tk-2", "来月のチラシ原稿を確認", { due: d(6) }),
+    T("tk-3", "協力業者の単価表を見直す", {}),
+    T("tk-4", "山田様邸の色見本を準備してほしい", { requestedById: "u-sales", due: d(1), caseId: "cs-1" }),
+    T("tk-5", "足場業者に来週の空きを確認", { assigneeId: "u-const", due: d(3) }),
+  ];
 }

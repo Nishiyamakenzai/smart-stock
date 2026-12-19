@@ -1,4 +1,5 @@
 "use client";
+import { lineShareUrl } from "@/lib/domain/line";
 /**
  * 連絡履歴・次回アクション・LINE文面づくり（案件画面と追客ボードで共通）
  */
@@ -253,6 +254,9 @@ export function FollowMessage({ caseId }: { caseId: string }) {
             <Button variant="primary" className="flex-1" onClick={copy}>
               {copied ? "コピーしました ✓" : "コピーする"}
             </Button>
+            <a href={lineShareUrl(msg)} target="_blank" rel="noreferrer" className="inline-flex h-11 items-center rounded-xl border border-[#06C755] px-4 text-sm text-[#06C755]">
+              LINEで送る
+            </a>
             <Button
               onClick={() => {
                 logContact(caseId, { channel: "LINE", note: `【送信】${msg.slice(0, 120)}${msg.length > 120 ? "…" : ""}`, nextActionDate: addDays(todayIso(), 7), nextAction: "返信の確認" });
@@ -262,7 +266,7 @@ export function FollowMessage({ caseId }: { caseId: string }) {
               送ったので記録
             </Button>
           </div>
-          <p className="text-xs text-muted">送信はLINEアプリから行ってください（このシステムからは自動送信しません）。</p>
+          <p className="text-xs text-muted">送信はLINEアプリから行ってください（このシステムからは自動送信しません）。公式LINEで送るときは「LINE送信」画面へ。</p>
         </>
       )}
     </div>

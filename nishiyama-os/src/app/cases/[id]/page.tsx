@@ -1,6 +1,7 @@
 "use client";
 import Link from "next/link";
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
+import { StepGuide } from "@/components/cases/StepGuide";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle } from "@/lib/store/selectors";
 import { patchCase } from "@/lib/store/actions";
@@ -39,12 +40,14 @@ function SalesCard({ caseId }: { caseId: string }) {
 
 export default function CaseOverview() {
   const { id } = useParams<{ id: string }>();
+  const sp = useSearchParams();
   const s = useAppState()!;
   const b = useCaseBundle(id)!;
   const c = b.case;
   const partsDone = Object.values(b.survey?.parts ?? {}).filter((p) => p?.status === "調査済").length;
   const pending = b.findings.filter((f) => f.status === "候補").length;
 
+  const justCreated = sp.get("new") === "1";
   const next = !b.survey
     ? { href: `/cases/${id}/survey`, label: "現地調査を始める" }
     : pending > 0
@@ -97,12 +100,12 @@ export default function CaseOverview() {
         <QuantitiesCard p={b.property} />
       </div>
       <div className="space-y-4">
-        <Card>
-          <div className="text-sm text-muted">次の作業</div>
-          <LinkButton href={next.href} variant="primary" size="lg" className="mt-2 w-full">
-            {next.label} →
-          </LinkButton>
-        </Card>
+        {justCreated && (
+          <div className="rounded-2xl bg-ok/10 p-4 text-sm text-ok">
+            ✓ 案件を登録しました。案件進捗（ANDON）にも記録されています。次は「現地調査」です。
+          </div>
+        )}
+        <StepGuide caseId={id} />
         <Card title="顧客">
           <div className="space-y-1 text-sm">
             <div className="text-base font-semibold">{b.customer.name} 様</div>

@@ -26,7 +26,7 @@ interface Line {
 
 const yen = (n: number) => Math.round(n).toLocaleString("ja-JP");
 
-export function MorningBrief() {
+export function MorningBrief({ skipOwn }: { skipOwn?: boolean } = {}) {
   const s = useAppState()!;
   const { can } = useMe();
   const wx = useWeather();
@@ -56,7 +56,7 @@ export function MorningBrief() {
     }
 
     // 承認
-    if (can("estimate.approve") || can("order.approve") || can("report.approve")) {
+    if (!skipOwn && (can("estimate.approve") || can("order.approve") || can("report.approve"))) {
       const n = [s.estimates, s.reports, s.contracts, s.subOrders].reduce((k, xs) => k + (xs as { caseId: string; status: string }[]).filter((x) => ids.has(x.caseId) && x.status === "承認待ち").length, 0);
       if (n) out.push({ icon: "✓", text: `承認待ちが${n}件あります`, href: "/approvals", tone: "info" });
     }
@@ -64,13 +64,13 @@ export function MorningBrief() {
     // 入金
     const recv = receivables(s.contracts.filter((c) => ids.has(c.caseId)), today);
     const late = recv.filter((r) => (r.overdueDays ?? 0) > 0);
-    if (late.length) out.push({ icon: "¥", text: `入金遅れ ${late.length}件（合計¥${yen(late.reduce((n, r) => n + r.amount, 0))}）：${late.slice(0, 2).map((r) => `${nameOf(r.caseId)} ${r.label}`).join("、")}${late.length > 2 ? " ほか" : ""}`, href: `/cases/${late[0].caseId}/billing`, tone: "danger" });
+    if (!skipOwn && late.length) out.push({ icon: "¥", text: `入金遅れ ${late.length}件（合計¥${yen(late.reduce((n, r) => n + r.amount, 0))}）：${late.slice(0, 2).map((r) => `${nameOf(r.caseId)} ${r.label}`).join("、")}${late.length > 2 ? " ほか" : ""}`, href: `/cases/${late[0].caseId}/billing`, tone: "danger" });
     const noInv = recv.filter((r) => !r.invoiced && r.overdueDays !== null && r.overdueDays >= -7 && r.overdueDays <= 0);
-    if (noInv.length) out.push({ icon: "✉", text: `請求書をつくる時期：${noInv.map((r) => `${nameOf(r.caseId)} ${r.label}`).join("、")}`, href: `/cases/${noInv[0].caseId}/billing`, tone: "warn" });
+    if (!skipOwn && noInv.length) out.push({ icon: "✉", text: `請求書をつくる時期：${noInv.map((r) => `${nameOf(r.caseId)} ${r.label}`).join("、")}`, href: `/cases/${noInv[0].caseId}/billing`, tone: "warn" });
 
     // 追客
     const follows = cases.filter((c) => followState(c, s.contacts, today, s.goals).overdue);
-    if (follows.length) out.push({ icon: "☎", text: `追客 ${follows.length}件（${follows.slice(0, 3).map((c) => nameOf(c.id)).join("、")}${follows.length > 3 ? " ほか" : ""}）`, href: "/follow" });
+    if (follows.length && (!skipOwn || follows.some((c) => c.salesUserId !== s.currentUserId))) out.push({ icon: "☎", text: `${skipOwn ? "チーム全体の" : ""}追客 ${follows.length}件（${follows.slice(0, 3).map((c) => nameOf(c.id)).join("、")}${follows.length > 3 ? " ほか" : ""}）`, href: "/follow" });
 
     // アフター
     const af = afterTasks({ cases, siteSheets: s.siteSheets, contracts: s.contracts }, today, 7);
@@ -84,7 +84,7 @@ export function MorningBrief() {
       if (ol.length) out.push({ icon: "▦", text: `注文が必要な塗料 ${ol.length}品目（${ol.slice(0, 2).map((o) => `${o.paintName.replace(/^アステックペイント\s*/, "")} ${o.cans}缶`).join("、")}${ol.length > 2 ? " ほか" : ""}）`, href: "/stock" });
     }
     return out;
-  }, [s, wx, ss.snap, today, can]);
+  }, [s, wx, ss.snap, today, can, skipOwn]);
 
   const w = wx?.days.find((d) => d.date === today);
   const w2 = wx?.days.find((d) => d.date > today);

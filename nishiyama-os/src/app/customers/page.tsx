@@ -3,13 +3,11 @@ import Link from "next/link";
 import { useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { STATUS_TONE, visibleCases } from "@/lib/store/selectors";
-import { Badge, Button, Empty, Input, PageHeader } from "@/components/ui";
-import { NewCustomerModal } from "@/components/NewCustomerModal";
+import { Badge, Empty, Input, LinkButton, PageHeader } from "@/components/ui";
 
 export default function CustomersPage() {
   const s = useAppState()!;
   const [q, setQ] = useState("");
-  const [open, setOpen] = useState(false);
   const cases = visibleCases(s);
   const visibleCustomerIds = new Set(cases.map((c) => c.customerId));
   const list = s.customers
@@ -17,10 +15,10 @@ export default function CustomersPage() {
     .filter((c) => !q || [c.name, c.kana, c.phone, c.address].some((v) => v?.includes(q)));
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title="顧客管理" subtitle="顧客・物件・案件は共通IDで連携しています" actions={<Button variant="primary" size="lg" onClick={() => setOpen(true)}>＋ 新規登録</Button>} />
+      <PageHeader title="顧客管理" subtitle="顧客・物件・案件は共通IDで連携しています" actions={<LinkButton href="/cases/new" variant="primary" size="lg">＋ 案件登録</LinkButton>} />
       <Input placeholder="氏名・フリガナ・電話番号・住所で検索" value={q} onChange={(e) => setQ(e.target.value)} className="mb-4 h-12" />
       {list.length === 0 ? (
-        <Empty title="該当する顧客がいません">「新規登録」から登録してください</Empty>
+        <Empty title="該当する顧客がいません">「案件登録」から登録してください</Empty>
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
           {list.map((c) => {
@@ -47,7 +45,6 @@ export default function CustomersPage() {
           })}
         </div>
       )}
-      <NewCustomerModal open={open} onClose={() => setOpen(false)} />
     </div>
   );
 }

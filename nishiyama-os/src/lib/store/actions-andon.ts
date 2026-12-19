@@ -5,7 +5,7 @@
  * - actOnProcess：完了・不要・保留・問題あり・未完了に戻す（ANDONと同じ）
  */
 import { getState, update, type AppState } from "./state";
-import { applyAuto, deriveStatus, newTrack, SYSTEM_ACTOR, type AndonConfig, type AndonContext, type AndonStatus, type AndonTrack } from "../domain/andon";
+import { applyAuto, deriveStatus, newTrack, stampText, SYSTEM_ACTOR, type AndonConfig, type AndonContext, type AndonStatus, type AndonTrack } from "../domain/andon";
 import { CASE_STATUSES, type CaseStatus } from "../domain/types";
 import { nowIso, todayIso, uid } from "../util/id";
 import { createCustomerWithCase } from "./actions";
@@ -22,6 +22,8 @@ function ctxOf(s: AppState): AndonContext {
     subOrders: s.subOrders,
     orders: s.orders,
     siteSheets: s.siteSheets,
+    users: s.users,
+    customers: s.customers,
   };
 }
 
@@ -78,7 +80,7 @@ export function actOnProcess(caseId: string, processIds: string[], action: ProcA
       let detail = "";
       switch (action) {
         case "complete":
-          Object.assign(p, { status: "完了", actualAssigneeId: opts.actorId, completedAt: now, problemNote: undefined, note: opts.reason ?? p.note, auto: undefined });
+          Object.assign(p, { status: "完了", actualAssigneeId: opts.actorId, completedAt: now, problemNote: undefined, note: opts.reason ?? (p.note || stampText(now, d.users.find((u) => u.id === opts.actorId)?.name, "完了")), auto: undefined });
           detail = opts.reason ? `完了：${opts.reason}` : "完了";
           break;
         case "skip":

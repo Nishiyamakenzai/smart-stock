@@ -60,7 +60,7 @@ export default function LinkPage() {
       <h2 className="mt-6 mb-2 font-semibold">③ 何をつなぐか</h2>
       <div className="grid gap-3 md:grid-cols-3">
         <Card title="在庫（スマートストック）">
-          {mainOk ? <Badge tone="ok">● 連携中</Badge> : <Badge tone="neutral">未接続</Badge>}
+          {mainOk ? <Badge tone="ok">● 連携中{ss.snap ? `（全${ss.snap.items.length}品目）` : ""}</Badge> : <Badge tone="neutral">未接続（①でログインすると全品目が自動でつながります）</Badge>}
           <p className="mt-2 text-sm text-muted">在庫画面での入庫・出庫・品目の追加/変更はスマートストックにも入り、スマートストックで変えたものは1分以内にこちらに出ます。</p>
         </Card>
         <Card title="経営管理（COATEX）">

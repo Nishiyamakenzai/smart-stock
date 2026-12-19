@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { applyAuto, countDone, currentProcess, DEFAULT_ANDON_CONFIG, deriveStatus, nextNeeded, newTrack, phaseOf, type AndonContext } from "./andon";
-import type { Case, Contract, Estimate, Property } from "./types";
+import type { Case, Contract, Estimate, Property, Report } from "./types";
 
 const T = "2026-12-01T00:00:00.000Z";
 const cs: Case = { id: "cs", storeId: "st", customerId: "cu", propertyId: "pr", title: "架空 様邸", status: "問合せ", salesUserId: "u", inquiryDate: "2026-11-30", createdAt: T, updatedAt: T };
@@ -61,7 +61,7 @@ describe("案件進捗（ANDON方式）", () => {
   it("案件登録しただけで「初回対応」「案件登録」が自動で完了", () => {
     const t = applyAuto(base, ctx(), TODAY);
     expect(st(t, "初回対応").status).toBe("完了");
-    expect(st(t, "案件登録")).toMatchObject({ status: "完了", auto: true, actualAssigneeId: "system" });
+    expect(st(t, "案件登録")).toMatchObject({ status: "完了", auto: true, actualAssigneeId: "u" });
     expect(currentProcess(t.processes)?.name).toBe("現地調査");
     expect(t.status).toBe("進行中");
   });
@@ -116,5 +116,16 @@ describe("案件進捗（ANDON方式）", () => {
     expect(deriveStatus("完工・近隣挨拶", "complete")).toBe("工事完了・最終確認");
     expect(deriveStatus("完了", "complete")).toBe("完了");
     expect(deriveStatus("見積書", "complete")).toBeNull();
+  });
+});
+
+describe("だれが・いつ", () => {
+  it("自動で完了した工程に担当者と日時をメモする", () => {
+    const base = newTrack("cs", DEFAULT_ANDON_CONFIG, T);
+    const rep = { id: "r1", caseId: "cs", version: 1, status: "承認待ち", orientation: "portrait", title: "報告書", reportDate: "2026-12-05", sections: [], ratings: {}, generatedBy: "手入力", createdBy: "yu", createdAt: "2026-12-05T05:00:00.000Z", updatedAt: "2026-12-05T05:05:00.000Z", submittedAt: "2026-12-05T05:05:00.000Z" } as unknown as Report;
+    const t = applyAuto(base, { ...ctx(), reports: [rep], users: [{ id: "yu", name: "ゆうゆう" }], customers: [{ id: "cu", name: "架空" }] }, TODAY);
+    const p = t.processes.find((x) => x.name === "診断報告書")!;
+    expect(p).toMatchObject({ status: "完了", actualAssigneeId: "yu" });
+    expect(p.note).toBe("12/5 14:05 ゆうゆう：架空様の現地調査報告書を作成");
   });
 });

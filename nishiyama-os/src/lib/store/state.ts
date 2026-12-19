@@ -5,6 +5,7 @@
  * - 変更は即座にメモリに反映し、300ms後に IndexedDB へ自動保存（下書き自動保存）
  * - 本番では Repository 層を Supabase 実装に差し替える（docs/DESIGN.md 参照）
  */
+import type { Task } from "../domain/tasks";
 import { useSyncExternalStore } from "react";
 import type {
   AiUsage,
@@ -38,7 +39,7 @@ import type { AndonConfig, AndonTrack } from "../domain/andon";
 import { idb } from "./idb";
 import { nowIso, uid } from "../util/id";
 
-export const SCHEMA_VERSION = 5;
+export const SCHEMA_VERSION = 6;
 
 export interface AppState {
   schemaVersion: number;
@@ -79,6 +80,8 @@ export interface AppState {
   // ── v5：案件進捗（ANDON方式） ──
   andonTracks: AndonTrack[];
   andonConfig: AndonConfig;
+  // ── v6：タスク管理 ──
+  tasks: Task[];
 }
 
 /** 古い形式の保存データを最新形式に移行する（入力済みのデータは消さない） */
@@ -120,6 +123,10 @@ async function migrate(s: AppState): Promise<AppState> {
     s.andonTracks ??= [];
     s.andonConfig ??= structuredClone(DEFAULT_ANDON_CONFIG);
     s.schemaVersion = 5;
+  }
+  if (s.schemaVersion === 5) {
+    s.tasks ??= [];
+    s.schemaVersion = 6;
   }
   return s;
 }

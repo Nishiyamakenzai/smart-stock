@@ -187,6 +187,7 @@ function emptyCloudState(member: Member): AppState {
     mqProjects: [],
     mqBooks: [],
     andonTracks: [],
+    tasks: [],
     andonConfig: structuredClone(DEFAULT_ANDON_CONFIG),
   };
 }
@@ -391,8 +392,12 @@ class SyncEngine {
   private async uploadBlobs() {
     const s = getState();
     let failed = "";
-    for (const m of s.media) {
-      for (const key of [m.blobKey, m.annotatedBlobKey]) {
+    const files = [
+      ...s.media.map((m) => ({ keys: [m.blobKey, m.annotatedBlobKey], mimeType: m.mimeType })),
+      ...s.reports.filter((r) => r.importedFile).map((r) => ({ keys: [r.importedFile!.blobKey], mimeType: r.importedFile!.mimeType })),
+    ];
+    for (const m of files) {
+      for (const key of m.keys) {
         if (!key || this.meta.uploaded[key]) continue;
         const blob = await idb.getBlob(key);
         if (!blob) continue; // 他の端末で撮った写真（表示時に取り寄せる）

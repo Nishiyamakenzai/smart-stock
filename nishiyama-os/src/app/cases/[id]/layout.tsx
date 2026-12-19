@@ -46,9 +46,14 @@ export default function CaseLayout({ children }: { children: ReactNode }) {
           <span>›</span>
           <span className="truncate">{b.case.title}</span>
           <Badge tone={STATUS_TONE[b.case.status]}>{b.case.status}</Badge>
-          <Link href={`/files?case=${id}`} className="ml-auto rounded-lg border border-line px-2 py-1 text-xs text-fg hover:bg-surface-2">
-            🗂 ファイル
-          </Link>
+          <span className="ml-auto flex gap-1.5">
+            <Link href={`/line?case=${id}`} className="rounded-lg border border-[#06C755]/40 px-2 py-1 text-xs text-[#06C755] hover:bg-surface-2">
+              💬 LINE
+            </Link>
+            <Link href={`/files?case=${id}`} className="rounded-lg border border-line px-2 py-1 text-xs text-fg hover:bg-surface-2">
+              🗂 ファイル
+            </Link>
+          </span>
         </div>
         <Link
           href={andonHref}

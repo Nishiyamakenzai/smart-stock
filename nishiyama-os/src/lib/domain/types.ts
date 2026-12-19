@@ -76,6 +76,9 @@ export interface Customer {
   address?: string;
   note?: string;
   externalRefs?: ExternalRef[];
+  /** 公式LINEの友だち（Messaging API の userId）と表示名。紐付けると「確認して送信」できる */
+  lineUserId?: string;
+  lineName?: string;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }
@@ -201,6 +204,8 @@ export interface Case {
   /** 見込み金額（税込）。見積がまだない案件の着地見込みに使う */
   expectedAmount?: number;
   lostReason?: string;
+  /** 登録した人 */
+  createdBy?: ID;
   /** OneDrive（共有ドキュメント）でのこの案件のフォルダ（ライブラリの一番上からの場所） */
   driveFolder?: string;
   createdAt: ISODateTime;
@@ -466,7 +471,9 @@ export interface Report {
   reportDate: ISODate;
   sections: ReportSection[];
   ratings: Partial<Record<PartKey, Rating | null>>;
-  generatedBy: "AI" | "テンプレート" | "手入力";
+  generatedBy: "AI" | "テンプレート" | "手入力" | "取り込み";
+  /** 取り込んだ報告書（PDF・画像）。sections は空でもよい */
+  importedFile?: { blobKey: string; fileName: string; mimeType: string };
   aiMode?: "claude" | "demo";
   createdBy: ID;
   createdAt: ISODateTime;

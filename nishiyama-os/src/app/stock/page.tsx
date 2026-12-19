@@ -61,6 +61,14 @@ export default function StockPage() {
   return (
     <div className="mb-24">
       <PageHeader title="在庫（スマートストック連動）" subtitle="スマートストックの在庫と連動しています。ここで入庫・出庫・品目の追加をするとスマートストックにも入り、スマートストックで変えたものもここに出ます。ほかの現場で使う予定の分を差し引いた「使える在庫」と「注文が必要なもの」も出します。" />
+      {ss.snap && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl border border-ok/30 bg-ok/5 px-3 py-2 text-sm">
+          <Badge tone="ok">● 連動中</Badge>
+          <span>
+            スマートストックの<b>全{ss.snap.items.length}品目</b>をすべて紐付けています（最終読み込み {new Date(ss.snap.fetchedAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}・1分ごとに自動更新）
+          </span>
+        </div>
+      )}
       <ConnectCard admin={admin} />
       {ss.error && (
         <div className="mt-3">

@@ -3,29 +3,27 @@ import Link from "next/link";
 import { useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { caseBundle, STATUS_TONE, visibleCases } from "@/lib/store/selectors";
-import { Badge, Button, Empty, PageHeader, Tabs } from "./ui";
-import { NewCustomerModal } from "./NewCustomerModal";
+import { Badge, Empty, LinkButton, PageHeader, Tabs } from "./ui";
 import { computePlanTotals, yen } from "@/lib/domain/estimate-calc";
 import { jpDate } from "@/lib/util/id";
 
 type View = "survey" | "report" | "estimate";
 const META: Record<View, { title: string; sub: string; path: string }> = {
   survey: { title: "現地調査", sub: "調査する案件を選んでください", path: "survey" },
-  report: { title: "診断報告書", sub: "AIが下書きを作成し、担当者が確認・承認して確定します", path: "report" },
+  report: { title: "現地調査報告書", sub: "ここで作る（AI下書き→確認→承認）か、作ってある報告書を取り込みます", path: "report" },
   estimate: { title: "見積・積算", sub: "現地調査データ・自然言語指示から見積を作成します", path: "estimates" },
 };
 
 export function CaseList({ view }: { view: View }) {
   const s = useAppState()!;
   const [filter, setFilter] = useState<"active" | "all">("active");
-  const [open, setOpen] = useState(false);
   const cases = visibleCases(s)
     .filter((c) => filter === "all" || !["完工", "失注"].includes(c.status))
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt));
   const m = META[view];
   return (
     <div className="mx-auto max-w-5xl">
-      <PageHeader title={m.title} subtitle={m.sub} actions={<Button variant="primary" onClick={() => setOpen(true)}>＋ 新規顧客・案件</Button>} />
+      <PageHeader title={m.title} subtitle={m.sub} actions={<LinkButton href="/cases/new" variant="primary">＋ 案件登録</LinkButton>} />
       <Tabs value={filter} onChange={setFilter} items={[{ value: "active", label: "進行中" }, { value: "all", label: "すべて" }]} className="mb-4" />
       {cases.length === 0 && <Empty title="案件がありません" />}
       <div className="space-y-2">
@@ -56,7 +54,6 @@ export function CaseList({ view }: { view: View }) {
           );
         })}
       </div>
-      <NewCustomerModal open={open} onClose={() => setOpen(false)} />
     </div>
   );
 }

@@ -7,7 +7,7 @@
  *   対応する工程を自動で「完了」にする（日付はその出来事の日付）。
  * - 人が「未完了に戻す」をした工程は、二度と自動で完了にしない。
  */
-import type { Case, Contract, Estimate, Property, PurchaseOrderDraft, Report, SiteSheet, SubOrder, Survey } from "./types";
+import type { Case, Contract, Customer, Estimate, Property, PurchaseOrderDraft, Report, SiteSheet, SubOrder, Survey, User } from "./types";
 
 export type AndonStatus = "進行中" | "成約" | "施工中" | "工事完了・最終確認" | "完了" | "保留" | "失注" | "取消";
 export const ANDON_STATUSES: AndonStatus[] = ["進行中", "成約", "施工中", "工事完了・最終確認", "完了", "保留", "失注", "取消"];
@@ -225,12 +225,26 @@ export interface AndonContext {
   subOrders: SubOrder[];
   orders: PurchaseOrderDraft[];
   siteSheets: SiteSheet[];
+  /** だれが・いつやったかを工程のメモに残すため */
+  users?: Pick<User, "id" | "name">[];
+  customers?: Pick<Customer, "id" | "name">[];
 }
 
 export interface AutoEvent {
   name: string;
   at: string;
   why: string;
+  /** やった人（ユーザーID） */
+  by?: string;
+  /** 実際にやった日時（分まで） */
+  stamp?: string;
+}
+
+/** 「12/19 14:05 佐藤：山田様の見積書を作成」 */
+export function stampText(at: string, who: string | undefined, text: string): string {
+  const d = new Date(at);
+  const f = new Intl.DateTimeFormat("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit", hour12: false }).format(d);
+  return `${f} ${who ? `${who}：` : ""}${text}`;
 }
 
 const iso = (d?: string) => (d ? (d.length === 10 ? `${d}T09:00:00.000Z` : d) : undefined);
@@ -245,27 +259,32 @@ export function autoEvents(caseId: string, ctx: AndonContext, today: string): Au
   const cs = ctx.cases.find((c) => c.id === caseId);
   if (!cs) return [];
   const ev: AutoEvent[] = [];
-  const add = (name: string, at: string | undefined, why: string) => {
-    if (at) ev.push({ name, at: iso(at)!, why });
+  const add = (name: string, at: string | undefined, why: string, by?: string, stamp?: string) => {
+    if (at) ev.push({ name, at: iso(at)!, why, by, stamp: stamp ?? (at.length > 10 ? at : undefined) });
   };
-  add("初回対応", iso(cs.inquiryDate) ?? cs.createdAt, "問合せを受付");
-  add("案件登録", cs.createdAt, "NISHIYAMA OSに案件を登録");
+  const creator = cs.createdBy ?? cs.salesUserId;
+  add("初回対応", iso(cs.inquiryDate) ?? cs.createdAt, "問合せを受付", creator, cs.createdAt);
+  add("案件登録", cs.createdAt, "案件を登録", creator, cs.createdAt);
 
-  const sv = ctx.surveys.filter((s) => s.caseId === caseId);
+  const sv = ctx.surveys.filter((s) => s.caseId === caseId && (Object.keys(s.parts ?? {}).length > 0 || !!s.overallNote?.trim())).sort((a, b) => a.createdAt.localeCompare(b.createdAt));
   const svAt = minOf(sv.map((s) => (s.surveyDate && s.surveyDate <= today ? iso(s.surveyDate) : s.createdAt)));
-  if (svAt) add("現地調査", svAt, "現地調査を記録");
+  if (svAt) add("現地調査", svAt, "現地調査を記録", sv[0]?.surveyorId, sv[0]?.createdAt);
   else if (cs.surveyDate && cs.surveyDate <= today && AFTER_SURVEY.includes(cs.status)) add("現地調査", cs.surveyDate, "現地調査日が登録済み");
 
   const prop = ctx.properties.find((p) => p.id === cs.propertyId);
   if (prop && (prop.drawingMediaIds.length > 0 || Object.values(prop.quantities ?? {}).some((q) => q?.source === "CAD"))) add("CAD", prop.updatedAt, "図面・CADの数量を登録");
 
-  const rep = ctx.reports.filter((r) => r.caseId === caseId && r.status === "確定");
-  if (rep.length) add("診断報告書", minOf(rep.map((r) => r.approvedAt ?? r.updatedAt)), "診断報告書を確定");
+  // 報告書：作った人が「承認依頼」した時点、取り込んだ時点、または確定した時点で完了
+  const rep = ctx.reports
+    .filter((r) => r.caseId === caseId && (r.status === "確定" || r.status === "承認待ち" || r.importedFile))
+    .map((r) => ({ r, at: r.importedFile ? r.createdAt : (r.submittedAt ?? r.approvedAt ?? r.updatedAt) }))
+    .sort((a, b) => a.at.localeCompare(b.at))[0];
+  if (rep) add("診断報告書", rep.at, rep.r.importedFile ? "現地調査報告書を取り込み" : "現地調査報告書を作成", rep.r.createdBy, rep.at);
 
-  const ests = ctx.estimates.filter((e) => e.caseId === caseId && e.status !== "失効");
-  if (ests.length) add("見積書", minOf(ests.map((e) => e.createdAt)), ests.some((e) => e.imported) ? "見積書を取り込み・保存" : "見積書を作成・保存");
-  const ok = ests.filter((e) => e.status === "承認済" || e.status === "提出済");
-  if (ok.length) add("見積・診断書確認", minOf(ok.map((e) => e.approvedAt ?? e.updatedAt)), "見積を承認");
+  const ests = ctx.estimates.filter((e) => e.caseId === caseId && e.status !== "失効").sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+  if (ests.length) add("見積書", ests[0].createdAt, ests[0].imported ? "見積書を取り込み" : "見積書を作成", ests[0].createdBy, ests[0].createdAt);
+  const ok = ests.filter((e) => e.status === "承認済" || e.status === "提出済").sort((a, b) => (a.approvedAt ?? a.updatedAt).localeCompare(b.approvedAt ?? b.updatedAt));
+  if (ok.length) add("見積・診断書確認", ok[0].approvedAt ?? ok[0].updatedAt, "見積を承認", ok[0].approvedBy, ok[0].approvedAt ?? ok[0].updatedAt);
   const sub = ests.filter((e) => e.status === "提出済");
   if (sub.length) add("保存・印刷", minOf(sub.map((e) => e.updatedAt)), "見積をお客様に提出");
   if (AFTER_NEGO.includes(cs.status)) add("商談日程調整", cs.updatedAt, "商談中になった");
@@ -275,8 +294,8 @@ export function autoEvents(caseId: string, ctx: AndonContext, today: string): Au
     const at = iso(ct.contractDate)!;
     // 契約できた＝その前の営業工程は終わっている
     for (const n of ["初回対応", "案件登録", "現地調査", "CAD", "診断報告書", "見積書", "見積・診断書確認", "保存・印刷", "商談日程調整", "商談", "返待ち連絡"]) add(n, at, "契約が締結されたため");
-    add("契約", at, "契約が締結された");
-    add("契約処理", ct.approvedAt ?? at, "契約書を承認");
+    add("契約", at, "契約を締結", ct.createdBy);
+    add("契約処理", ct.approvedAt ?? at, "契約書を承認", ct.approvedBy, ct.approvedAt);
     if (ct.colors.length && ct.colors.every((c) => c.color.trim())) add("色決め・打合せ", ct.updatedAt, "契約に色を記入");
     const first = ct.payments[0];
     if (first?.paidAt) add("入金確認・着手金", first.paidAt, `${first.label}の入金を確認`);
@@ -284,9 +303,9 @@ export function autoEvents(caseId: string, ctx: AndonContext, today: string): Au
     if (last?.paidAt) add("入金確認・完工金", last.paidAt, `${last.label}の入金を確認`);
     const invs = ct.invoices ?? [];
     const dep = invs.filter((i) => i.kind === "着手金");
-    if (dep.length) add("着手金請求書", minOf(dep.map((i) => i.createdAt)), "着手金の請求書を作成");
+    if (dep.length) add("着手金請求書", minOf(dep.map((i) => i.createdAt)), "着手金の請求書を作成", dep[0].createdBy);
     const fin = invs.filter((i) => i.kind === "完工金");
-    if (fin.length) add("完工金請求書", minOf(fin.map((i) => i.createdAt)), "完工金の請求書を作成");
+    if (fin.length) add("完工金請求書", minOf(fin.map((i) => i.createdAt)), "完工金の請求書を作成", fin[0].createdBy);
     const rc = invs.filter((i) => i.receipt);
     if (rc.length && ct.payments.every((p) => p.paidAt)) add("領収書", maxOf(rc.map((i) => i.receipt!.issueDate)), "領収書を発行");
   }
@@ -294,7 +313,7 @@ export function autoEvents(caseId: string, ctx: AndonContext, today: string): Au
   const review = cs.afterCare?.find((a) => a.key === "review" && !a.skipped);
   if (review) add("口コミ訴求", review.doneAt, "口コミのお願いを送った");
   const so = ctx.subOrders.filter((o) => o.caseId === caseId && o.status !== "取消");
-  if (so.length) add("発注書作成", minOf(so.map((o) => o.createdAt)), "外注発注書を作成");
+  if (so.length) add("発注書作成", minOf(so.map((o) => o.createdAt)), "外注発注書を作成", [...so].sort((a, b) => a.createdAt.localeCompare(b.createdAt))[0].createdBy);
   const placed = so.filter((o) => o.status === "承認済" || o.status === "発注済");
   const scaf = placed.filter((o) => o.trades.includes("足場"));
   if (scaf.length) add("足場手配", minOf(scaf.map((o) => o.orderedAt ?? o.approvedAt ?? o.updatedAt)), "足場の発注書を確定");
@@ -337,8 +356,13 @@ export function applyAuto(track: AndonTrack, ctx: AndonContext, today: string): 
     const d = w();
     const q = d.processes.find((x) => x.id === p.id)!;
     const from = q.status;
-    Object.assign(q, { status: "完了", actualAssigneeId: SYSTEM_ACTOR, completedAt: e.at, auto: true, problemNote: undefined, updatedAt: e.at });
-    d.logs.unshift({ id: `auto-${q.id}`, at: e.at, processId: q.id, processName: q.name, fromStatus: from, toStatus: "完了", detail: `完了（自動：${e.why}）`, by: SYSTEM_ACTOR });
+    const actor = e.by ?? SYSTEM_ACTOR;
+    const who = e.by ? ctx.users?.find((u) => u.id === e.by)?.name : undefined;
+    const cust = cs ? ctx.customers?.find((c) => c.id === cs.customerId)?.name : undefined;
+    const stamp = e.stamp ?? e.at;
+    const memo = stampText(stamp, who, `${cust ? `${cust}様の` : ""}${e.why}`);
+    Object.assign(q, { status: "完了", actualAssigneeId: actor, completedAt: e.at, auto: true, problemNote: undefined, updatedAt: e.at, note: q.note ? q.note : memo });
+    d.logs.unshift({ id: `auto-${q.id}`, at: stamp, processId: q.id, processName: q.name, fromStatus: from, toStatus: "完了", detail: `完了：${memo}`, by: actor });
     const ns = deriveStatus(q.name, "complete");
     if (ns && canMoveStatus(d.status, ns)) {
       if (d.status !== ns) d.logs.unshift({ id: `auto-st-${q.id}`, at: e.at, fromStatus: d.status, toStatus: ns, detail: `「${q.name}」が完了になったため自動更新`, by: SYSTEM_ACTOR });

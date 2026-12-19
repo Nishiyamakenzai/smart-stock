@@ -60,6 +60,7 @@ export function createCustomerWithCase(input: {
         source: input.source,
         nextActionDate: todayIso(),
         nextAction: "現地調査の日程を決める",
+        createdBy: u.id,
         createdAt: t,
         updatedAt: t,
       });
@@ -76,7 +77,7 @@ export function addCaseForProperty(propertyId: string, title: string) {
   const t = nowIso();
   update(
     (d) => {
-      d.cases.unshift({ id, storeId: currentUser().storeId, customerId: p.customerId, propertyId, title, status: "問合せ", salesUserId: d.currentUserId, inquiryDate: todayIso(), createdAt: t, updatedAt: t });
+      d.cases.unshift({ id, storeId: currentUser().storeId, customerId: p.customerId, propertyId, title, status: "問合せ", salesUserId: d.currentUserId, inquiryDate: todayIso(), createdBy: d.currentUserId, createdAt: t, updatedAt: t });
     },
     { action: "案件を追加", entity: "case", entityId: id, detail: title },
   );
@@ -558,4 +559,88 @@ export function deleteCase(caseId: string, opts: { withCustomer: boolean }) {
     },
     { action: "案件を削除", entity: "case", entityId: caseId, detail: `${name ?? ""} ${c.title}` },
   );
+}
+
+/** 作ってある報告書（PDF・写真）を取り込む。取り込んだ時点で「確定」扱い（中身はAIが決めない） */
+export async function importReportFile(caseId: string, file: File, title?: string): Promise<string> {
+  const s = getState();
+  const id = uid("rp");
+  const t = nowIso();
+  const blobKey = `blob-${id}`;
+  await idb.putBlob(blobKey, file);
+  const prev = s.reports.filter((x) => x.caseId === caseId);
+  update(
+    (d) => {
+      d.reports.unshift({
+        id,
+        caseId,
+        version: prev.length + 1,
+        status: "確定",
+        orientation: "portrait",
+        title: title?.trim() || file.name.replace(/\.[^.]+$/, "") || "現地調査報告書",
+        reportDate: todayIso(),
+        sections: [],
+        ratings: {},
+        generatedBy: "取り込み",
+        importedFile: { blobKey, fileName: file.name, mimeType: file.type || "application/pdf" },
+        createdBy: d.currentUserId,
+        createdAt: t,
+        updatedAt: t,
+        approvedBy: d.currentUserId,
+        approvedAt: t,
+      });
+      advanceCase(d, caseId, "診断書作成");
+    },
+    { action: "現地調査報告書を取り込み", entity: "report", entityId: id, detail: file.name },
+  );
+  return id;
+}
+
+/** 案件登録（新しいお客様 or 登録済みのお客様） */
+export function registerCase(v: {
+  customerId?: string;
+  customer?: { name: string; kana?: string; phone?: string; email?: string; address?: string };
+  property?: { builtYear?: number; floors?: number; wallMaterial?: string; roofMaterial?: string; buildingType?: string };
+  title?: string;
+  source?: InquirySource;
+  inquiryDate?: string;
+  surveyDate?: string;
+  salesUserId?: string;
+  constructionUserId?: string;
+  memo?: string;
+  subcontract?: boolean;
+}): string {
+  let caseId: string;
+  if (v.customerId) {
+    const s = getState();
+    const prop = s.properties.find((p) => p.customerId === v.customerId);
+    const cu = s.customers.find((c) => c.id === v.customerId);
+    if (prop) caseId = addCaseForProperty(prop.id, v.title || `${prop.name} 外装リフォーム工事`);
+    else
+      caseId = createCustomerWithCase({ customer: { name: cu?.name ?? "" }, property: { buildingType: "戸建", structure: "" }, caseTitle: v.title }).caseId;
+  } else {
+    caseId = createCustomerWithCase({
+      customer: { name: v.customer!.name.trim(), kana: v.customer!.kana, phone: v.customer!.phone, email: v.customer!.email, address: v.customer!.address },
+      property: { buildingType: v.property?.buildingType ?? "戸建", structure: "", builtYear: v.property?.builtYear, floors: v.property?.floors, wallMaterial: v.property?.wallMaterial, roofMaterial: v.property?.roofMaterial },
+      caseTitle: v.title || undefined,
+      source: v.source,
+      salesUserId: v.salesUserId,
+    }).caseId;
+  }
+  update((d) => {
+    const c = d.cases.find((x) => x.id === caseId);
+    if (!c) return;
+    if (v.source) c.source = v.source;
+    if (v.inquiryDate) c.inquiryDate = v.inquiryDate;
+    if (v.surveyDate) {
+      c.surveyDate = v.surveyDate;
+      c.nextActionDate = v.surveyDate;
+      c.nextAction = "現地調査";
+    }
+    if (v.salesUserId) c.salesUserId = v.salesUserId;
+    if (v.constructionUserId) c.constructionUserId = v.constructionUserId;
+    if (v.memo) c.memo = v.memo;
+    if (v.subcontract) c.subcontract = true;
+  });
+  return caseId;
 }

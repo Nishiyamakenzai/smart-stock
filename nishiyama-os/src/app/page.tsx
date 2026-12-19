@@ -1,6 +1,6 @@
 "use client";
 import Link from "next/link";
-import { useEffect } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { bookOf, syncMqFromContracts } from "@/lib/store/actions-mq";
 import { computeData, fmt1, fyLabel, fyOf, MS } from "@/lib/domain/mq";
 import { useAppState } from "@/lib/store/state";
@@ -11,18 +11,16 @@ import { jpDate, jpDateTime, todayIso } from "@/lib/util/id";
 import { followState, liveContracts, monthKey } from "@/lib/domain/sales";
 import { receivables } from "@/lib/domain/invoice";
 import { MorningBrief } from "@/components/MorningBrief";
+import { approvalQueue } from "@/lib/domain/approvals";
+import { urgentTasks, groupTasks, type Task } from "@/lib/domain/tasks";
+import { QuickAddTask, TaskEditModal, TaskRow } from "@/components/tasks/TaskWidgets";
 import { currentProcess, PHASE_ICONS, PHASES, phaseOf, stagnationDays } from "@/lib/domain/andon";
 
-const MENUS = [
-  { n: 1, label: "現地調査", desc: "写真・音声・チェックで調査", href: "/surveys", icon: "✎", ready: true },
-  { n: 2, label: "診断報告書", desc: "AI下書き → 確認 → PDF", href: "/reports", icon: "▤", ready: true },
-  { n: 3, label: "見積・積算", desc: "自然言語から複数プラン", href: "/estimates", icon: "¥", ready: true },
-  { n: 4, label: "追客・契約", desc: "連絡記録・LINE文面・契約・入金", href: "/follow", icon: "✍", ready: true },
-  { n: 5, label: "案件進捗", desc: "工程が自動で進むANDON方式", href: "/andon", icon: "🏮", ready: true },
-  { n: 6, label: "声で日報", desc: "話すだけで工程・案件進捗が進む", href: "/daily", icon: "🎙", ready: true },
-  { n: 7, label: "承認まとめ", desc: "見積・報告書・契約・発注をまとめて承認", href: "/approvals", icon: "✓", ready: true },
-  { n: 8, label: "アフター・在庫", desc: "点検・口コミのお知らせ／在庫", href: "/after", icon: "♡", ready: true },
-  { n: 9, label: "社長ダッシュボード", desc: "今月の数字・成約率・反響媒体", href: "/dashboard", icon: "▥", ready: true },
+const QUICK = [
+  { href: "/cases/new", label: "案件登録", icon: "＋", primary: true },
+  { href: "/cases", label: "案件一覧", icon: "▤" },
+  { href: "/tasks", label: "タスク", icon: "☑" },
+  { href: "/daily", label: "声で日報", icon: "🎙" },
 ];
 
 export default function Home() {
@@ -61,19 +59,150 @@ export default function Home() {
   const stuck = tracks.filter((t) => stagnationDays(t, nowMs) >= s.andonConfig.alertDays);
   const byPhase = PHASES.map((ph) => ({ ph, n: tracks.filter((t) => phaseOf(t.processes) === ph).length }));
   const recent = [...stuck].sort((a, b) => stagnationDays(b, nowMs) - stagnationDays(a, nowMs)).slice(0, 3);
+  const myApprovals = useMemo(() => {
+    const inCase = <T extends { caseId: string }>(xs: T[]) => xs.filter((x) => caseIds.has(x.caseId));
+    const customerName = (caseId: string) => {
+      const c = s.cases.find((x) => x.id === caseId);
+      const cu = s.customers.find((x) => x.id === c?.customerId);
+      return cu ? `${cu.name}様` : (c?.title ?? "");
+    };
+    const perm = { estimate: can("estimate.approve"), contract: can("estimate.approve"), report: can("report.approve"), subOrder: can("order.approve") } as const;
+    return approvalQueue({ cases: s.cases, estimates: inCase(s.estimates), reports: inCase(s.reports), contracts: inCase(s.contracts), subOrders: inCase(s.subOrders), settings: s.settings, customerName }).filter((i) => perm[i.kind]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s, me?.role]);
+  const tasksUrgent = urgentTasks(s.tasks, s.currentUserId, today);
+  const tg = groupTasks(s.tasks, s.currentUserId);
+  const myFollows = follows.filter(({ c }) => c.salesUserId === me?.id);
+  const [edit, setEdit] = useState<Task | null>(null);
   const hour = new Date().getHours();
   const greet = hour < 11 ? "おはようございます" : hour < 18 ? "こんにちは" : "お疲れさまです";
 
   return (
     <div className="mx-auto max-w-6xl">
-      <div className="mb-6">
-        <div className="text-sm text-muted">{new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric", weekday: "long" })}</div>
-        <h1 className="mt-1 text-[28px] font-bold tracking-tight">
-          {greet}、{me?.name}さん
-        </h1>
+      <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
+        <div>
+          <div className="text-sm text-muted">{new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric", weekday: "long" })}</div>
+          <h1 className="mt-1 text-[26px] font-bold tracking-tight">
+            {greet}、{me?.name}さん
+          </h1>
+        </div>
+      </div>
+      <div className="mb-5 grid grid-cols-4 gap-2">
+        {QUICK.map((q) => (
+          <Link key={q.href} href={q.href} className={cx("flex h-16 flex-col items-center justify-center gap-0.5 rounded-2xl border text-sm font-medium transition active:scale-[.98] sm:h-14 sm:flex-row sm:gap-2", q.primary ? "border-accent bg-accent text-accent-fg" : "border-line bg-surface hover:shadow-md")}>
+            <span className="text-lg">{q.icon}</span>
+            {q.label}
+          </Link>
+        ))}
       </div>
 
-      <MorningBrief />
+      {/* 私のやること */}
+      <section className="mb-6 rounded-3xl border border-line bg-surface p-4 shadow-sm md:p-5">
+        <div className="mb-3 flex items-center justify-between">
+          <h2 className="text-lg font-bold">私のやること</h2>
+          <span className="num text-sm text-muted">{myApprovals.length + tasksUrgent.length + myFollows.length}件</span>
+        </div>
+        <div className="grid gap-5 lg:grid-cols-2">
+          <div>
+            <div className="mb-1 flex items-center justify-between text-sm font-semibold">
+              <span>✓ 承認が必要（{myApprovals.length}）</span>
+              {myApprovals.length > 0 && (
+                <Link href="/approvals" className="text-xs font-normal text-accent">
+                  まとめて承認 ›
+                </Link>
+              )}
+            </div>
+            {myApprovals.length ? (
+              <ul className="mb-4 space-y-1.5">
+                {myApprovals.slice(0, 6).map((i) => (
+                  <li key={`${i.kind}-${i.id}`}>
+                    <Link href="/approvals" className="flex items-center gap-2 rounded-xl bg-warn/10 px-3 py-2.5 text-sm">
+                      <span className="shrink-0 rounded-md bg-warn px-1.5 py-0.5 text-[11px] font-semibold text-white">{{ estimate: "見積", report: "報告書", contract: "契約", subOrder: "発注" }[i.kind]}</span>
+                      <span className="min-w-0 flex-1 truncate">{i.title}</span>
+                      {i.amount !== undefined && <span className="num shrink-0 text-xs text-muted">¥{yen(i.amount)}</span>}
+                      {i.flags.length > 0 && <span className="shrink-0">🚩</span>}
+                    </Link>
+                  </li>
+                ))}
+                {myApprovals.length > 6 && <li className="text-center text-xs text-muted">ほか {myApprovals.length - 6} 件</li>}
+              </ul>
+            ) : (
+              <p className="mb-4 text-sm text-muted">承認待ちはありません</p>
+            )}
+
+            {(myFollows.length > 0 || recv.length > 0 || pendingFindings.length > 0) && (
+              <>
+                <div className="mb-1 text-sm font-semibold">☎ お客様対応</div>
+                <ul className="space-y-1.5">
+                  {recv.map((r) => {
+                    const cu = s.customers.find((x) => x.id === s.cases.find((c) => c.id === r.caseId)?.customerId);
+                    const late = (r.overdueDays ?? 0) > 0;
+                    return (
+                      <li key={r.paymentId}>
+                        <Link href={`/cases/${r.caseId}/billing`} className={cx("flex items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm", late ? "bg-danger/10 text-danger" : "bg-warn/10 text-warn")}>
+                          <span className="truncate">
+                            {late ? "入金遅れ" : "請求書をつくる"}：{cu?.name ?? ""}様 {r.label} ¥{yen(r.amount)}
+                          </span>
+                          <b className="shrink-0 text-xs">{late ? `${r.overdueDays}日超過` : r.overdueDays === 0 ? "今日が期日" : `あと${-(r.overdueDays ?? 0)}日`}</b>
+                        </Link>
+                      </li>
+                    );
+                  })}
+                  {myFollows.slice(0, 5).map(({ c, f }) => (
+                    <li key={c.id}>
+                      <Link href={`/cases/${c.id}`} className="block rounded-xl bg-danger/10 px-3 py-2.5 text-sm text-danger">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate">追客：{s.customers.find((x) => x.id === c.customerId)?.name} 様</span>
+                          <b className="shrink-0 text-xs">{f.reason}</b>
+                        </div>
+                        {c.nextAction && <div className="truncate text-xs opacity-80">{c.nextActionDate && jpDate(c.nextActionDate)} {c.nextAction}</div>}
+                      </Link>
+                    </li>
+                  ))}
+                  {myFollows.length > 5 && (
+                    <li>
+                      <Link href="/follow" className="block text-center text-xs text-accent">
+                        ほか {myFollows.length - 5} 件を追客ボードで見る
+                      </Link>
+                    </li>
+                  )}
+                  {pendingFindings.length > 0 && (
+                    <li>
+                      <Link href={`/cases/${pendingFindings[0].caseId}/diagnosis`} className="flex items-center justify-between rounded-xl bg-ai/10 px-3 py-2.5 text-sm text-ai">
+                        <span>AI劣化候補の確認</span>
+                        <b>{pendingFindings.length}件</b>
+                      </Link>
+                    </li>
+                  )}
+                </ul>
+              </>
+            )}
+          </div>
+          <div>
+            <div className="mb-1 flex items-center justify-between text-sm font-semibold">
+              <span>☑ タスク（急ぎ・頼まれた {tasksUrgent.length}）</span>
+              <Link href="/tasks" className="text-xs font-normal text-accent">
+                すべて（期限あり{tg.dated.length}・期限なし{tg.undated.length}・頼まれた{tg.requested.length}）›
+              </Link>
+            </div>
+            {tasksUrgent.length ? (
+              <div className="divide-y divide-line">
+                {tasksUrgent.slice(0, 8).map((t) => (
+                  <TaskRow key={t.id} t={t} onEdit={setEdit} />
+                ))}
+              </div>
+            ) : (
+              <p className="py-2 text-sm text-muted">急ぎのタスクはありません</p>
+            )}
+            <div className="mt-3">
+              <QuickAddTask compact />
+            </div>
+          </div>
+        </div>
+      </section>
+      <TaskEditModal key={edit?.id ?? "none"} task={edit} onClose={() => setEdit(null)} />
+
+      <MorningBrief skipOwn />
 
       <div className="mb-6 grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label="進行中の案件" value={cases.filter((c) => !["完工", "失注"].includes(c.status)).length} sub="件" />
@@ -153,133 +282,27 @@ export default function Home() {
         </Link>
       )}
 
-      <div className="mb-8 grid grid-cols-2 gap-3 sm:grid-cols-3">
-        {MENUS.map((m) => (
-          <Link
-            key={m.n}
-            href={m.href}
-            className={cx(
-              "group relative flex min-h-32 flex-col justify-between rounded-3xl border border-line p-5 transition active:scale-[.98]",
-              m.ready ? "bg-surface hover:shadow-lg" : "bg-surface-2/60",
-            )}
-          >
-            <div className="flex items-start justify-between">
-              <span className={cx("flex h-12 w-12 items-center justify-center rounded-2xl text-2xl", m.ready ? "bg-accent text-accent-fg" : "bg-line text-muted")}>{m.icon}</span>
-              {!m.ready && <Badge>将来拡張</Badge>}
-            </div>
-            <div>
-              <div className={cx("mt-3 text-lg font-semibold", !m.ready && "text-muted")}>
-                <span className="mr-1.5 text-sm text-muted">{m.n}</span>
-                {m.label}
-              </div>
-              <div className="text-sm text-muted">{m.desc}</div>
-            </div>
-          </Link>
-        ))}
-      </div>
-
-      <div className="grid gap-4 lg:grid-cols-5">
-        <Card title="最近の案件" className="lg:col-span-3" action={<Link href="/customers" className="text-sm text-accent">すべて</Link>}>
-          <ul className="divide-y divide-line">
-            {cases
-              .slice()
-              .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
-              .slice(0, 6)
-              .map((c) => (
-                <li key={c.id}>
-                  <Link href={`/cases/${c.id}`} className="flex items-center justify-between gap-3 py-3">
-                    <div className="min-w-0">
-                      <div className="truncate font-medium">{c.title}</div>
-                      <div className="text-xs text-muted">
-                        担当 {s.users.find((u) => u.id === c.salesUserId)?.name} ・ 更新 {jpDateTime(c.updatedAt)}
-                      </div>
+      <Card title="最近の案件" action={<Link href="/cases" className="text-sm text-accent">案件一覧 ›</Link>}>
+        <ul className="divide-y divide-line">
+          {cases
+            .slice()
+            .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
+            .slice(0, 6)
+            .map((c) => (
+              <li key={c.id}>
+                <Link href={`/cases/${c.id}`} className="flex items-center justify-between gap-3 py-3">
+                  <div className="min-w-0">
+                    <div className="truncate font-medium">{c.title}</div>
+                    <div className="text-xs text-muted">
+                      担当 {s.users.find((u) => u.id === c.salesUserId)?.name} ・ 更新 {jpDateTime(c.updatedAt)}
                     </div>
-                    <Badge tone={STATUS_TONE[c.status]}>{c.status}</Badge>
-                  </Link>
-                </li>
-              ))}
-          </ul>
-        </Card>
-        <Card title="今日やること" className="lg:col-span-2">
-          <ul className="space-y-2 text-sm">
-            {(() => {
-              const n = pendingEst.length + pendingRep.length + pendingCt.length + s.subOrders.filter((o) => caseIds.has(o.caseId) && o.status === "承認待ち").length;
-              return n > 0 && (can("estimate.approve") || can("order.approve") || can("report.approve")) ? (
-                <li>
-                  <Link href="/approvals" className="flex items-center justify-between rounded-xl bg-brand px-3 py-3 font-semibold text-white">
-                    <span>✓ 承認まとめを開く</span>
-                    <b>{n}件</b>
-                  </Link>
-                </li>
-              ) : null;
-            })()}
-            {recv.map((r) => {
-              const cu = s.customers.find((x) => x.id === s.cases.find((c) => c.id === r.caseId)?.customerId);
-              const late = (r.overdueDays ?? 0) > 0;
-              return (
-                <li key={r.paymentId}>
-                  <Link href={`/cases/${r.caseId}/billing`} className={cx("flex items-center justify-between gap-2 rounded-xl px-3 py-2.5", late ? "bg-danger/10 text-danger" : "bg-warn/10 text-warn")}>
-                    <span className="truncate">
-                      {late ? "入金遅れ" : "請求書をつくる"}：{cu?.name ?? ""}様 {r.label} ¥{yen(r.amount)}
-                    </span>
-                    <b className="shrink-0 text-xs">{late ? `${r.overdueDays}日超過` : r.overdueDays === 0 ? "今日が期日" : `期日まで${-(r.overdueDays ?? 0)}日`}</b>
-                  </Link>
-                </li>
-              );
-            })}
-            {pendingCt.map((c) => (
-              <li key={c.id}>
-                <Link href={`/cases/${c.caseId}/contract`} className="flex items-center justify-between rounded-xl bg-warn/10 px-3 py-2.5 text-warn">
-                  <span className="truncate">契約承認：{s.cases.find((x) => x.id === c.caseId)?.title}</span>
-                  {can("estimate.approve") && <b>承認する</b>}
-                </Link>
-              </li>
-            ))}
-            {follows.slice(0, 5).map(({ c, f }) => (
-              <li key={c.id}>
-                <Link href={`/cases/${c.id}`} className="block rounded-xl bg-danger/10 px-3 py-2.5 text-danger">
-                  <div className="flex items-center justify-between gap-2">
-                    <span className="truncate">追客：{s.customers.find((x) => x.id === c.customerId)?.name} 様</span>
-                    <b className="shrink-0 text-xs">{f.reason}</b>
                   </div>
-                  {c.nextAction && <div className="truncate text-xs opacity-80">{c.nextActionDate && jpDate(c.nextActionDate)} {c.nextAction}</div>}
+                  <Badge tone={STATUS_TONE[c.status]}>{c.status}</Badge>
                 </Link>
               </li>
             ))}
-            {follows.length > 5 && (
-              <li>
-                <Link href="/follow" className="block text-center text-sm text-accent">
-                  ほか {follows.length - 5} 件を追客ボードで見る
-                </Link>
-              </li>
-            )}
-            {pendingFindings.length > 0 && (
-              <li>
-                <Link href={`/cases/${pendingFindings[0].caseId}/diagnosis`} className="flex items-center justify-between rounded-xl bg-ai/10 px-3 py-2.5 text-ai">
-                  <span>AI劣化候補の確認</span>
-                  <b>{pendingFindings.length}件</b>
-                </Link>
-              </li>
-            )}
-            {pendingEst.map((e) => (
-              <li key={e.id}>
-                <Link href={`/cases/${e.caseId}/estimates/${e.id}`} className="flex items-center justify-between rounded-xl bg-warn/10 px-3 py-2.5 text-warn">
-                  <span className="truncate">見積承認：{e.title}</span>
-                  {can("estimate.approve") && <b>承認する</b>}
-                </Link>
-              </li>
-            ))}
-            {pendingRep.map((r) => (
-              <li key={r.id}>
-                <Link href={`/cases/${r.caseId}/report`} className="flex items-center justify-between rounded-xl bg-info/10 px-3 py-2.5 text-info">
-                  <span className="truncate">報告書確定：{r.title}</span>
-                </Link>
-              </li>
-            ))}
-            {pendingFindings.length + pendingEst.length + pendingRep.length + pendingCt.length + follows.length + recv.length === 0 && <li className="text-muted">現在ありません</li>}
-          </ul>
-        </Card>
-      </div>
+        </ul>
+      </Card>
     </div>
   );
 }
