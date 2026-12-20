@@ -221,10 +221,10 @@ export default function SurveyPage() {
                         {m ? <MediaThumb media={m} className="h-12 w-16 shrink-0" onClick={() => setOpen(m)} /> : <span className="flex h-12 w-16 items-center justify-center rounded-lg bg-line text-muted">🎙</span>}
                         <div className="flex-1">
                           <div>{vn.text}</div>
-                          <div className="mt-1 flex items-center gap-2 text-xs text-muted">
+                          <div className="mt-1 flex flex-wrap items-center gap-2 text-xs text-muted">
                             {jpDateTime(vn.createdAt)}
                             <select
-                              className="rounded border border-line bg-surface px-1"
+                              className="min-w-0 max-w-full rounded border border-line bg-surface px-1"
                               value={vn.mediaId ?? ""}
                               onChange={(e) => patchPart(id, part, (p) => void (p.voiceNotes.find((x) => x.id === vn.id)!.mediaId = e.target.value || undefined))}
                             >

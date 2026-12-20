@@ -8,7 +8,8 @@
  * - 契約（締結済）になった案件は自動で計上する。手で直した項目は自動更新で上書きしない。
  */
 import type { Case, Contract, Estimate, EstimateSettings, Paint, Property, SubOrder } from "./types";
-import { materialsFromPlan } from "./sales";
+import { contractFigures, materialsFromPlan } from "./sales";
+import { lineCost } from "./estimate-calc";
 import { subOrderTotals } from "./suborder";
 
 // ───────── 型 ─────────
@@ -510,12 +511,17 @@ export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRu
   if (plan) {
     const byId = new Map(ctx.paints.map((x) => [x.id, x]));
     for (const m of materialsFromPlan(plan, ctx.paints)) v.material += m.orderCans * (byId.get(m.paintId)?.costPerCan ?? 0);
+    // 取り込んだ見積の塗料（塗料マスターとつながっていない「缶」の行）は、見積に入れた原価で
+    for (const l of plan.lines) if (!l.paintId && l.unit === "缶") v.material += lineCost(l, ctx.settings.lineRounding) ?? 0;
   }
+  // 原価は見積の今の原価（契約のあとで原価を直しても反映する）
+  const liveCost = plan ? contractFigures(plan, ctx.settings).cost : null;
+  const ctCost = liveCost ?? ct.cost;
   let provisional = false;
   // 追加工事の原価（追加見積で分かっているもの）
   const addCost = (ct.additions ?? []).reduce((n, a) => n + (a.cost ?? 0), 0);
-  if (!orders.length && rules.provisionalFromEstimate && ct.cost !== null && ct.cost > 0) {
-    v.sub = Math.max(0, ct.cost + addCost - v.material);
+  if (!orders.length && rules.provisionalFromEstimate && ctCost !== null && ctCost > 0) {
+    v.sub = Math.max(0, ctCost + addCost - v.material);
     provisional = true;
   }
   for (const k of ["scaffold", "paint", "sub", "material"] as const) v[k] = man(v[k]);

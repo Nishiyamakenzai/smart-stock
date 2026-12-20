@@ -30,6 +30,8 @@ export interface AssistantContext {
   today: string; // YYYY-MM-DD
   cases: Pick<Case, "id" | "customerId" | "title" | "status">[];
   customers: Pick<Customer, "id" | "name">[];
+  /** いま開いている案件（「この案件」「このお客様」はこれ。名前が無いときもこれを使う） */
+  currentCaseId?: string;
 }
 
 const WEEK = ["日", "月", "火", "水", "木", "金", "土"];
@@ -201,7 +203,11 @@ export function parseAssistant(input: string, ctx: AssistantContext): AssistantR
 
   // ── 新規問合せ ──
   const isNew = /新規|新しい(お客|問)|反響(が|あ)|(問い?合わ?せ|問合せ)(が)?(あ|入|来)|登録して/.test(text);
-  const found = findCase(text, ctx);
+  let found = findCase(text, ctx);
+  if (!found && ctx.currentCaseId && !isNew) {
+    const c = ctx.cases.find((x) => x.id === ctx.currentCaseId);
+    if (c) found = { caseId: c.id, customerName: ctx.customers.find((x) => x.id === c.customerId)?.name ?? c.title };
+  }
   if (isNew && (!found || "ambiguous" in found || /新規/.test(text))) {
     const nameM = text.match(/([^\s、。,]{1,12}?)\s?(様|さん)/);
     const phone = text.match(/0\d{1,4}-?\d{1,4}-?\d{3,4}/)?.[0];
@@ -218,7 +224,7 @@ export function parseAssistant(input: string, ctx: AssistantContext): AssistantR
   }
 
   if (!found) {
-    res.notes.push("どのお客様のことか分かりませんでした。お名前（例：山田様）を入れてください。");
+    res.notes.push("どのお客様のことか分かりませんでした。お名前（例：山田様）を入れるか、その案件の画面を開いてから話してください。");
     return res;
   }
   if ("ambiguous" in found) {

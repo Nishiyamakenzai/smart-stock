@@ -4,6 +4,7 @@
  * - 追客（フォロー）状況の判定
  * - 社長ダッシュボードの集計
  */
+import { roundBy } from "./estimate-calc";
 import type { Case, ContactLog, Contract, EstimatePlan, EstimateSettings, Goals, InquirySource, MaterialRequirement, Paint, PaymentTerm } from "./types";
 import { computePlanTotals } from "./estimate-calc";
 
@@ -49,9 +50,42 @@ export function splitPayments(total: number, terms: { label: string; rate: numbe
   return out;
 }
 
+/** 契約金額（見積の金額から、契約時の値引きを引いたもの） */
 export function contractFigures(plan: EstimatePlan, settings: EstimateSettings) {
   const t = computePlanTotals(plan, settings);
-  return { subtotal: t.net, tax: t.tax, total: t.total, cost: t.costKnown ? t.cost : null, unresolved: t.unresolved.length, unconfirmed: t.unconfirmed.length, margin: t.margin };
+  const cd = Math.max(0, Math.min(t.net, Math.round(plan.contractDiscount ?? 0)));
+  const subtotal = t.net - cd;
+  const tax = cd ? roundBy(subtotal * settings.taxRate, settings.taxRounding) : t.tax;
+  const cost = t.costKnown ? t.cost : null;
+  const profit = subtotal - t.cost;
+  return {
+    subtotal,
+    tax,
+    total: subtotal + tax,
+    cost,
+    /** 原価が全部入っていなくても、入っている分の原価（粗利の目安） */
+    costPartial: t.cost,
+    costKnown: t.costKnown,
+    estimateNet: t.net,
+    estimateTotal: t.total,
+    contractDiscount: cd,
+    profit,
+    unresolved: t.unresolved.length,
+    unconfirmed: t.unconfirmed.length,
+    margin: subtotal > 0 ? profit / subtotal : null,
+  };
+}
+
+/** 契約金額（税込）を指定したときの、契約時の値引き（税抜）。端数は値引きを多めに */
+export function discountForTotal(plan: EstimatePlan, settings: EstimateSettings, targetTotal: number): number {
+  const t = computePlanTotals(plan, settings);
+  const net = Math.floor(targetTotal / (1 + settings.taxRate));
+  // 税の端数で目標を超えないように、1円ずつ確かめる
+  for (let n = net + 2; n >= net - 2; n--) {
+    const tax = roundBy(n * settings.taxRate, settings.taxRounding);
+    if (n + tax <= targetTotal) return Math.max(0, t.net - n);
+  }
+  return Math.max(0, t.net - net);
 }
 
 export function paidTotal(c: Contract): number {
@@ -237,4 +271,23 @@ export function followMessageTemplate(opts: { purpose: FollowPurpose; customerNa
     case "契約後のご挨拶":
       return `${name}様\n\nこの度は${opts.caseTitle ? `「${opts.caseTitle}」を` : ""}ご契約いただき、誠にありがとうございます。\n着工前にはご近所様へのご挨拶と、工程のご説明に伺います。\n工事中も毎日の作業内容をご報告いたしますので、安心してお任せください。${sign}`;
   }
+}
+
+/** 契約金額が変わったとき、まだ入金のない支払予定を同じ割合で配り直す（端数は最後の回で調整） */
+export function rescalePayments(payments: PaymentTerm[], oldTotal: number, newTotal: number): PaymentTerm[] {
+  if (oldTotal === newTotal || !payments.length) return payments;
+  const paid = payments.filter((p) => p.paidAt).reduce((s, p) => s + (p.paidAmount ?? p.amount), 0);
+  const open = payments.filter((p) => !p.paidAt);
+  if (!open.length) return payments;
+  const base = open.reduce((s, p) => s + p.amount, 0);
+  const target = Math.max(0, newTotal - paid);
+  let left = target;
+  const lastId = open[open.length - 1]!.id;
+  return payments.map((p) => {
+    if (p.paidAt) return p;
+    if (p.id === lastId) return { ...p, amount: left };
+    const a = base > 0 ? Math.round((p.amount / base) * target) : 0;
+    left -= a;
+    return { ...p, amount: a };
+  });
 }

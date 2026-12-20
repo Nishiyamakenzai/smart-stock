@@ -3,13 +3,16 @@
  * 契約・入金・発注
  * 見積プラン → 契約書（承認で締結）→ 入金予定・入金記録 → 必要材料 → 発注書案（承認後に発注）
  */
-import { useParams } from "next/navigation";
+import { useParams, useSearchParams } from "next/navigation";
 import { useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle, useMe } from "@/lib/store/selectors";
 import { approveContract, approveOrder, cancelContract, createContract, createOrderDraft, patchContract, patchOrder, recordPayment, repartitionPayments, setStock, submitContract } from "@/lib/store/actions-sales";
 import { ensureSiteSheet } from "@/lib/store/actions-orders";
 import { DEFAULT_PAYMENT_PATTERNS, contractFigures, materialsFromPlan, paidTotal } from "@/lib/domain/sales";
+import { standardPayments } from "@/lib/domain/invoice";
+import { uid } from "@/lib/util/id";
+import { ContractPriceCard } from "@/components/estimate/ContractPriceCard";
 import { pct, yen } from "@/lib/domain/estimate-calc";
 import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, NumberInput, Select, Textarea, cx } from "@/components/ui";
 import { jpDate, todayIso } from "@/lib/util/id";
@@ -91,10 +94,18 @@ export default function ContractPage() {
             <Field label="着工予定日">
               <Input type="date" value={ct.startDate ?? ""} onChange={(e) => set((c) => void (c.startDate = e.target.value || undefined))} />
             </Field>
-            <Field label="完工予定日">
-              <Input type="date" value={ct.endDate ?? ""} onChange={(e) => set((c) => void (c.endDate = e.target.value || undefined))} />
+            <Field label="完工予定日（月だけでも可）">
+              <div className="flex gap-1">
+                <Input type="date" value={ct.endDate ?? ""} onChange={(e) => set((c) => void (c.endDate = e.target.value || undefined))} className="min-w-0" />
+                <Input type="month" aria-label="完工予定月" value={ct.endDate?.slice(0, 7) ?? ""} onChange={(e) => set((c) => void (c.endDate = e.target.value ? monthEnd(e.target.value) : undefined), "完工予定月を変更")} className="w-36 shrink-0" />
+              </div>
             </Field>
           </div>
+          {can("mq.view") && (
+            <div className="mt-2">
+              <MqMonthNote date={ct.endDate} subtotal={ct.subtotal} />
+            </div>
+          )}
           <div className="mt-4">
             <div className="mb-2 text-sm font-semibold">色・仕様の確定</div>
             <div className="grid gap-2 sm:grid-cols-3">
@@ -324,15 +335,35 @@ export default function ContractPage() {
   );
 }
 
+/** 完工予定月（YYYY-MM）→ その月の末日 */
+const monthEnd = (ym: string) => {
+  const [y, m] = ym.split("-").map(Number);
+  return `${ym}-${String(new Date(y!, m!, 0).getDate()).padStart(2, "0")}`;
+};
+/** 経営管理での売上の計上月（完工予定日の月） */
+function MqMonthNote({ date, subtotal }: { date?: string; subtotal: number }) {
+  if (!date) return <p className="text-xs text-muted">完工予定月を入れると、その月の売上として経営管理に入ります。</p>;
+  const [y, m] = date.split("-");
+  return (
+    <p className="rounded-xl bg-ok/10 px-3 py-2 text-xs">
+      締結すると、経営管理の <b>{Number(y)}年{Number(m)}月の売上</b>（税抜 ¥{yen(subtotal)}）として、原価といっしょにこの案件で計上します。
+    </p>
+  );
+}
+
 function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number }) {
   const s = useAppState()!;
+  const q = useSearchParams();
   const ests = s.estimates.filter((e) => e.caseId === caseId && e.status !== "失効" && !e.addition).sort((a, z) => z.createdAt.localeCompare(a.createdAt));
-  const [estId, setEstId] = useState(ests.find((e) => e.status === "承認済" || e.status === "提出済")?.id ?? ests[0]?.id ?? "");
+  const [estId, setEstId] = useState(ests.find((e) => e.id === q.get("est"))?.id ?? ests.find((e) => e.status === "承認済" || e.status === "提出済")?.id ?? ests[0]?.id ?? "");
   const est = ests.find((e) => e.id === estId);
-  const [planId, setPlanId] = useState("");
+  const [planId, setPlanId] = useState(q.get("plan") ?? "");
   const [pattern, setPattern] = useState("標準（着手金ルール）");
+  const [start, setStart] = useState("");
+  const [endMonth, setEndMonth] = useState("");
   const [err, setErr] = useState<string | null>(null);
   const chosen = est?.plans.find((p) => p.id === planId) ?? est?.plans.find((p) => p.id === est.chosenPlanId) ?? est?.plans[0];
+  const cf = chosen ? contractFigures(chosen, s.settings) : null;
 
   if (!ests.length) {
     return (
@@ -371,6 +402,7 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
                   <span className="font-semibold">{p.name}</span>
                 </div>
                 <div className="num mt-1 text-xl font-bold">¥{yen(f.total)}</div>
+                {f.contractDiscount > 0 && <div className="num text-xs text-danger">見積 ¥{yen(f.estimateTotal)} から値引き ▲{yen(f.contractDiscount)}（税抜）</div>}
                 {f.unresolved > 0 && <div className="text-xs text-danger">未確定の行 {f.unresolved}行（見積で確定が必要）</div>}
                 {f.unconfirmed > 0 && <div className="text-xs text-warn">担当者未確認の行 {f.unconfirmed}行</div>}
               </button>
@@ -378,7 +410,21 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
           })}
         </div>
       </Card>
-      <Card title="3. 支払条件">
+      {est && chosen && <ContractPriceCard est={est} plan={chosen} caseId={caseId} />}
+      <Card title="3. 工期（完工予定月が売上の月になります）">
+        <div className="grid gap-3 sm:grid-cols-2">
+          <Field label="着工予定日">
+            <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
+          </Field>
+          <Field label="完工予定月">
+            <Input type="month" value={endMonth} onChange={(e) => setEndMonth(e.target.value)} />
+          </Field>
+        </div>
+        <div className="mt-2">
+          <MqMonthNote date={endMonth ? monthEnd(endMonth) : undefined} subtotal={cf?.subtotal ?? 0} />
+        </div>
+      </Card>
+      <Card title="4. 支払条件">
         <div className="flex flex-wrap gap-2">
           {Object.keys(DEFAULT_PAYMENT_PATTERNS).map((k) => (
             <button key={k} onClick={() => setPattern(k)} className={cx("h-11 rounded-xl border px-4 text-sm", pattern === k ? "border-accent bg-accent text-accent-fg" : "border-line")}>
@@ -396,7 +442,15 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
         onClick={() => {
           setErr(null);
           try {
-            createContract(caseId, estId, chosen!.id, DEFAULT_PAYMENT_PATTERNS[pattern]);
+            const pat = DEFAULT_PAYMENT_PATTERNS[pattern];
+            const cid = createContract(caseId, estId, chosen!.id, pat);
+            if (start || endMonth)
+              patchContract(cid, (c) => {
+                if (start) c.startDate = start;
+                if (endMonth) c.endDate = monthEnd(endMonth);
+                // 標準ルールは着工日で着手金が変わるので、日付が決まってから計算し直す
+                if (!pat.length) c.payments = standardPayments(c.total, c.contractDate, c.startDate, c.endDate).map((p) => ({ ...p, id: uid("pay") }));
+              });
           } catch (e) {
             setErr(e instanceof Error ? e.message : String(e));
           }
@@ -404,7 +458,7 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
       >
         契約書（下書き）をつくる
       </Button>
-      <p className="text-center text-xs text-muted">金額は見積の計算結果をそのまま使います。締結には店長・管理者の承認が必要です。</p>
+      <p className="text-center text-xs text-muted">金額は見積の金額から「契約時の値引き」を引いたものです。締結には店長・管理者の承認が必要です。</p>
     </div>
   );
 }

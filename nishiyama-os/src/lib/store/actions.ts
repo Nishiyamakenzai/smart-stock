@@ -9,6 +9,7 @@ import { idb } from "./idb";
 import { addDays, nowIso, todayIso, uid } from "../util/id";
 import { emptyPartSurvey } from "../domain/diagnosis";
 import { applyFacts as applyFactsDomain } from "../domain/report-apply";
+import { contractFigures, rescalePayments } from "../domain/sales";
 import { can } from "../domain/permissions";
 import type { EstimateSettings, Paint as PaintT, WorkItem as WorkItemT, PlanTemplate as PlanT } from "../domain/types";
 import type {
@@ -354,6 +355,7 @@ export function patchEstimate(id: string, fn: (e: Estimate) => void, audit?: { a
         fn(e);
         e.updatedAt = nowIso();
         if (e.addition) syncAdditionAfterEdit(d, e.id);
+        syncContractsFromEstimate(d, e);
       }
     },
     audit ? { action: audit.action, entity: "estimate", entityId: id, detail: audit.detail } : undefined,
@@ -660,4 +662,26 @@ export function applyReportFacts(caseId: string, reportId: string | undefined, f
     { action: "報告書の内容を案件に記入", entity: "case", entityId: caseId, detail: `${ids.length}項目` },
   );
   return n;
+}
+
+/**
+ * 見積を直したら、その見積から作った契約にも反映する。
+ * - 原価（社内の数字）はいつでも最新にする（経営管理の仮計上もこれを使う）
+ * - 金額（契約時の値引き）は、まだ締結していない契約だけ（締結済は契約金額の調整カードから承認者が直す）
+ */
+function syncContractsFromEstimate(d: ReturnType<typeof getState>, e: Estimate) {
+  for (const c of d.contracts) {
+    if (c.estimateId !== e.id || c.status === "取消") continue;
+    const plan = e.plans.find((p) => p.id === c.planId);
+    if (!plan) continue;
+    const f = contractFigures(plan, d.settings);
+    if (c.cost !== f.cost) c.cost = f.cost;
+    if ((c.status === "下書き" || c.status === "承認待ち") && f.unresolved === 0 && c.total !== f.total) {
+      c.payments = rescalePayments(c.payments, c.total, f.total);
+      c.subtotal = f.subtotal;
+      c.tax = f.tax;
+      c.total = f.total;
+      c.updatedAt = nowIso();
+    }
+  }
 }

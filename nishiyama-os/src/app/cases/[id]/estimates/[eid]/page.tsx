@@ -12,6 +12,7 @@ import { WORK_CATEGORIES } from "@/lib/domain/types";
 import { Badge, Button, Callout, Card, Field, Input, Modal, NumberInput, Select, Tabs, cx } from "@/components/ui";
 import { LinesTable } from "@/components/estimate/LinesTable";
 import { CostCard } from "@/components/estimate/CostCard";
+import { ContractPriceCard } from "@/components/estimate/ContractPriceCard";
 import { VendorSeed } from "@/components/orders/VendorSeed";
 import { setAdditionState } from "@/lib/store/actions-additions";
 import { additionFigures } from "@/lib/domain/additions";
@@ -21,6 +22,8 @@ import { EstimateDocument } from "@/components/estimate/EstimateDocument";
 import { jpDateTime } from "@/lib/util/id";
 import { genericCsvAdapter } from "@/lib/integrations/adapters";
 import { marginTargetOf, type MarginTarget } from "@/lib/domain/margin";
+import { useSoraHandler, lineEditProposals } from "@/lib/sora/page-handlers";
+import { areasFrom, parseLineEdit } from "@/lib/domain/line-voice";
 
 export default function EstimateEditor() {
   const { id, eid } = useParams<{ id: string; eid: string }>();
@@ -37,6 +40,29 @@ export default function EstimateEditor() {
   const showCost = can("estimate.viewProfit");
 
   const totals = useMemo(() => (est ? est.plans.map((p) => computePlanTotals(p, s.settings)) : []), [est, s.settings]);
+  // ソラ：開いているプランの明細の数量・単価を声で直す（下書き・差戻しのときだけ）
+  useSoraHandler((text) => {
+    if (!est || !tab.startsWith("plan-")) return null;
+    const pi = Number(tab.slice(5));
+    const p = est.plans[pi];
+    if (!p) return null;
+    const lines = p.lines.map((l) => ({ key: l.id, name: l.name, qty: l.qty, unit: l.unit, unitPrice: l.unitPrice, group: p.name }));
+    const r = parseLineEdit(text, lines, areasFrom(b.property.quantities, p.lines));
+    const isLocked = est.addition ? est.addition.state === "承認済み" : est.status !== "下書き" && est.status !== "差戻し";
+    if (r?.edits.length && isLocked) return { proposals: [], notes: [`この見積は「${est.status}」のため明細は直せません。直すときは「修正版をつくる」で新しい版にしてから話してください。`] };
+    return lineEditProposals(r, "見積", (e) =>
+      patchEstimate(
+        est.id,
+        (x) => {
+          const l = x.plans[pi]?.lines.find((y) => y.id === e.key);
+          if (!l) return;
+          if (e.field === "qty") l.qty = e.to;
+          else l.unitPrice = e.to;
+        },
+        { action: `ソラ：${e.name}の${e.field === "qty" ? "数量" : "単価"}を${e.to}に`, detail: e.reason },
+      ),
+    );
+  });
   if (!est) return <div>見積が見つかりません</div>;
 
   // 追加見積は「承認済み」になるまで直せる（直した金額は承認済みのとき契約にも反映）
@@ -321,8 +347,10 @@ export default function EstimateEditor() {
 
           <div className="space-y-4 2xl:sticky 2xl:top-20 2xl:self-start">
             <TotalsCard target={targets[planIdx]} t={t} plan={plan} locked={locked} showCost={showCost} onDiscount={(d) => editPlan((p) => void (p.discount = d), "値引きを変更")} />
+            {!est.addition && <ContractPriceCard est={est} plan={plan} caseId={id} target={targets[planIdx]?.target} />}
             {showCost && <VendorSeed />}
-            {showCost && <CostCard key={plan.id} plan={plan} locked={locked} onChange={editPlan} />}
+            {/* 原価は社内だけの数字なので、提出済・取り込んだ見積でも入れられる */}
+            {showCost && <CostCard key={plan.id} plan={plan} locked={false} onChange={editPlan} />}
             <Card title="ローン目安">
               <ul className="num space-y-1 text-sm">
                 {s.settings.loanMonths.map((m) => (

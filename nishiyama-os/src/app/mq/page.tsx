@@ -87,7 +87,7 @@ export default function MqPage() {
         title="経営管理"
         subtitle={`MQ会計 ・ ${fyRangeLabel(fy)} ・ 単位：万円（税抜）`}
         actions={
-          <div className="no-print flex items-center gap-1">
+          <div className="no-print flex flex-wrap items-center gap-1">
             <Button size="sm" variant="ghost" onClick={() => setFy(fy - 1)} aria-label="前の期">
               ‹
             </Button>

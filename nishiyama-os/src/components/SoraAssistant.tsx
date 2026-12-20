@@ -5,7 +5,7 @@
  * - 追客の記録・新規問合せ・状況の変更・日報（終わった工程）・在庫の入出庫・画面を開く
  * 解析結果は「提案」として表示し、人が「実行」を押すまでデータは変わらない。
  */
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { visibleCases } from "@/lib/store/selectors";
@@ -20,12 +20,14 @@ import { peekSnapshot } from "@/lib/store/smartstock";
 import { stockMove } from "@/lib/store/extsync";
 import { findPage, findStockMove } from "@/lib/domain/sora-extra";
 import { getState } from "@/lib/store/state";
+import { pageProposals, type PageProposal } from "@/lib/sora/page-handlers";
 
 /** ソラが画面側で読み取る追加の操作（日報・在庫・画面を開く） */
 type Extra =
   | { kind: "siteDone"; caseId: string; label: string; steps: { no: string; name: string }[]; text: string }
   | { kind: "stockMove"; itemId: string; type: "in" | "out"; amount: number; label: string; reason: string }
-  | { kind: "open"; href: string; label: string };
+  | { kind: "open"; href: string; label: string }
+  | { kind: "page"; p: PageProposal };
 
 function extrasOf(text: string): Extra[] {
   const s = getState();
@@ -50,11 +52,13 @@ const EXAMPLES = [
   "池田様、契約になった！",
   "追客が必要なのは誰？",
   "佐藤様の見積を開いて",
+  "（発注書の画面で）屋根の高圧洗浄の分も足して",
 ];
 
 export function SoraAssistant() {
   const s = useAppState();
   const router = useRouter();
+  const pathname = usePathname();
   const [open, setOpen] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
@@ -80,6 +84,7 @@ export function SoraAssistant() {
 
   if (!s) return null;
   const cases = visibleCases(s);
+  const currentCaseId = pathname?.match(/^\/cases\/([^/?#]+)/)?.[1];
   const ids = new Set(cases.map((c) => c.customerId));
   const customers = s.customers.filter((c) => ids.has(c.id));
 
@@ -97,17 +102,21 @@ export function SoraAssistant() {
     try {
       const r = await callAi<{ result: AssistantResult }>(
         "assistant",
-        { text: input, today: todayIso(), cases: cases.map((c) => ({ id: c.id, customerId: c.customerId, title: c.title, status: c.status })), customers: customers.map((c) => ({ id: c.id, name: c.name })) },
+        { text: input, today: todayIso(), cases: cases.map((c) => ({ id: c.id, customerId: c.customerId, title: c.title, status: c.status })), customers: customers.map((c) => ({ id: c.id, name: c.name })), currentCaseId: currentCaseId && cases.some((c) => c.id === currentCaseId) ? currentCaseId : undefined },
         "assistant",
       );
-      const ex = extrasOf(input);
-      // 日報・在庫・画面を開くが読み取れたときは、それとかぶる「案件を開く」だけの提案は外す
-      const actions = ex.length ? r.data.result.actions.filter((a) => a.kind !== "navigate" || !r.data.result.notes.some((n) => n.includes("読み取れなかった"))) : r.data.result.actions;
-      const notes = ex.length ? r.data.result.notes.filter((n) => !/読み取れなかった|分かりませんでした/.test(n)) : r.data.result.notes;
+      // いま開いている画面ならではの操作（発注書の数量を直す など）
+      const pg = pageProposals(input);
+      const ex: Extra[] = [...pg.proposals.map((p) => ({ kind: "page" as const, p })), ...extrasOf(input)];
+      const fallbackOnly = r.data.result.notes.some((n) => /読み取れなかった|分かりませんでした/.test(n));
+      // 日報・在庫・画面を開く・画面の操作が読み取れたときは、それとかぶる「案件を開く」だけの提案は外す
+      const actions = ex.length && fallbackOnly ? r.data.result.actions.filter((a) => a.kind !== "navigate") : r.data.result.actions;
+      const notes = ex.length ? r.data.result.notes.filter((n) => !/読み取れなかった|分かりませんでした/.test(n)) : [...r.data.result.notes.filter((n) => !(pg.notes.length && /読み取れなかった|分かりませんでした/.test(n))), ...pg.notes];
       setResult({ ...r.data.result, actions, notes, mode: r.mode });
-      setPicked(actions.map(() => true));
+      // 画面の操作があるときは、追客の記録などはチェックを外しておく（必要なら人が入れる）
+      setPicked(actions.map(() => !pg.proposals.length));
       setExtras(ex);
-      setPickedX(ex.map(() => true));
+      setPickedX(ex.map((x) => (x.kind === "page" ? x.p.checked !== false : true)));
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -129,7 +138,8 @@ export function SoraAssistant() {
         } else if (x.kind === "stockMove") {
           await stockMove(x.itemId, x.type, x.amount, x.reason);
           msgs.push(`${x.label} を ${x.amount} ${x.type === "in" ? "入庫" : "出庫"}しました（スマートストックにも入りました）`);
-        } else href ??= x.href;
+        } else if (x.kind === "page") msgs.push(x.p.run());
+        else href ??= x.href;
       } catch (e) {
         msgs.push(`失敗：${e instanceof Error ? e.message : String(e)}`);
       }
@@ -217,7 +227,7 @@ export function SoraAssistant() {
         wide
       >
         <div className="space-y-4">
-          <p className="text-sm text-muted">話したこと・書いたことから、追客の記録・新規問合せ・日報（終わった工程）・在庫の入出庫・画面を開く などの操作を提案します。内容を確認して「実行」を押すまで、データは変わりません。</p>
+          <p className="text-sm text-muted">話したこと・書いたことから、追客の記録・新規問合せ・日報（終わった工程）・在庫の入出庫・画面を開く・いま開いている発注書や見積の数量直し などの操作を提案します。案件の画面で話すと、名前を言わなくても「この案件」のこととして受け取ります。内容を確認して「実行」を押すまで、データは変わりません。</p>
           <Textarea
             value={text}
             autoFocus
@@ -298,10 +308,10 @@ export function SoraAssistant() {
                   <input type="checkbox" checked={!!pickedX[i]} onChange={(e) => setPickedX((p) => p.map((v, k) => (k === i ? e.target.checked : v)))} className="mt-1 h-5 w-5 accent-[var(--color-ai)]" />
                   <div className="min-w-0">
                     <div className="font-semibold">
-                      <span className="mr-1.5 text-ai">{x.kind === "siteDone" ? "✔" : x.kind === "stockMove" ? "▦" : "→"}</span>
-                      {x.kind === "siteDone" ? `日報：${x.label} の工程を完了に` : x.kind === "stockMove" ? `在庫を${x.type === "in" ? "入庫" : "出庫"}：${x.amount}` : x.label}
+                      <span className="mr-1.5 text-ai">{x.kind === "siteDone" ? "✔" : x.kind === "stockMove" ? "▦" : x.kind === "page" ? x.p.icon : "→"}</span>
+                      {x.kind === "siteDone" ? `日報：${x.label} の工程を完了に` : x.kind === "stockMove" ? `在庫を${x.type === "in" ? "入庫" : "出庫"}：${x.amount}` : x.kind === "page" ? x.p.title : x.label}
                     </div>
-                    <div className="truncate text-sm text-muted">{x.kind === "siteDone" ? x.steps.map((y) => y.name).join("・") : x.kind === "stockMove" ? `${x.label}（スマートストックにも入ります）` : ""}</div>
+                    <div className="text-sm text-muted">{x.kind === "siteDone" ? x.steps.map((y) => y.name).join("・") : x.kind === "stockMove" ? `${x.label}（スマートストックにも入ります）` : x.kind === "page" ? x.p.lines.join(" / ") : ""}</div>
                   </div>
                 </label>
               ))}

@@ -3,7 +3,7 @@
  * 原価の自動計算（たたき台）と漏れのチェック。
  * 空欄の原価は開いたときに自動で入れ、手で直した原価は触らない。標準値（いえかるて・足場）や外注先はここで変えられる。
  */
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useMe } from "@/lib/store/selectors";
 import { patchSettings } from "@/lib/store/actions";
@@ -12,18 +12,22 @@ import { defaultVendor, isRoofOnly, normalizeJa, vendorAlwaysTotal } from "@/lib
 import { yen } from "@/lib/domain/estimate-calc";
 import type { EstimatePlan } from "@/lib/domain/types";
 import { Button, Card, Field, NumberInput, Select, Toggle } from "@/components/ui";
+import { useApRows } from "@/components/orders/VendorSeed";
 
 export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locked: boolean; onChange: (fn: (p: EstimatePlan) => void, audit?: string) => void }) {
   const s = useAppState()!;
   const { me } = useMe();
   const admin = me?.role === "admin";
   const painters = s.subcontractors.filter((v) => v.active && v.trades.includes("塗装")).sort((a, z) => a.sortOrder - z.sortOrder);
-  const [vid, setVid] = useState("");
-  const vendor = painters.find((v) => v.id === vid) ?? defaultVendor("塗装", s.subcontractors);
+  // 外注先：見積で選んだ業者 → この見積で作った発注書の塗装業者 → 標準の業者
+  const ordered = s.subOrders.find((o) => o.planId === plan.id && o.status !== "取消" && o.trades.includes("塗装"))?.subcontractorId;
+  const vendor = painters.find((v) => v.id === plan.costVendorId) ?? painters.find((v) => v.id === ordered) ?? defaultVendor("塗装", s.subcontractors);
+  const setVid = (id: string) => onChange((p) => void (p.costVendorId = id), `原価の外注先を「${painters.find((v) => v.id === id)?.name ?? ""}」にした`);
   const defaults = withDefaults(s.settings.costDefaults);
   const setDef = (k: Exclude<keyof typeof defaults, "sealLabel">, v: number | null) => patchSettings({ costDefaults: { ...defaults, [k]: v ?? 0 } });
   const sealSupplied = plan.sealSupplied !== false;
-  const ctx = useMemo(() => ({ paints: s.paints, vendor, defaults, lines: plan.lines, sealSupplied }), [s.paints, vendor, defaults, plan.lines, sealSupplied]);
+  const apRows = useApRows();
+  const ctx = useMemo(() => ({ paints: s.paints, vendor, defaults, lines: plan.lines, sealSupplied, apRows }), [s.paints, vendor, defaults, plan.lines, sealSupplied, apRows]);
   const seal = sealMaterial(plan.lines, defaults);
   const sugg = useMemo(() => new Map(plan.lines.map((l) => [l.id, suggestLineCost(l, ctx)])), [plan.lines, ctx]);
 

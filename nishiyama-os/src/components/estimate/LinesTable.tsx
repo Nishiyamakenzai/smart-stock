@@ -12,6 +12,7 @@ export function LinesTable({
   plan,
   settings,
   locked,
+  costLocked = false,
   showCost,
   workItems,
   paints,
@@ -20,6 +21,8 @@ export function LinesTable({
   plan: EstimatePlan;
   settings: EstimateSettings;
   locked: boolean;
+  /** 原価欄を直せないか（標準：直せる） */
+  costLocked?: boolean;
   showCost: boolean;
   workItems: WorkItem[];
   paints: Paint[];
@@ -132,7 +135,8 @@ export function LinesTable({
                       <td className="num border-b border-line py-1.5 text-right font-medium">{unresolved ? <span className="text-warn">未確定</span> : yen(amt)}</td>
                       {showCost && (
                         <td className="num border-b border-line py-1.5 text-right text-xs text-warn">
-                          {locked ? yen(cost) : <NumberInput value={l.costUnitPrice} onChange={(v) => onChange((p) => void ((p.lines.find((x) => x.id === l.id)!.costUnitPrice = v), delete p.lines.find((x) => x.id === l.id)!.costAuto))} className={cx("h-9 text-xs", l.costUnitPrice === null && (l.unitPrice ?? 0) > 0 && "border-danger")} title={l.costAuto ? `自動：${l.costAuto}` : "原価単価"} />}
+                          {/* 原価は社内だけの数字なので、提出済・取込の見積でも直せる */}
+                          {costLocked ? yen(cost) : <NumberInput value={l.costUnitPrice} onChange={(v) => onChange((p) => void ((p.lines.find((x) => x.id === l.id)!.costUnitPrice = v), delete p.lines.find((x) => x.id === l.id)!.costAuto))} className={cx("h-9 text-xs", l.costUnitPrice === null && (l.unitPrice ?? 0) > 0 && "border-danger")} title={l.costAuto ? `自動：${l.costAuto}` : "原価単価"} />}
                           {l.unit === "缶" && l.qty !== null && l.qty % 1 !== 0 && <div className="mt-0.5 whitespace-nowrap text-[10px]">原価は{Math.ceil(l.qty)}缶分</div>}
                           {l.costAuto && <div className="mt-0.5 max-w-[7rem] truncate text-[10px] text-muted" title={l.costAuto}>自動：{l.costAuto}</div>}
                           {l.costUnitPrice !== null && <div className="mt-0.5 text-[10px] text-muted">計 {yen(cost)}</div>}

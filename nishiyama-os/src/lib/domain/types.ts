@@ -653,6 +653,10 @@ export interface EstimatePlan {
   costAutoAt?: string;
   /** シール材を弊社で支給しない現場（例外）なら false */
   sealSupplied?: boolean;
+  /** 原価の計算に使う外注先（協力業者）。決めたら原価を一気に計算し直す */
+  costVendorId?: string;
+  /** 契約時の値引き（税抜・円）。見積書の金額はそのままで、契約金額だけ下げる */
+  contractDiscount?: number;
 }
 
 export type EstimateStatus = "下書き" | "承認待ち" | "承認済" | "差戻し" | "提出済" | "失効";

@@ -82,6 +82,15 @@ body {
   font-variant-numeric: tabular-nums;
 }
 
+/* 画面の見切れ防止：グリッドの中身・flex-1 の中身が、表や長い文字で画面より広がらないようにする
+   （広い表は overflow-x-auto の箱の中で横スクロールして端まで見られる） */
+@layer base {
+  main .grid > *,
+  main .flex-1 {
+    min-width: 0;
+  }
+}
+
 ::selection {
   background: color-mix(in srgb, var(--accent) 25%, transparent);
 }

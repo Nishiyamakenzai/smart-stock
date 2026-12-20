@@ -16,6 +16,8 @@ import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, NumberIn
 import { VendorSeed } from "@/components/orders/VendorSeed";
 import { SubOrderDocument } from "@/components/orders/SubOrderDocument";
 import { jpDate, todayIso, uid } from "@/lib/util/id";
+import { useSoraHandler, lineEditProposals } from "@/lib/sora/page-handlers";
+import { areasFrom, parseLineEdit } from "@/lib/domain/line-voice";
 
 const TONE = { 案: "neutral", 承認待ち: "warn", 承認済: "info", 発注済: "ok", 取消: "danger" } as const;
 
@@ -49,6 +51,30 @@ export default function OrdersPage() {
   };
   const src = options.find((o) => o.key === srcKey) ?? options.find((o) => o.key === defKey);
   const orders = s.subOrders.filter((o) => o.caseId === id).sort((a, z) => z.createdAt.localeCompare(a.createdAt));
+  // ソラ：つくった発注書（案・承認待ち）の数量・単価を声で直す
+  useSoraHandler((text) => {
+    const editable = orders.filter((o) => o.status === "案" || o.status === "承認待ち");
+    if (!editable.length || !b) return null;
+    const lines = editable.flatMap((o) => o.lines.map((l) => ({ key: `${o.id}|${l.id}`, name: l.name, qty: l.qty, unit: l.unit, unitPrice: l.unitPrice, group: o.subcontractorName })));
+    const areas = areasFrom(b.property.quantities, src?.plan.lines ?? []);
+    return lineEditProposals(parseLineEdit(text, lines, areas), "発注書", (e) => {
+      const [oid, lid] = e.key.split("|");
+      patchSubOrder(
+        oid,
+        (x) => {
+          const l = x.lines.find((y) => y.id === lid);
+          if (!l) return;
+          if (e.field === "qty") l.qty = e.to;
+          else {
+            l.unitPrice = e.to;
+            l.needsCheck = false;
+          }
+          x.status = "案";
+        },
+        `ソラ：発注書の${e.name}を${e.to}に（${e.reason}）`,
+      );
+    });
+  });
 
   if (!can("order.view")) return <Empty title="発注書を見る権限がありません">施工管理・店長・管理者が使えます。</Empty>;
 
@@ -170,6 +196,16 @@ function Builder({
     [raw, ov],
   );
   const setLine = (vid: string, lid: string, patch: { qty?: number | null; unitPrice?: number | null }) => setOv((cur) => ({ ...cur, [`${vid}|${lid}`]: { ...cur[`${vid}|${lid}`], ...patch } }));
+  // ソラ：つくる前の発注書（案）の数量・単価を声で直す（例：屋根の高圧洗浄の分を足して）
+  const hasOrders = s.subOrders.some((o) => o.caseId === caseId && o.planId === plan.id && (o.status === "案" || o.status === "承認待ち"));
+  useSoraHandler((text) => {
+    const lines = result.drafts.flatMap((d) => d.lines.map((l) => ({ key: `${d.vendor.id}|${l.id}`, name: l.name, qty: l.qty, unit: l.unit, unitPrice: l.unitPrice, group: d.vendor.name })));
+    const areas = areasFrom(b.property.quantities, plan.lines);
+    return lineEditProposals(parseLineEdit(text, lines, areas), "発注書の下書き", (e) => {
+      const [vid, lid] = e.key.split("|");
+      setLine(vid, lid, e.field === "qty" ? { qty: e.to } : { unitPrice: e.to });
+    }, !hasOrders);
+  });
   const missing = result.drafts.flatMap((d) => d.lines.filter((l) => l.unitPrice === null || l.qty === null).map((l) => `${d.vendor.name}：${l.name}`));
   const special = plan.lines.filter((l) => (l.unitPrice ?? 0) > 0 && ((SPECIAL_WORK.test(normalizeJa(l.name)) && !/下地/.test(normalizeJa(l.name))) || /シート防水|塩ビ/.test(normalizeJa(l.name)))).map((l) => normalizeJa(l.name));
   const trades = TRADES.filter((t) => plan.lines.some((l) => a.lineTrade[l.id] === t));

@@ -15,6 +15,7 @@ const Input = z.object({
   today: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   cases: z.array(z.object({ id: z.string(), customerId: z.string(), title: z.string(), status: z.enum(CASE_STATUSES as [string, ...string[]]) })).max(2000),
   customers: z.array(z.object({ id: z.string(), name: z.string() })).max(2000),
+  currentCaseId: z.string().max(100).optional(),
 });
 
 const Action = z.object({
@@ -114,7 +115,7 @@ export async function POST(req: Request) {
       schema: Output,
       effort: "low",
       maxTokens: 4000,
-      content: [{ type: "text", text: `今日：${ctx.today}\n\n案件一覧（ID / お客様 / 案件名 / ステータス）：\n${list}\n\n話しかけられた内容：\n${ctx.text}` }],
+      content: [{ type: "text", text: `今日：${ctx.today}\n\n案件一覧（ID / お客様 / 案件名 / ステータス）：\n${list}${ctx.currentCaseId && ctx.cases.some((c) => c.id === ctx.currentCaseId) ? `\n\nいま開いている案件ID：${ctx.currentCaseId}（「この案件」「このお客様」や名前が無いときはこの案件）` : ""}\n\n話しかけられた内容：\n${ctx.text}` }],
     });
     const { actions, dropped } = toActions(data.actions, ctx);
     const notes = [...data.notes, ...(dropped ? [`対象が特定できない提案を${dropped}件除外しました`] : [])];

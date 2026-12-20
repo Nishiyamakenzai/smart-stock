@@ -143,3 +143,17 @@ export function VendorSeed({ manual = false }: { manual?: boolean }) {
     </>
   );
 }
+
+/** AP ONLINE の価格表（原価を見られる人だけ。取り込んだ見積の塗料の原価に使う） */
+export function useApRows(enabled = true): ApRow[] {
+  const [rows, setRows] = useState<ApRow[]>([]);
+  useEffect(() => {
+    if (!enabled) return;
+    let alive = true;
+    void loadSeed().then((v) => alive && setRows(v.paintCosts?.rows ?? []));
+    return () => {
+      alive = false;
+    };
+  }, [enabled]);
+  return rows;
+}

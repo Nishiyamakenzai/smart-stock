@@ -57,6 +57,27 @@ export interface CostContext {
   lines?: EstimateLine[];
   /** シール材を弊社で支給するか（標準：する） */
   sealSupplied?: boolean;
+  /** AP ONLINE の価格表（塗料マスターにない塗料の原価に使う） */
+  apRows?: ApRow[];
+}
+
+/** 塗料の行か（取り込んだ見積は paintId がないので、名前・単位で見る） */
+const looksPaint = (line: EstimateLine) => line.unit === "缶" || line.unit === "kg" || /^アステックペイント|アステック|塗料代|材料費/.test(normalizeJa(line.name));
+/** 荷姿（15kg など）。書いてなければ undefined */
+export const kgOfLine = (line: Pick<EstimateLine, "name" | "spec">) => {
+  const m = normalizeJa(`${line.name} ${line.spec.join(" ")}`).match(/(\d+(?:\.\d+)?)\s*kg(?!\/)/i);
+  return m ? Number(m[1]) : undefined;
+};
+/** 名前で塗料マスターを探す（取り込んだ見積の塗料の行用） */
+export function paintForLine(line: Pick<EstimateLine, "name" | "spec" | "paintId">, paints: Paint[]): Paint | undefined {
+  if (line.paintId) return paints.find((p) => p.id === line.paintId);
+  const b = base(line.name);
+  if (b.length < 3) return;
+  const g = glossOf(`${line.name} ${line.spec.join(" ")}`);
+  const kg = kgOfLine(line);
+  const cands = paints.filter((p) => p.active !== false && (base(p.name) === b || (base(p.name).length >= 4 && (b.includes(base(p.name)) || base(p.name).includes(b)))));
+  const score = (p: Paint) => (base(p.name) === b ? 0 : 1) + (g && glossOf(p.name) !== g ? 2 : 0) + (kg && Math.abs(p.canKg - kg) > 0.01 ? 1 : 0);
+  return cands.sort((x, y) => score(x) - score(y))[0];
 }
 
 export function suggestLineCost(line: EstimateLine, ctx: CostContext): CostSuggestion {
@@ -71,10 +92,20 @@ export function suggestLineCost(line: EstimateLine, ctx: CostContext): CostSugge
     if (/養生シート|飛散防止|メッシュ|ネット|階段/.test(n)) return out(0, "足場代に込み");
     if (/足場/.test(n) && ["㎡", "m2", "平米"].includes(normalizeJa(line.unit))) return out(d.scaffoldPerM2, `足場 ㎡${d.scaffoldPerM2}円（階段・シート込み）`);
   }
-  const paint = line.paintId ? ctx.paints.find((p) => p.id === line.paintId) : undefined;
-  if (paint || line.unit === "缶") {
-    if (paint && paint.costPerCan > 0) return out(paint.costPerCan, "塗料の仕入原価（AP ONLINE参考）・缶数は切り上げ");
-    return out(null, "塗料の仕入原価が塗料マスターにありません");
+  const paint = line.paintId || looksPaint(line) ? paintForLine(line, ctx.paints) : undefined;
+  if (paint || looksPaint(line)) {
+    if (paint && paint.costPerCan > 0) {
+      // 1缶の大きさが違う（例：見積は16kgセット、マスターは15kg）ときは kg 割りで
+      const kg = kgOfLine(line);
+      const per = kg && paint.canKg > 0 && Math.abs(kg - paint.canKg) > 0.01 && line.unit === "缶" ? Math.round((paint.costPerCan / paint.canKg) * kg) : paint.costPerCan;
+      return out(line.unit === "kg" && paint.canKg > 0 ? Math.round((paint.costPerCan / paint.canKg) * 100) / 100 : per, `塗料の仕入原価（${line.paintId ? "" : "塗料マスターの「" + normalizeJa(paint.name) + "」・"}AP ONLINE参考）・缶数は切り上げ`);
+    }
+    const kg = kgOfLine(line) ?? (paint?.canKg || undefined);
+    if (ctx.apRows?.length && line.unit === "缶") {
+      const hit = apCostFor({ name: line.name, canKg: kg ?? 15 }, ctx.apRows);
+      if (hit) return out(hit.price, `塗料の仕入原価（AP ONLINE：${hit.label}）・缶数は切り上げ`);
+    }
+    return out(null, "塗料の仕入原価が分かりません（塗料マスターに登録するか、原価欄に入れてください）");
   }
   if (/光触媒/.test(n)) return out(q > 0 ? Math.round((d.photocat / q) * 100) / 100 : d.photocat, `光触媒の材料 1現場${d.photocat.toLocaleString()}円（自社で吹付け）`);
   if (line.category === "諸経費" && /諸経費|管理費/.test(n) && ctx.vendor) {

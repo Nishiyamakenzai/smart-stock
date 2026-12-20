@@ -81,3 +81,17 @@ describe("光触媒・シール材・諸経費", () => {
     expect(suggestLineCost(L({ name: "諸経費", category: "諸経費" }), { paints: [], vendor, lines: [...roof, L({ name: "諸経費", category: "諸経費" })] }).unitCost).toBe(5000);
   });
 });
+
+describe("取り込んだ見積（塗料マスターとつながっていない行）の原価", () => {
+  const ctx = { paints: [paint], vendor };
+  it("塗料の行は名前で塗料マスターを探す（半角カナ・艶・荷姿）", () => {
+    expect(suggestLineCost(L({ name: "ﾃｽﾄ塗料 ｼﾘｺﾝA(艶有)", unit: "缶", qty: 3.2, origin: "外部取込" }), ctx).unitCost).toBe(10000);
+    // 見積が 16kg、マスターが 15kg なら kg 割り
+    expect(suggestLineCost(L({ name: "テスト塗料 シリコンA(艶有)", spec: ["16kg"], unit: "缶", qty: 2, origin: "外部取込" }), ctx).unitCost).toBe(10667);
+  });
+  it("マスターにない塗料は AP ONLINE の価格表から", () => {
+    const rows: ApRow[] = [["フッ素Z", "外壁用上塗り", "15kg", "艶有", 30000]];
+    expect(suggestLineCost(L({ name: "フッ素Z(艶有)", unit: "缶", qty: 2, origin: "外部取込" }), { ...ctx, apRows: rows }).unitCost).toBe(30000);
+    expect(suggestLineCost(L({ name: "知らない塗料X", unit: "缶", qty: 2, origin: "外部取込" }), { ...ctx, apRows: rows }).unitCost).toBeNull();
+  });
+});
