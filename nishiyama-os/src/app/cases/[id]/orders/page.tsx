@@ -149,7 +149,8 @@ function Builder({
   const [issueDate, setIssueDate] = useState(todayIso());
   const [start, setStart] = useState(contract?.startDate ?? "");
   const [end, setEnd] = useState(contract?.endDate ?? "");
-  const raw = useMemo(() => buildDrafts(plan, a, subs), [plan, a, subs]);
+  const roofOnlyOverhead = s.settings.costDefaults?.roofOnlyOverhead;
+  const raw = useMemo(() => buildDrafts(plan, { ...a, roofOnlyOverhead }, subs), [plan, a, subs, roofOnlyOverhead]);
   // 下書きの段階で直した単価・数量（業者ID|行ID → 値）。業者を変えても同じ業者に戻れば残る
   const [ov, setOv] = useState<Record<string, { qty?: number | null; unitPrice?: number | null }>>({});
   const result = useMemo(

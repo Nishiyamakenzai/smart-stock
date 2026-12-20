@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { apCostFor, suggestLineCost, type ApRow } from "./cost-auto";
+import { apCostFor, sealMaterial, suggestLineCost, type ApRow } from "./cost-auto";
 import { lineCost } from "./estimate-calc";
 import { linesForVendor, classifyLine } from "./suborder";
 import type { EstimateLine, Paint, Subcontractor } from "./types";
@@ -55,5 +55,29 @@ describe("発注書", () => {
     expect(r.lines.find((l) => l.name.includes("ウッドデッキ"))?.unitPrice).toBeNull();
     expect(r.notes.some((n) => n.includes("3年以内"))).toBe(true);
     expect(r.notes.some((n) => n.includes("ヘルメット"))).toBe(true);
+  });
+});
+
+describe("光触媒・シール材・諸経費", () => {
+  it("光触媒は材料1現場15,000円", () => {
+    expect(suggestLineCost(L({ name: "光触媒コーティング", unit: "㎡", qty: 150 }), { paints: [], vendor }).unitCost).toBe(100);
+  });
+  it("シール材は打替・増打の合計mを80mで1箱、切り上げ（300m → 4箱）", () => {
+    const sealVendor = { ...vendor, priceList: [...vendor.priceList, { id: "s1", name: "シーリング打替", rule: "sealing-replace", keywords: [], unit: "m", unitPrice: 300, mode: "sum" }, { id: "s2", name: "シーリング打増", rule: "sealing-overlay", keywords: [], unit: "m", unitPrice: 150, mode: "sum" }] } as unknown as Subcontractor;
+    const lines = [L({ name: "シーリング打替", unit: "m", qty: 200 }), L({ name: "シーリング増打", unit: "m", qty: 100 })];
+    const m = sealMaterial(lines);
+    expect(m).toEqual({ m: 300, boxes: 4, total: 64000 });
+    const x = suggestLineCost(lines[0], { paints: [], vendor: sealVendor, lines });
+    expect(x.unitCost).toBeCloseTo(300 + 64000 / 300, 2);
+    // 業者持ちの現場（例外）は外注費だけ
+    expect(suggestLineCost(lines[0], { paints: [], vendor: sealVendor, lines, sealSupplied: false }).unitCost).toBe(300);
+  });
+  it("屋根塗装だけの現場は外注諸経費を一式5,000円に（発注書・原価とも）", () => {
+    const roof = [L({ name: "屋根塗装 施工費", category: "屋根工事", unit: "㎡", qty: 80 })];
+    const r = linesForVendor(vendor, roof);
+    expect(r.lines.find((l) => l.name === "諸経費")?.unitPrice).toBe(5000);
+    const both = linesForVendor(vendor, [...roof, L({ name: "外壁塗装 施工費", unit: "㎡", qty: 150 })]);
+    expect(both.lines.find((l) => l.name === "諸経費")?.unitPrice).toBe(10000);
+    expect(suggestLineCost(L({ name: "諸経費", category: "諸経費" }), { paints: [], vendor, lines: [...roof, L({ name: "諸経費", category: "諸経費" })] }).unitCost).toBe(5000);
   });
 });

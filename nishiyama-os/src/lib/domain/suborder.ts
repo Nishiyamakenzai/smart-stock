@@ -195,6 +195,19 @@ export interface Assignment {
   tradeVendor: Partial<Record<Trade, string>>;
   /** 塗り回数（選ばなければ見積どおり） */
   coats?: CoatsChoice;
+  /** 屋根塗装だけの現場の外注諸経費（一式）。未指定なら ROOF_ONLY_OVERHEAD */
+  roofOnlyOverhead?: number;
+}
+
+/** 屋根塗装だけの現場の外注諸経費（現場管理費・廃材処分費 一式）の標準 */
+export const ROOF_ONLY_OVERHEAD = 5000;
+const isOverhead = (name: string) => /諸経費|管理費|廃材|処分費/.test(normalizeJa(name));
+/** 外壁の塗装がなく、屋根の塗装だけの現場か */
+export function isRoofOnly(est: Pick<EstimateLine, "name" | "category" | "spec" | "unit" | "paintId" | "qty" | "unitPrice">[]): boolean {
+  const paid = est.filter((l) => (l.unitPrice ?? 0) > 0);
+  const roof = paid.some((l) => MATCH_RULES["roof-paint"].test(normalizeJa(l.name), l as EstimateLine));
+  const wall = paid.some((l) => MATCH_RULES["wall-paint"].test(normalizeJa(l.name), l as EstimateLine));
+  return roof && !wall;
 }
 
 export function initialAssignment(plan: EstimatePlan, subs: Subcontractor[]): Assignment {
@@ -249,13 +262,14 @@ export function buildDrafts(plan: EstimatePlan, a: Assignment, subs: Subcontract
   const drafts: VendorDraft[] = [];
   for (const [vid, g] of byVendor) {
     const vendor = subs.find((s) => s.id === vid)!;
-    drafts.push({ vendor, trades: g.trades, ...linesForVendor(vendor, g.lines, a.coats) });
+    drafts.push({ vendor, trades: g.trades, ...linesForVendor(vendor, g.lines, a.coats, a.roofOnlyOverhead ?? ROOF_ONLY_OVERHEAD) });
   }
   drafts.sort((x, y) => x.vendor.sortOrder - y.vendor.sortOrder);
   return { drafts, unassigned: [...unassigned].map(([trade, lines]) => ({ trade, lines })), excluded };
 }
 
-export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats: CoatsChoice = {}): Omit<VendorDraft, "vendor" | "trades"> {
+export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats: CoatsChoice = {}, roofOnlyOverhead = ROOF_ONLY_OVERHEAD): Omit<VendorDraft, "vendor" | "trades"> {
+  const roofOnly = isRoofOnly(est);
   const used = new Set<string>();
   const lines: SubOrderLine[] = [];
   const rank = new Map<string, number>();
@@ -264,7 +278,12 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats
   let roofPaint = false;
   for (const item of vendor.priceList) {
     if (item.rule === "always") {
-      lines.push({ id: `sol-${item.id}`, name: item.name, qty: 1, unit: item.unit || "式", unitPrice: item.unitPrice, basis: "単価表（毎回）" });
+      // 諸経費は現場によって変える（屋根塗装だけなら標準 一式5,000円）。発注書の案・作成後のどちらでも直せる
+      if (roofOnly && isOverhead(item.name) && roofOnlyOverhead < item.unitPrice) {
+        lines.push({ id: `sol-${item.id}`, name: item.name, qty: 1, unit: item.unit || "式", unitPrice: roofOnlyOverhead, basis: "単価表（毎回）屋根塗装のみのため減額・直せます" });
+        continue;
+      }
+      lines.push({ id: `sol-${item.id}`, name: item.name, qty: 1, unit: item.unit || "式", unitPrice: item.unitPrice, basis: "単価表（毎回）・直せます" });
       continue;
     }
     rank.set(`sol-${item.id}`, displayRank(item));
@@ -317,7 +336,7 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats
   }
   // 発注書の並び（シーリング → 洗浄 → 外壁 → 屋根 → 付帯 → 雨戸 → 防水 → その他 → 諸経費）
   const order = new Map(lines.map((l, i) => [l.id, i]));
-  const rk = (l: SubOrderLine) => (l.basis === "単価表（毎回）" ? 200 : (rank.get(l.id) ?? 119));
+  const rk = (l: SubOrderLine) => (l.basis.startsWith("単価表（毎回）") ? 200 : (rank.get(l.id) ?? 119));
   lines.sort((x, y) => rk(x) - rk(y) || order.get(x.id)! - order.get(y.id)!);
   const notes = [...vendor.standardNotes];
   for (const n of COMMON_ORDER_NOTES) if (!notes.some((x) => x.trim() === n)) notes.push(n);
@@ -426,6 +445,6 @@ export function vendorUnitCost(vendor: Subcontractor, line: EstimateLine, coats:
   return null;
 }
 /** 業者の「毎回載せる」項目（諸経費など）の合計 */
-export function vendorAlwaysTotal(vendor: Subcontractor): number {
-  return vendor.priceList.filter((p) => p.rule === "always").reduce((s, p) => s + p.unitPrice, 0);
+export function vendorAlwaysTotal(vendor: Subcontractor, roofOnly = false, roofOnlyOverhead = ROOF_ONLY_OVERHEAD): number {
+  return vendor.priceList.filter((p) => p.rule === "always").reduce((s, p) => s + (roofOnly && isOverhead(p.name) ? Math.min(p.unitPrice, roofOnlyOverhead) : p.unitPrice), 0);
 }

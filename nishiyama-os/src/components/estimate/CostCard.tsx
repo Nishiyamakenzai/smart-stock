@@ -7,11 +7,11 @@ import { useEffect, useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useMe } from "@/lib/store/selectors";
 import { patchSettings } from "@/lib/store/actions";
-import { COST_DEFAULTS, suggestLineCost } from "@/lib/domain/cost-auto";
-import { defaultVendor, normalizeJa, vendorAlwaysTotal } from "@/lib/domain/suborder";
+import { sealMaterial, suggestLineCost, withDefaults } from "@/lib/domain/cost-auto";
+import { defaultVendor, isRoofOnly, normalizeJa, vendorAlwaysTotal } from "@/lib/domain/suborder";
 import { yen } from "@/lib/domain/estimate-calc";
 import type { EstimatePlan } from "@/lib/domain/types";
-import { Button, Card, Field, NumberInput, Select } from "@/components/ui";
+import { Button, Card, Field, NumberInput, Select, Toggle } from "@/components/ui";
 
 export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locked: boolean; onChange: (fn: (p: EstimatePlan) => void, audit?: string) => void }) {
   const s = useAppState()!;
@@ -20,8 +20,11 @@ export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locke
   const painters = s.subcontractors.filter((v) => v.active && v.trades.includes("塗装")).sort((a, z) => a.sortOrder - z.sortOrder);
   const [vid, setVid] = useState("");
   const vendor = painters.find((v) => v.id === vid) ?? defaultVendor("塗装", s.subcontractors);
-  const defaults = s.settings.costDefaults ?? COST_DEFAULTS;
-  const ctx = useMemo(() => ({ paints: s.paints, vendor, defaults }), [s.paints, vendor, defaults]);
+  const defaults = withDefaults(s.settings.costDefaults);
+  const setDef = (k: keyof typeof defaults, v: number | null) => patchSettings({ costDefaults: { ...defaults, [k]: v ?? 0 } });
+  const sealSupplied = plan.sealSupplied !== false;
+  const ctx = useMemo(() => ({ paints: s.paints, vendor, defaults, lines: plan.lines, sealSupplied }), [s.paints, vendor, defaults, plan.lines, sealSupplied]);
+  const seal = sealMaterial(plan.lines, defaults);
   const sugg = useMemo(() => new Map(plan.lines.map((l) => [l.id, suggestLineCost(l, ctx)])), [plan.lines, ctx]);
 
   const apply = (all: boolean) =>
@@ -39,7 +42,12 @@ export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locke
       all ? "原価をすべて自動で入れ直した" : "原価を自動で入れた",
     );
   // 開いたとき：原価が空欄で、自動で決められる行があれば入れる（手で直した原価は触らない）
-  const fillable = plan.lines.filter((l) => l.costUnitPrice === null && sugg.get(l.id)?.unitCost != null).length;
+  // 自動で入れた行は、標準値や外注先・シール材の数が変わったら自動で入れ直す（手で直した行は触らない）
+  const fillable = plan.lines.filter((l) => {
+    const x = sugg.get(l.id)?.unitCost;
+    if (x == null) return false;
+    return l.costUnitPrice === null || (!!l.costAuto && l.costUnitPrice !== x);
+  }).length;
   // 初めて開いたとき：マスターから入っていた原価も、外注費・AP ONLINE の値に入れ替える（1回だけ）
   const first = !!vendor && !plan.costAutoAt && plan.lines.some((l) => sugg.get(l.id)?.unitCost != null);
   useEffect(() => {
@@ -51,7 +59,8 @@ export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locke
 
   const missing = plan.lines.filter((l) => (l.unitPrice ?? 0) > 0 && l.qty !== null && l.costUnitPrice === null);
   const hasOverhead = plan.lines.some((l) => l.category === "諸経費" && /諸経費|管理費/.test(normalizeJa(l.name)));
-  const vendorOverhead = vendor ? vendorAlwaysTotal(vendor) : 0;
+  const roofOnly = isRoofOnly(plan.lines);
+  const vendorOverhead = vendor ? vendorAlwaysTotal(vendor, roofOnly, defaults.roofOnlyOverhead) : 0;
   const manual = plan.lines.filter((l) => l.costUnitPrice !== null && !l.costAuto && (l.unitPrice ?? 0) > 0).length;
 
   return (
@@ -68,16 +77,48 @@ export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locke
           </Select>
         </Field>
         {admin && (
-          <div className="grid grid-cols-2 gap-2">
-            <Field label="いえかるて 一式（円）">
-              <NumberInput value={defaults.iekarte} onChange={(v) => patchSettings({ costDefaults: { ...defaults, iekarte: v ?? 0 } })} />
-            </Field>
-            <Field label="足場 ㎡あたり（円）">
-              <NumberInput value={defaults.scaffoldPerM2} onChange={(v) => patchSettings({ costDefaults: { ...defaults, scaffoldPerM2: v ?? 0 } })} />
-            </Field>
+          <details className="rounded-xl bg-surface-2 p-2">
+            <summary className="cursor-pointer text-xs font-semibold">標準の原価を変える（全現場共通）</summary>
+            <div className="mt-2 grid grid-cols-2 gap-2">
+              <Field label="いえかるて 一式（円）">
+                <NumberInput value={defaults.iekarte} onChange={(v) => setDef("iekarte", v)} />
+              </Field>
+              <Field label="足場 ㎡あたり（円）">
+                <NumberInput value={defaults.scaffoldPerM2} onChange={(v) => setDef("scaffoldPerM2", v)} />
+              </Field>
+              <Field label="光触媒の材料 1現場（円）">
+                <NumberInput value={defaults.photocat} onChange={(v) => setDef("photocat", v)} />
+              </Field>
+              <Field label="屋根塗装のみの外注諸経費（円）">
+                <NumberInput value={defaults.roofOnlyOverhead} onChange={(v) => setDef("roofOnlyOverhead", v)} />
+              </Field>
+              <Field label="シール材 1箱（円）">
+                <NumberInput value={defaults.sealBox} onChange={(v) => setDef("sealBox", v)} />
+              </Field>
+              <Field label="シール材 1箱で打てる長さ（m）">
+                <NumberInput value={defaults.sealMPerBox} onChange={(v) => setDef("sealMPerBox", v && v > 0 ? v : 80)} />
+              </Field>
+            </div>
+          </details>
+        )}
+        {seal.m > 0 && (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl border border-line p-2 text-xs">
+            <Toggle checked={sealSupplied} onChange={(v) => !locked && onChange((p) => void (p.sealSupplied = v), v ? "シール材を弊社支給にした" : "シール材を業者持ちにした")} label="シール材は弊社支給" />
+            {sealSupplied ? (
+              <span>
+                打替・増打 計{seal.m}m ÷ {defaults.sealMPerBox}m → <b>{seal.boxes}箱</b> × {yen(defaults.sealBox)}円 = <b>{yen(seal.total)}円</b>（シーリングの行の原価に含めます）
+              </span>
+            ) : (
+              <span className="text-muted">この現場はシール材を業者が用意（外注費だけで計算）</span>
+            )}
           </div>
         )}
-        <p className="text-xs text-muted">塗料は塗料マスターの仕入原価（AP ONLINE参考）で、缶数は半端でも切り上げ（1.6缶→2缶分）。施工は外注先の単価表、足場は階段・シート込み。原価は明細の「原価」欄で1行ずつ直せます（直した行は自動で上書きしません）。</p>
+        {vendorOverhead > 0 && (
+          <div className="text-xs text-muted">
+            外注の諸経費（現場管理費・廃材処分費）：{yen(vendorOverhead)}円{roofOnly ? "（屋根塗装のみのため）" : ""}。現場ごとに変えるときは、明細の諸経費の「原価」欄か、発注書の諸経費の単価を直してください。
+          </div>
+        )}
+        <p className="text-xs text-muted">塗料は塗料マスターの仕入原価（AP ONLINE参考）で、缶数は半端でも切り上げ（1.6缶→2缶分）。施工は外注先の単価表、足場は階段・シート込み、光触媒は材料のみ（自社で吹付け）。原価は明細の「原価」欄で1行ずつ直せます（直した行は自動で上書きしません）。</p>
         {!locked && (
           <div className="flex flex-wrap gap-2">
             <Button size="sm" onClick={() => apply(false)}>

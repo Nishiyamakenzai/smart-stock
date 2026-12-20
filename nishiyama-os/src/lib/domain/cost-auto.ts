@@ -4,19 +4,40 @@
  * - 塗装などの工事：外注費（協力業者の単価表）から
  * - いえかるて：一式 6,500円
  * - 足場：㎡あたり 550円（養生シート・階段は込み）
+ * - 光触媒（自社で吹付け）：材料 1現場 15,000円（4L 1ボトルで約3棟）
+ * - シール材（弊社支給）：打替・増打の合計m を 80m で1箱（ペール缶）として切り上げ × 1箱の値段。シーリングの行の原価に外注費と合わせて入れる
+ * - 外注の諸経費：単価表の諸経費。屋根塗装だけの現場は一式5,000円（標準・変更可）
  * 決め方が分からない行は「原価の漏れ」として知らせる。
  * 実在の価格はプログラムに入れない（AP ONLINEの価格は本番の設定から塗料マスターへ入れる）。
  */
 import type { EstimateLine, EstimatePlan, Paint, Subcontractor } from "./types";
-import { coatsOf, normalizeJa, vendorAlwaysTotal, vendorUnitCost } from "./suborder";
+import { ROOF_ONLY_OVERHEAD, coatsOf, isRoofOnly, normalizeJa, vendorAlwaysTotal, vendorUnitCost } from "./suborder";
 
 export interface CostDefaults {
   /** いえかるて 一式の原価 */
   iekarte: number;
   /** 足場 ㎡あたりの原価（階段・シート込み） */
   scaffoldPerM2: number;
+  /** 光触媒の材料 1現場あたり */
+  photocat?: number;
+  /** シール材 1箱（ペール缶）の値段 */
+  sealBox?: number;
+  /** シール材 1箱で打てる長さ（m） */
+  sealMPerBox?: number;
+  /** 屋根塗装だけの現場の外注諸経費（一式） */
+  roofOnlyOverhead?: number;
 }
-export const COST_DEFAULTS: CostDefaults = { iekarte: 6500, scaffoldPerM2: 550 };
+export const COST_DEFAULTS: Required<CostDefaults> = { iekarte: 6500, scaffoldPerM2: 550, photocat: 15000, sealBox: 16000, sealMPerBox: 80, roofOnlyOverhead: ROOF_ONLY_OVERHEAD };
+export const withDefaults = (d?: CostDefaults): Required<CostDefaults> => ({ ...COST_DEFAULTS, ...(d ?? {}) });
+
+const isSealing = (n: string) => /シーリング|コーキング|ｼｰﾘﾝｸﾞ/.test(n.normalize("NFKC"));
+/** シール材：打替・増打の合計m と 必要な箱数（切り上げ） */
+export function sealMaterial(lines: Pick<EstimateLine, "name" | "qty" | "unit" | "unitPrice">[], d?: CostDefaults) {
+  const c = withDefaults(d);
+  const m = lines.filter((l) => isSealing(l.name) && (l.unitPrice ?? 0) > 0 && /^m$|^ｍ$|^M$/.test(l.unit.normalize("NFKC").trim())).reduce((s, l) => s + (l.qty ?? 0), 0);
+  const boxes = m > 0 ? Math.ceil(m / c.sealMPerBox - 1e-9) : 0;
+  return { m: Math.round(m * 100) / 100, boxes, total: boxes * c.sealBox };
+}
 
 export interface CostSuggestion {
   lineId: string;
@@ -26,8 +47,18 @@ export interface CostSuggestion {
   source: string;
 }
 
-export function suggestLineCost(line: EstimateLine, ctx: { paints: Paint[]; vendor?: Subcontractor; defaults?: CostDefaults }): CostSuggestion {
-  const d = ctx.defaults ?? COST_DEFAULTS;
+export interface CostContext {
+  paints: Paint[];
+  vendor?: Subcontractor;
+  defaults?: CostDefaults;
+  /** プランの全行（シール材の箱数・屋根だけの現場の判定に使う） */
+  lines?: EstimateLine[];
+  /** シール材を弊社で支給するか（標準：する） */
+  sealSupplied?: boolean;
+}
+
+export function suggestLineCost(line: EstimateLine, ctx: CostContext): CostSuggestion {
+  const d = withDefaults(ctx.defaults);
   const n = normalizeJa(line.name);
   const all = normalizeJa(`${line.category} ${line.name}`);
   const out = (unitCost: number | null, source: string): CostSuggestion => ({ lineId: line.id, name: n, unitCost, source });
@@ -43,10 +74,20 @@ export function suggestLineCost(line: EstimateLine, ctx: { paints: Paint[]; vend
     if (paint && paint.costPerCan > 0) return out(paint.costPerCan, "塗料の仕入原価（AP ONLINE参考）・缶数は切り上げ");
     return out(null, "塗料の仕入原価が塗料マスターにありません");
   }
-  if (/光触媒/.test(n)) return out(null, "自社施工（材料代などの原価を入れてください）");
+  if (/光触媒/.test(n)) return out(q > 0 ? Math.round((d.photocat / q) * 100) / 100 : d.photocat, `光触媒の材料 1現場${d.photocat.toLocaleString()}円（自社で吹付け）`);
   if (line.category === "諸経費" && /諸経費|管理費/.test(n) && ctx.vendor) {
-    const t = vendorAlwaysTotal(ctx.vendor);
-    if (t > 0) return out(q > 0 ? Math.round((t / q) * 100) / 100 : t, `外注の諸経費（${ctx.vendor.name}）`);
+    const roofOnly = isRoofOnly(ctx.lines ?? [line]);
+    const t = vendorAlwaysTotal(ctx.vendor, roofOnly, d.roofOnlyOverhead);
+    if (t > 0) return out(q > 0 ? Math.round((t / q) * 100) / 100 : t, `外注の諸経費（${ctx.vendor.name}${roofOnly ? "・屋根塗装のみ" : ""} ${t.toLocaleString()}円）`);
+  }
+  // シーリング：外注費 ＋ シール材（弊社支給。合計mを80mで1箱として切り上げ、m数で按分）
+  if (isSealing(n) && ctx.vendor && ctx.sealSupplied !== false) {
+    const v = vendorUnitCost(ctx.vendor, line, {});
+    const seal = sealMaterial(ctx.lines ?? [line], d);
+    if (v && seal.m > 0 && /^m$/i.test(line.unit.normalize("NFKC").trim())) {
+      const mat = seal.total / seal.m;
+      return out(Math.round((v.unitCost + mat) * 100) / 100, `外注費${v.unitCost}円＋シール材（計${seal.m}m→${seal.boxes}箱×${d.sealBox.toLocaleString()}円をm割り）`);
+    }
   }
   if (ctx.vendor) {
     const coats = { wall: coatsOf(line) as 2 | 3 | 4, roof: coatsOf(line) as 2 | 3 | 4 };
@@ -57,8 +98,8 @@ export function suggestLineCost(line: EstimateLine, ctx: { paints: Paint[]; vend
 }
 
 /** プランの全行の原価案。現在の原価が空の行、または前回自動で入れた行が対象（overwrite なら全部） */
-export function planCostSuggestions(plan: EstimatePlan, ctx: Parameters<typeof suggestLineCost>[1]) {
-  return plan.lines.map((l) => ({ line: l, s: suggestLineCost(l, ctx) }));
+export function planCostSuggestions(plan: EstimatePlan, ctx: CostContext) {
+  return plan.lines.map((l) => ({ line: l, s: suggestLineCost(l, { ...ctx, lines: plan.lines }) }));
 }
 
 /** 原価が入っていない（漏れている）行 */
