@@ -3,6 +3,7 @@
  * 本番に置いてある協力業者の単価表（7社など）を、まだ入っていなければ自動で登録する。
  * - 入っていない業者だけ足す（同じ名前の業者があれば触らない＝画面で直した単価を消さない）
  * - 管理者が一度登録したら、その後は自動では入れない（消した業者が勝手に戻らないように）
+ * - 新しい版（例：基礎塗装の単価を追加）が来たときは、今いる業者に「足りない単価の行」だけを足す
  * - 協力業者の画面では「入れ直す」ボタンも出す（同じ名前の業者は単価表を置き換える）
  */
 import { useEffect, useState } from "react";
@@ -10,23 +11,27 @@ import { useAppState } from "@/lib/store/state";
 import { useMe } from "@/lib/store/selectors";
 import { isCloud, sessionReady } from "@/lib/store/cloud";
 import { patchSettings } from "@/lib/store/actions";
-import { importSubcontractors, type VendorFileEntry } from "@/lib/store/actions-orders";
+import { importSubcontractors, patchSubcontractor, type VendorFileEntry } from "@/lib/store/actions-orders";
+import { uid } from "@/lib/util/id";
+import { patchPaint } from "@/lib/store/actions";
+import { apCostFor, type ApRow } from "@/lib/domain/cost-auto";
 import { Button, Callout } from "@/components/ui";
 
 const norm = (x: string) => x.replace(/[\s　]+/g, "").replace(/株式会社|有限会社|\(株\)|（株）/g, "");
 
-let cache: Promise<VendorFileEntry[]> | null = null;
-function loadSeed(): Promise<VendorFileEntry[]> {
+type Seed = { vendors: VendorFileEntry[]; version: number; paintCosts?: { fetchedAt?: string; rows?: ApRow[] } };
+let cache: Promise<Seed> | null = null;
+function loadSeed(): Promise<Seed> {
   cache ??= (async () => {
     await sessionReady();
-    if (!isCloud()) return [];
+    if (!isCloud()) return { vendors: [], version: 0 };
     const r = await fetch("/api/vendor-seed", { cache: "no-store" });
-    if (!r.ok) return [];
-    const j = (await r.json().catch(() => ({}))) as { vendors?: VendorFileEntry[] };
-    return Array.isArray(j.vendors) ? j.vendors : [];
+    if (!r.ok) return { vendors: [], version: 0 };
+    const j = (await r.json().catch(() => ({}))) as Partial<Seed>;
+    return { vendors: Array.isArray(j.vendors) ? j.vendors : [], version: j.version ?? 1, paintCosts: j.paintCosts };
   })().catch(() => {
     cache = null;
-    return [];
+    return { vendors: [], version: 0 };
   });
   return cache;
 }
@@ -35,30 +40,70 @@ export function VendorSeed({ manual = false }: { manual?: boolean }) {
   const s = useAppState();
   const { me, can } = useMe();
   const [seed, setSeed] = useState<VendorFileEntry[]>([]);
+  const [ver, setVer] = useState(0);
+  const [pc, setPc] = useState<Seed["paintCosts"]>();
   const [msg, setMsg] = useState("");
-  const allowed = can("order.view");
+  const allowed = can("order.view") || can("estimate.viewProfit");
   useEffect(() => {
     if (!allowed) return;
     let live = true;
-    void loadSeed().then((v) => live && setSeed(v));
+    void loadSeed().then((v) => {
+      if (!live) return;
+      setSeed(v.vendors);
+      setVer(v.version);
+      setPc(v.paintCosts);
+    });
     return () => {
       live = false;
     };
   }, [allowed]);
   const admin = me?.role === "admin";
   const flag = s?.settings.vendorSeedAt;
+  const doneVer = s?.settings.vendorSeedVer ?? (flag ? 1 : 0);
   const subsLen = s?.subcontractors.length ?? -1;
   useEffect(() => {
-    if (!s || !seed.length || flag) return;
-    const have = new Set(s.subcontractors.map((v) => norm(v.name)));
-    const missing = seed.filter((v) => v?.name && !have.has(norm(v.name)));
-    if (missing.length) {
-      const r = importSubcontractors(missing);
-      setMsg(`協力業者 ${r.added}社（${missing.map((v) => v.name).join("・")}）の単価表を登録しました。`);
+    if (!s || !seed.length || doneVer >= ver) return;
+    const have = new Map(s.subcontractors.map((v) => [norm(v.name), v]));
+    const out: string[] = [];
+    // まだ自動登録していないときだけ、業者そのものを足す（消した業者が戻らないように）
+    if (!flag) {
+      const missing = seed.filter((v) => v?.name && !have.has(norm(v.name)));
+      if (missing.length) {
+        const r = importSubcontractors(missing);
+        out.push(`協力業者 ${r.added}社（${missing.map((v) => v.name).join("・")}）の単価表を登録しました。`);
+      }
     }
-    if (admin) patchSettings({ vendorSeedAt: new Date().toISOString() });
+    // 今いる業者に、新しい版で増えた単価の行だけを足す（画面で直した単価はそのまま）
+    let addedRows = 0;
+    for (const v of seed) {
+      const cur = have.get(norm(v.name ?? ""));
+      if (!cur || !Array.isArray(v.priceList)) continue;
+      const lack = v.priceList.filter((p) => !cur.priceList.some((x) => x.rule === p.rule && (p.rule !== "keywords" || norm(x.name) === norm(p.name)) && (x.coats ?? 0) === (p.coats ?? 0)));
+      if (!lack.length) continue;
+      addedRows += lack.length;
+      patchSubcontractor(cur.id, (x) => void x.priceList.push(...lack.map((p) => ({ ...p, id: uid("vp"), keywords: p.keywords ?? [] }))), "単価表に新しい項目を追加");
+    }
+    if (addedRows) out.push(`単価表に新しい項目（${[...new Set(seed.flatMap((v) => v.priceList ?? []).filter((p) => p.rule === "foundation").map((p) => p.name))].join("・") || "追加分"}など）を足しました。`);
+    if (out.length) setMsg(out.join(" "));
+    if (admin) patchSettings({ vendorSeedAt: flag ?? new Date().toISOString(), vendorSeedVer: ver });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [seed.length, flag, admin, subsLen]);
+  }, [seed.length, ver, doneVer, flag, admin, subsLen]);
+
+  // 塗料マスターの仕入原価を AP ONLINE の価格に合わせる（管理者・取得日ごとに1回）
+  const pcVer = pc?.fetchedAt ?? "";
+  useEffect(() => {
+    if (!s || !admin || !pc?.rows?.length || s.settings.paintCostVer === pcVer) return;
+    const changed: string[] = [];
+    for (const p of s.paints) {
+      const hit = apCostFor(p, pc.rows);
+      if (!hit || hit.price === p.costPerCan) continue;
+      patchPaint(p.id, { costPerCan: hit.price }, `仕入原価をAP ONLINEの価格（${pcVer}）に合わせる：${hit.label}`);
+      changed.push(`${p.name.normalize("NFKC")} ${hit.price.toLocaleString()}円`);
+    }
+    patchSettings({ paintCostVer: pcVer });
+    if (changed.length) setMsg((m) => `${m ? `${m} ` : ""}塗料${changed.length}品の仕入原価をAP ONLINEの価格（${pcVer}取得）に合わせました。`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [pcVer, admin, s?.settings.paintCostVer, s?.paints.length]);
 
   if (!s || !allowed) return null;
   return (

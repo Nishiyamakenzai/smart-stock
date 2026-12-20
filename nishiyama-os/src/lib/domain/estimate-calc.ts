@@ -48,9 +48,16 @@ export function lineAmount(line: EstimateLine, mode: RoundingMode): number | nul
   return roundBy((qty100 * (line.unitPrice as number)) / 100, mode);
 }
 
+/** 原価の数量。塗料（缶）は半端でも丸ごと買うので切り上げ（1.6缶 → 2缶） */
+export function costQty(line: Pick<EstimateLine, "qty" | "unit">): number | null {
+  if (line.qty === null) return null;
+  return line.unit === "缶" ? Math.ceil(line.qty - EPS) : line.qty;
+}
+
 export function lineCost(line: EstimateLine, mode: RoundingMode): number | null {
-  if (line.qty === null || line.costUnitPrice === null) return null;
-  const qty100 = Math.round(line.qty * 100);
+  const q = costQty(line);
+  if (q === null || line.costUnitPrice === null) return null;
+  const qty100 = Math.round(q * 100);
   return roundBy((qty100 * line.costUnitPrice) / 100, mode);
 }
 

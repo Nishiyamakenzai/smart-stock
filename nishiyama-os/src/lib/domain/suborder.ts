@@ -28,6 +28,7 @@ export function classifyLine(line: LineLike): LineClass {
   if (has(name, /エコキュート|給湯器|電気温水器|IH|太陽光|蓄電池/)) return { trade: "電気・設備", material: false, reason: "設備" };
   if (line.category === "諸経費" || has(name, /諸経費|管理費|運搬|産廃|廃材|いえかるて|保険|瑕疵|保証料|交通費|駐車場代|HOME ?SHI?E?I?LD/i))
     return { trade: null, material: false, reason: "自社経費" };
+  if (has(name, /光触媒/)) return { trade: null, material: false, reason: "自社施工（光触媒は完了検査のときに自社で吹付け）" };
   if (line.paintId || line.unit === "缶" || line.unit === "kg" || has(name, /^アステックペイント|塗料代|材料費/))
     return { trade: "塗装", material: true, reason: "材料（自社手配）" };
   if (has(all, /足場|養生シート|飛散防止|メッシュシート|昇降階段|仮設/)) return { trade: "足場", material: false, reason: "仮設" };
@@ -45,7 +46,7 @@ export const MATCH_RULES: Record<MatchRule, { label: string; test: (n: string, l
   "sealing-overlay": { label: "シーリング増打", test: (n) => has(n, /シーリング|コーキング/) && has(n, /増打|増し打|打増|打ち増/) },
   wash: { label: "高圧洗浄（外壁・屋根）", test: (n) => has(n, /洗浄/) },
   "wall-prep": { label: "外壁 養生・下地処理", test: (n, l) => l.category !== "屋根工事" && ((has(n, /養生/) && !has(n, /シート/)) || has(n, /下地/)) },
-  "wall-paint": { label: "外壁 塗装（施工費）", test: (n, l) => (l.category === "外壁工事" && has(n, /施工費|塗装|塗り|手間/)) || has(n, /外壁.*塗/) },
+  "wall-paint": { label: "外壁 塗装（施工費）", test: (n, l) => !has(n, /基礎/) && ((l.category === "外壁工事" && has(n, /施工費|塗装|塗り|手間/)) || has(n, /外壁.*塗/)) },
   "roof-prep": { label: "屋根 下地処理（ケレン・目荒らし）", test: (n, l) => l.category === "屋根工事" && has(n, /ケレン|目荒|下地/) && !has(n, /洗浄/) },
   "roof-paint": { label: "屋根 塗装（施工費）", test: (n, l) => (l.category === "屋根工事" && has(n, /施工費|塗装|塗り|手間/) && !has(n, /洗浄|ケレン|目荒/)) || has(n, /屋根.*塗/) },
   accessory: {
@@ -53,13 +54,19 @@ export const MATCH_RULES: Record<MatchRule, { label: string; test: (n: string, l
     test: (n, l) => !has(n, /基礎|防水|トップコート/) && (l.category === "付帯塗装工事" || has(n, /軒天|樋|破風|鼻隠|水切|シャッター|雨戸|戸袋|庇|幕板|霧除|ダクト|配管|笠木|胴差/)),
   },
   foundation: { label: "基礎塗装", test: (n) => has(n, /基礎/) },
-  waterproof: { label: "防水", test: (n, l) => l.category === "防水工事" || has(n, /防水|ウレタン|FRP|トップコート/) },
+  // 単価表の防水は「普通のベランダのウレタン防水・トップコート」。シート防水などは単価を入れてもらう
+  waterproof: { label: "防水", test: (n, l) => !SPECIAL_WATERPROOF.test(n) && (l.category === "防水工事" || has(n, /防水|ウレタン|FRP|トップコート/)) },
   scaffold: { label: "足場", test: (n) => has(n, /足場/) },
   "scaffold-sheet": { label: "養生シート・ネット", test: (n) => has(n, /シート|ネット|メッシュ/) },
   stairs: { label: "昇降階段", test: (n) => has(n, /階段/) },
   always: { label: "毎回載せる（諸経費など）", test: () => false },
   keywords: { label: "言葉で指定", test: () => false },
 };
+
+/** 単価表の「ベランダ防水一式」では拾わない防水（単価をその都度入れる） */
+export const SPECIAL_WATERPROOF = /シート|塩ビ|ゴム|アスファルト|改修用|脱気|通気緩衝|密着工法/;
+/** 普段ない工事・補修が多そうな工事（単価表で拾っても、単価を確認してもらう） */
+export const SPECIAL_WORK = /ウッドデッキ|デッキ|木部補修|腐食|張替|張り替|交換|撤去|新設|大規模|補修/;
 
 /** 発注書の品名から拾い方を推定（過去の発注書PDFから単価表をつくるとき） */
 export function guessRule(name: string): MatchRule {
@@ -294,7 +301,8 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats
       continue;
     }
     if (!vendor.rate) {
-      skipped.push({ name: normalizeJa(l.name), reason: "単価表にないため載せていません" });
+      // 単価表にない工事（ウッドデッキ・シート防水・補修など）は、単価を空けて載せる（入れ忘れ防止の警告を出す）
+      lines.push({ id: `sol-x-${l.id}`, name: normalizeJa(l.name), qty: l.qty, unit: l.unit, unitPrice: null, basis: "単価表にない工事です。単価を入れてください", needsCheck: true });
       continue;
     }
     lines.push({
@@ -312,6 +320,7 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats
   const rk = (l: SubOrderLine) => (l.basis === "単価表（毎回）" ? 200 : (rank.get(l.id) ?? 119));
   lines.sort((x, y) => rk(x) - rk(y) || order.get(x.id)! - order.get(y.id)!);
   const notes = [...vendor.standardNotes];
+  for (const n of COMMON_ORDER_NOTES) if (!notes.some((x) => x.trim() === n)) notes.push(n);
   // 単価表に屋根塗装の行がなくても、見積に屋根の塗装があれば「洗浄のみ」とは書かない
   if (!roofPaint) roofPaint = est.some((l) => MATCH_RULES["roof-paint"].test(normalizeJa(l.name), l) && !has(normalizeJa(l.name), /洗浄/));
   if (roofWash > 0 && !roofPaint) notes.push(`屋根は高圧洗浄のみ（屋根面積${roofWash}㎡）。屋根塗装は含まない。`);
@@ -385,6 +394,12 @@ export function scaffoldTemplate(uid: (p: string) => string): VendorPriceItem[] 
   return [t("足場架払い", "scaffold", "㎡"), t("養生シート（飛散防止）", "scaffold-sheet", "㎡"), t("昇降階段", "stairs", "基")];
 }
 
+/** どの業者の発注書にも必ず載せる注意事項 */
+export const COMMON_ORDER_NOTES = [
+  "塗布量の不足、工程の省略・不備、乾燥時間を守らないなどの施工不良が原因で、完工後3年以内に剥がれ等の不具合が発生した場合は、貴社にて補修をお願いします。",
+  "ヘルメットの着用など、最低限の安全対策は必ず行ってください。",
+];
+
 export const DEFAULT_ORDER_NOTES = [
   "工事内容は別途、仕様書で指示する。",
   "上記内容と現場に、大きな差異がある場合は、別途協議とします。",
@@ -394,3 +409,23 @@ export const DEFAULT_ORDER_NOTES = [
   "指定された缶数を必ず使用してください。",
   "取り外しができるものは必ず取り外して塗装してください。",
 ];
+
+/**
+ * 見積の1行を、この業者に出したときの原価（1単位あたり）。単価表で拾えなければ null。
+ * 1式の項目は「金額 ÷ 見積の数量」にして1単位あたりに直す。
+ */
+export function vendorUnitCost(vendor: Subcontractor, line: EstimateLine, coats: CoatsChoice = {}): { unitCost: number; item: string } | null {
+  for (const item of vendor.priceList) {
+    if (item.rule === "always") continue;
+    if (!matches(item, line, coats)) continue;
+    const q = line.qty ?? 0;
+    if (item.mode === "lump") return q > 0 ? { unitCost: Math.round((item.unitPrice / q) * 100) / 100, item: item.name } : null;
+    if (!sameUnit(line.unit, item.unit)) return null;
+    return { unitCost: item.unitPrice, item: item.name };
+  }
+  return null;
+}
+/** 業者の「毎回載せる」項目（諸経費など）の合計 */
+export function vendorAlwaysTotal(vendor: Subcontractor): number {
+  return vendor.priceList.filter((p) => p.rule === "always").reduce((s, p) => s + p.unitPrice, 0);
+}

@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { apCostFor, suggestLineCost, type ApRow } from "./cost-auto";
+import { lineCost } from "./estimate-calc";
+import { linesForVendor, classifyLine } from "./suborder";
+import type { EstimateLine, Paint, Subcontractor } from "./types";
+
+const L = (p: Partial<EstimateLine>): EstimateLine => ({ id: Math.random().toString(36), category: "外壁工事", name: "", spec: [], qty: 1, unit: "式", unitPrice: 1000, costUnitPrice: null, origin: "手入力", confirmed: true, ...p });
+const paint = { id: "p1", maker: "テスト塗料", name: "テスト塗料 シリコンA(艶有)", canKg: 15, costPerCan: 10000 } as Paint;
+// 架空の業者（実在の業者名・単価は使わない）
+const vendor = {
+  id: "v1", name: "架空塗装", trades: ["塗装"], active: true, sortOrder: 1, rate: 0, standardNotes: [],
+  priceList: [
+    { id: "a", name: "外壁塗装（3回塗り）", rule: "wall-paint", keywords: [], unit: "㎡", unitPrice: 900, mode: "sum", coats: 3 },
+    { id: "b", name: "基礎塗装一式", rule: "foundation", keywords: [], unit: "式", unitPrice: 20000, mode: "lump" },
+    { id: "c", name: "ベランダ防水一式", rule: "waterproof", keywords: [], unit: "式", unitPrice: 20000, mode: "lump" },
+    { id: "d", name: "諸経費", rule: "always", keywords: [], unit: "式", unitPrice: 10000, mode: "lump" },
+  ],
+} as unknown as Subcontractor;
+
+describe("原価の自動計算", () => {
+  it("塗料の原価は缶数を切り上げる（1.6缶 → 2缶分）", () => {
+    expect(lineCost(L({ qty: 1.6, unit: "缶", costUnitPrice: 10000 }), "floor")).toBe(20000);
+    expect(lineCost(L({ qty: 2, unit: "缶", costUnitPrice: 10000 }), "floor")).toBe(20000);
+    expect(lineCost(L({ qty: 1.5, unit: "㎡", costUnitPrice: 100 }), "floor")).toBe(150);
+  });
+  it("いえかるて・足場・塗料・外注費から決め、分からない行は漏れとして返す", () => {
+    const ctx = { paints: [paint], vendor };
+    expect(suggestLineCost(L({ name: "いえかるて", category: "諸経費" }), ctx).unitCost).toBe(6500);
+    expect(suggestLineCost(L({ name: "足場架設", category: "仮設工事", unit: "㎡", qty: 200 }), ctx).unitCost).toBe(550);
+    expect(suggestLineCost(L({ name: "飛散防止ネット", category: "仮設工事", unit: "㎡", qty: 200 }), ctx).unitCost).toBe(0);
+    expect(suggestLineCost(L({ name: "シリコンA", unit: "缶", qty: 3.2, paintId: "p1" }), ctx).unitCost).toBe(10000);
+    expect(suggestLineCost(L({ name: "外壁塗装 施工費 3回塗り", unit: "㎡", qty: 150 }), ctx).unitCost).toBe(900);
+    expect(suggestLineCost(L({ name: "諸経費", category: "諸経費" }), ctx).unitCost).toBe(10000);
+    expect(suggestLineCost(L({ name: "ウッドデッキ塗装", category: "付帯塗装工事", unit: "㎡", qty: 10 }), ctx).unitCost).toBeNull();
+  });
+  it("AP ONLINE の価格表と塗料マスターを名前・荷姿・艶で突き合わせる（架空の価格）", () => {
+    const rows: ApRow[] = [
+      ["シリコンA", "外壁用上塗り・中塗り", "15kg", "艶有", 18000],
+      ["シリコンA", "外壁用上塗り・中塗り", "15kg", "3分艶", 20000],
+      ["シーラーB", "下塗り", "16kgセット", "", 12000],
+    ];
+    expect(apCostFor({ name: "テスト塗料 シリコンA(艶有)", canKg: 15 }, rows)?.price).toBe(18000);
+    expect(apCostFor({ name: "シーラーB", canKg: 15 }, rows)?.price).toBe(12000); // 荷姿が少し違っても近いもの
+    expect(apCostFor({ name: "知らない塗料", canKg: 15 }, rows)).toBeUndefined();
+  });
+});
+
+describe("発注書", () => {
+  it("光触媒は外注しない・シート防水や単価表にない工事は単価を空けて載せる・注意事項を必ず載せる", () => {
+    expect(classifyLine(L({ name: "光触媒コーティング" })).trade).toBeNull();
+    const r = linesForVendor(vendor, [L({ name: "基礎塗装", unit: "㎡", qty: 20 }), L({ name: "塩ビシート防水", category: "防水工事", unit: "㎡", qty: 8 }), L({ name: "ウッドデッキ塗装", category: "付帯塗装工事", unit: "㎡", qty: 10 })]);
+    expect(r.lines.find((l) => l.name === "基礎塗装一式")?.unitPrice).toBe(20000);
+    const sheet = r.lines.find((l) => l.name.includes("シート防水"))!;
+    expect(sheet.unitPrice).toBeNull();
+    expect(r.lines.find((l) => l.name.includes("ウッドデッキ"))?.unitPrice).toBeNull();
+    expect(r.notes.some((n) => n.includes("3年以内"))).toBe(true);
+    expect(r.notes.some((n) => n.includes("ヘルメット"))).toBe(true);
+  });
+});

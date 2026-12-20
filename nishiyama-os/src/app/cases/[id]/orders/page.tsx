@@ -9,7 +9,7 @@ import { useEffect, useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle, useMe } from "@/lib/store/selectors";
 import { approveSubOrder, createSubOrders, deleteSubOrder, ensureSiteSheet, patchSubOrder, chooseEstimatePlan } from "@/lib/store/actions-orders";
-import { buildDrafts, classifyLine, initialAssignment, subLineAmount, subOrderTotals, type Assignment } from "@/lib/domain/suborder";
+import { SPECIAL_WORK, buildDrafts, classifyLine, initialAssignment, normalizeJa, subLineAmount, subOrderTotals, type Assignment } from "@/lib/domain/suborder";
 import { lineAmount, yen } from "@/lib/domain/estimate-calc";
 import { TRADES, type SubOrder, type Trade } from "@/lib/domain/types";
 import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, NumberInput, Select, Textarea, cx } from "@/components/ui";
@@ -61,11 +61,13 @@ export default function OrdersPage() {
           <Button variant="primary" onClick={() => window.print()}>
             印刷・PDF保存
           </Button>
-          <span className="text-sm text-muted">印刷画面で「PDFに保存」を選ぶとPDFになります（{list.length}枚）</span>
+          <span className="text-sm text-muted">印刷画面で「PDFに保存」を選ぶとPDFになります（{list.length}枚）。スマホでは発注書を左右にスクロールして確認できます。</span>
         </div>
         <div className="print-area space-y-6">
           {list.map((o) => (
-            <SubOrderDocument key={o.id} order={o} company={s.company} taxRate={s.settings.taxRate} />
+            <div key={o.id} className="overflow-x-auto print:overflow-visible">
+              <SubOrderDocument order={o} company={s.company} taxRate={s.settings.taxRate} />
+            </div>
           ))}
         </div>
       </div>
@@ -147,7 +149,28 @@ function Builder({
   const [issueDate, setIssueDate] = useState(todayIso());
   const [start, setStart] = useState(contract?.startDate ?? "");
   const [end, setEnd] = useState(contract?.endDate ?? "");
-  const result = useMemo(() => buildDrafts(plan, a, subs), [plan, a, subs]);
+  const raw = useMemo(() => buildDrafts(plan, a, subs), [plan, a, subs]);
+  // 下書きの段階で直した単価・数量（業者ID|行ID → 値）。業者を変えても同じ業者に戻れば残る
+  const [ov, setOv] = useState<Record<string, { qty?: number | null; unitPrice?: number | null }>>({});
+  const result = useMemo(
+    () => ({
+      ...raw,
+      drafts: raw.drafts.map((d) => ({
+        ...d,
+        lines: d.lines.map((l) => {
+          const o = ov[`${d.vendor.id}|${l.id}`];
+          if (!o) return l;
+          const next = { ...l, ...o };
+          if (o.unitPrice !== undefined && o.unitPrice !== null) next.needsCheck = false;
+          return next;
+        }),
+      })),
+    }),
+    [raw, ov],
+  );
+  const setLine = (vid: string, lid: string, patch: { qty?: number | null; unitPrice?: number | null }) => setOv((cur) => ({ ...cur, [`${vid}|${lid}`]: { ...cur[`${vid}|${lid}`], ...patch } }));
+  const missing = result.drafts.flatMap((d) => d.lines.filter((l) => l.unitPrice === null || l.qty === null).map((l) => `${d.vendor.name}：${l.name}`));
+  const special = plan.lines.filter((l) => (l.unitPrice ?? 0) > 0 && ((SPECIAL_WORK.test(normalizeJa(l.name)) && !/下地/.test(normalizeJa(l.name))) || /シート防水|塩ビ/.test(normalizeJa(l.name)))).map((l) => normalizeJa(l.name));
   const trades = TRADES.filter((t) => plan.lines.some((l) => a.lineTrade[l.id] === t));
   const [done, setDone] = useState<string | null>(null);
   // 協力業者があとから届いた（クラウドの読み込みが後になった・単価表を登録した）ときも、未定の工種に既定の業者を入れる
@@ -331,24 +354,34 @@ function Builder({
                 <span className="text-xs text-muted">{d.trades.join("・")}</span>
                 <span className="num ml-auto font-semibold">税込 ¥{yen(t.total)}</span>
               </div>
-              <table className="num w-full text-sm">
-                <tbody className="divide-y divide-line">
-                  {d.lines.map((l) => (
-                    <tr key={l.id} className={cx(l.needsCheck && "bg-warn/10")}>
-                      <td className="py-1">
-                        {l.name}
-                        <div className="text-[11px] text-muted">{l.basis}</div>
-                      </td>
-                      <td className="text-right whitespace-nowrap">
-                        {l.qty ?? "—"}
-                        {l.unit}
-                      </td>
-                      <td className="text-right whitespace-nowrap">@{l.unitPrice === null ? "—" : yen(l.unitPrice)}</td>
-                      <td className="text-right whitespace-nowrap">{subLineAmount(l) === null ? "—" : `¥${yen(subLineAmount(l))}`}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
+              <div className="overflow-x-auto">
+                <table className="num w-full min-w-[520px] text-sm">
+                  <tbody className="divide-y divide-line">
+                    {d.lines.map((l) => (
+                      <tr key={l.id} className={cx((l.needsCheck || l.unitPrice === null) && "bg-warn/10")}>
+                        <td className="py-1 pr-2">
+                          {l.name}
+                          <div className={cx("text-[11px]", l.unitPrice === null ? "font-semibold text-danger" : "text-muted")}>{l.basis}</div>
+                        </td>
+                        <td className="w-24 pr-1 text-right">
+                          {l.qty === null || ov[`${d.vendor.id}|${l.id}`]?.qty !== undefined ? (
+                            <NumberInput aria-label={`${l.name}の数量`} className="h-9 text-right text-sm" value={l.qty} onChange={(v) => setLine(d.vendor.id, l.id, { qty: v })} />
+                          ) : (
+                            <span className="whitespace-nowrap">
+                              {l.qty}
+                              {l.unit}
+                            </span>
+                          )}
+                        </td>
+                        <td className="w-28 pr-1">
+                          <NumberInput aria-label={`${l.name}の単価`} className={cx("h-9 text-right text-sm", l.unitPrice === null && "border-danger")} value={l.unitPrice} placeholder="単価" onChange={(v) => setLine(d.vendor.id, l.id, { unitPrice: v })} />
+                        </td>
+                        <td className="w-24 text-right whitespace-nowrap">{subLineAmount(l) === null ? "—" : `¥${yen(subLineAmount(l))}`}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
               {d.lines.some((l) => l.needsCheck) && <p className="mt-1 text-xs text-warn">黄色の行は単価表にない項目です。発注書をつくった後に確認・修正してください。</p>}
               {d.skipped.length > 0 && (
                 <div className="mt-2 rounded-xl bg-warn/10 p-2 text-xs">
@@ -374,6 +407,16 @@ function Builder({
         <p className="text-xs text-muted">発注しない行：{result.excluded.map((x) => `${x.line.name}（${x.reason}）`).join("、") || "なし"}</p>
       </div>
 
+      {special.length > 0 && (
+        <Callout tone="warn" title="普段ない工事・補修が多そうな工事があります">
+          {special.join("、")}。単価表の単価で良いか、上の単価欄で確認してください。
+        </Callout>
+      )}
+      {missing.length > 0 && (
+        <Callout tone="danger" title={`単価が入っていない行が${missing.length}行あります（入れ忘れ注意）`}>
+          {missing.join("、")}。上の単価欄に入れてください（発注書をつくった後でも直せますが、承認はできません）。
+        </Callout>
+      )}
       {done && <Callout tone="ok">{done}</Callout>}
       <Button
         variant="primary"
@@ -395,6 +438,7 @@ function Builder({
           });
           ensureSiteSheet(caseId);
           setDone(`${ids.length}社分の発注書（案）をつくりました。下で確認・修正して、承認・印刷してください。`);
+          setOv({});
         }}
       >
         {result.drafts.length ? `${result.drafts.length}社分の発注書（案）をつくる` : "発注できる行がありません"}

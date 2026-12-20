@@ -23,7 +23,10 @@ function stripCosts(kind: string, data: unknown): unknown {
   const d = structuredClone(data) as Obj;
   switch (kind) {
     case "estimates":
-      for (const p of (d as unknown as Estimate).plans ?? []) for (const l of p.lines ?? []) l.costUnitPrice = null;
+      for (const p of (d as unknown as Estimate).plans ?? []) for (const l of p.lines ?? []) {
+        l.costUnitPrice = null;
+        delete l.costAuto;
+      }
       return d;
     case "contracts":
       (d as unknown as Contract).cost = null;

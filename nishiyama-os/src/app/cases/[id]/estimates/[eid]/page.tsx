@@ -11,6 +11,8 @@ import type { Estimate, EstimatePlan, Discount, Quantities } from "@/lib/domain/
 import { WORK_CATEGORIES } from "@/lib/domain/types";
 import { Badge, Button, Callout, Card, Field, Input, Modal, NumberInput, Select, Tabs, cx } from "@/components/ui";
 import { LinesTable } from "@/components/estimate/LinesTable";
+import { CostCard } from "@/components/estimate/CostCard";
+import { VendorSeed } from "@/components/orders/VendorSeed";
 import { setAdditionState } from "@/lib/store/actions-additions";
 import { additionFigures } from "@/lib/domain/additions";
 import { ADDITION_STATES, type AdditionState } from "@/lib/domain/types";
@@ -319,6 +321,8 @@ export default function EstimateEditor() {
 
           <div className="space-y-4 2xl:sticky 2xl:top-20 2xl:self-start">
             <TotalsCard target={targets[planIdx]} t={t} plan={plan} locked={locked} showCost={showCost} onDiscount={(d) => editPlan((p) => void (p.discount = d), "値引きを変更")} />
+            {showCost && <VendorSeed />}
+            {showCost && <CostCard key={plan.id} plan={plan} locked={locked} onChange={editPlan} />}
             <Card title="ローン目安">
               <ul className="num space-y-1 text-sm">
                 {s.settings.loanMonths.map((m) => (

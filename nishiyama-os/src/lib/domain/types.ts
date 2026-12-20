@@ -582,6 +582,12 @@ export interface EstimateSettings {
   stockGroups?: Record<string, string>;
   /** 本番に置いた協力業者の単価表を自動で登録した日時（2回目からは自動で入れない） */
   vendorSeedAt?: string;
+  /** 自動で取り込んだ単価表の版（新しい版が来たら、足りない業者・単価の行だけ足す） */
+  vendorSeedVer?: number;
+  /** 原価の自動計算に使う標準値（いえかるて一式・足場㎡単価） */
+  costDefaults?: { iekarte: number; scaffoldPerM2: number };
+  /** 塗料原価（AP ONLINE）を塗料マスターに入れた版 */
+  paintCostVer?: string;
   /** 既存システム（COATEX・ANDON）との双方向連携の設定 */
   extLink?: ExtLinkSettings;
   loanRate: number; // 年利
@@ -616,6 +622,8 @@ export interface EstimateLine {
   unit: Unit;
   unitPrice: number | null; // null = 未確定
   costUnitPrice: number | null;
+  /** 原価を自動で入れたときの決め方（手で直すと消える） */
+  costAuto?: string;
   origin: LineOrigin;
   confirmed: boolean; // 担当者が数量・単価を確認済み
   qtySource?: QtySource | "缶数計算";
@@ -639,6 +647,8 @@ export interface EstimatePlan {
   lines: EstimateLine[];
   discount: Discount;
   warranty: { label: string; years: number; item?: string }[];
+  /** 原価を初めて自動計算した日時（このとき、マスターから入っていた原価も外注費・AP ONLINEの値に入れ替える） */
+  costAutoAt?: string;
 }
 
 export type EstimateStatus = "下書き" | "承認待ち" | "承認済" | "差戻し" | "提出済" | "失効";
