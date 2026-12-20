@@ -21,7 +21,7 @@ export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locke
   const [vid, setVid] = useState("");
   const vendor = painters.find((v) => v.id === vid) ?? defaultVendor("塗装", s.subcontractors);
   const defaults = withDefaults(s.settings.costDefaults);
-  const setDef = (k: keyof typeof defaults, v: number | null) => patchSettings({ costDefaults: { ...defaults, [k]: v ?? 0 } });
+  const setDef = (k: Exclude<keyof typeof defaults, "sealLabel">, v: number | null) => patchSettings({ costDefaults: { ...defaults, [k]: v ?? 0 } });
   const sealSupplied = plan.sealSupplied !== false;
   const ctx = useMemo(() => ({ paints: s.paints, vendor, defaults, lines: plan.lines, sealSupplied }), [s.paints, vendor, defaults, plan.lines, sealSupplied]);
   const seal = sealMaterial(plan.lines, defaults);
@@ -106,7 +106,7 @@ export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locke
             <Toggle checked={sealSupplied} onChange={(v) => !locked && onChange((p) => void (p.sealSupplied = v), v ? "シール材を弊社支給にした" : "シール材を業者持ちにした")} label="シール材は弊社支給" />
             {sealSupplied ? (
               <span>
-                打替・増打 計{seal.m}m ÷ {defaults.sealMPerBox}m → <b>{seal.boxes}箱</b> × {yen(defaults.sealBox)}円 = <b>{yen(seal.total)}円</b>（シーリングの行の原価に含めます）
+                打替・増打 計{seal.m}m ÷ {defaults.sealMPerBox}m → <b>{seal.boxes}箱</b> × {defaults.sealLabel ? `${defaults.sealLabel} ` : ""}{yen(defaults.sealBox)}円 = <b>{yen(seal.total)}円</b>（シーリングの行の原価に含めます）
               </span>
             ) : (
               <span className="text-muted">この現場はシール材を業者が用意（外注費だけで計算）</span>

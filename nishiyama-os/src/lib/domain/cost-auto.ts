@@ -26,8 +26,10 @@ export interface CostDefaults {
   sealMPerBox?: number;
   /** 屋根塗装だけの現場の外注諸経費（一式） */
   roofOnlyOverhead?: number;
+  /** シール材の商品名（表示用） */
+  sealLabel?: string;
 }
-export const COST_DEFAULTS: Required<CostDefaults> = { iekarte: 6500, scaffoldPerM2: 550, photocat: 15000, sealBox: 16000, sealMPerBox: 80, roofOnlyOverhead: ROOF_ONLY_OVERHEAD };
+export const COST_DEFAULTS: Required<CostDefaults> = { iekarte: 6500, scaffoldPerM2: 550, photocat: 15000, sealBox: 16000, sealMPerBox: 80, roofOnlyOverhead: ROOF_ONLY_OVERHEAD, sealLabel: "" };
 export const withDefaults = (d?: CostDefaults): Required<CostDefaults> => ({ ...COST_DEFAULTS, ...(d ?? {}) });
 
 const isSealing = (n: string) => /シーリング|コーキング|ｼｰﾘﾝｸﾞ/.test(n.normalize("NFKC"));

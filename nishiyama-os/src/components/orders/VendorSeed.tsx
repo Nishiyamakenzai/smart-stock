@@ -19,7 +19,7 @@ import { Button, Callout } from "@/components/ui";
 
 const norm = (x: string) => x.replace(/[\s　]+/g, "").replace(/株式会社|有限会社|\(株\)|（株）/g, "");
 
-type Seed = { vendors: VendorFileEntry[]; version: number; paintCosts?: { fetchedAt?: string; rows?: ApRow[] } };
+type Seed = { vendors: VendorFileEntry[]; version: number; paintCosts?: { fetchedAt?: string; rows?: ApRow[] }; costDefaults?: { version: number; values: Record<string, number | string> } };
 let cache: Promise<Seed> | null = null;
 function loadSeed(): Promise<Seed> {
   cache ??= (async () => {
@@ -28,7 +28,7 @@ function loadSeed(): Promise<Seed> {
     const r = await fetch("/api/vendor-seed", { cache: "no-store" });
     if (!r.ok) return { vendors: [], version: 0 };
     const j = (await r.json().catch(() => ({}))) as Partial<Seed>;
-    return { vendors: Array.isArray(j.vendors) ? j.vendors : [], version: j.version ?? 1, paintCosts: j.paintCosts };
+    return { vendors: Array.isArray(j.vendors) ? j.vendors : [], version: j.version ?? 1, paintCosts: j.paintCosts, costDefaults: j.costDefaults };
   })().catch(() => {
     cache = null;
     return { vendors: [], version: 0 };
@@ -42,6 +42,7 @@ export function VendorSeed({ manual = false }: { manual?: boolean }) {
   const [seed, setSeed] = useState<VendorFileEntry[]>([]);
   const [ver, setVer] = useState(0);
   const [pc, setPc] = useState<Seed["paintCosts"]>();
+  const [cd, setCd] = useState<Seed["costDefaults"]>();
   const [msg, setMsg] = useState("");
   const allowed = can("order.view") || can("estimate.viewProfit");
   useEffect(() => {
@@ -52,6 +53,7 @@ export function VendorSeed({ manual = false }: { manual?: boolean }) {
       setSeed(v.vendors);
       setVer(v.version);
       setPc(v.paintCosts);
+      setCd(v.costDefaults);
     });
     return () => {
       live = false;
@@ -104,6 +106,16 @@ export function VendorSeed({ manual = false }: { manual?: boolean }) {
     if (changed.length) setMsg((m) => `${m ? `${m} ` : ""}塗料${changed.length}品の仕入原価をAP ONLINEの価格（${pcVer}取得）に合わせました。`);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [pcVer, admin, s?.settings.paintCostVer, s?.paints.length]);
+
+  // 原価の標準値（例：シール材の商品と1箱の値段）を本番の設定から入れる（管理者・版ごとに1回）
+  useEffect(() => {
+    if (!s || !admin || !cd?.values || (s.settings.costSeedVer ?? 0) >= cd.version) return;
+    const cur = s.settings.costDefaults ?? { iekarte: 6500, scaffoldPerM2: 550 };
+    patchSettings({ costDefaults: { ...cur, ...cd.values } as typeof cur, costSeedVer: cd.version });
+    const label = typeof cd.values.sealLabel === "string" ? cd.values.sealLabel : "";
+    if (label) setMsg((m) => `${m ? `${m} ` : ""}シール材の原価を「${label}」1箱${Number(cd.values.sealBox).toLocaleString()}円にしました。`);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [cd?.version, admin, s?.settings.costSeedVer]);
 
   if (!s || !allowed) return null;
   return (

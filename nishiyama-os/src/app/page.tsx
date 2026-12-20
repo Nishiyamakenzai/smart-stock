@@ -11,6 +11,7 @@ import { jpDate, jpDateTime, todayIso } from "@/lib/util/id";
 import { followState, liveContracts, monthKey } from "@/lib/domain/sales";
 import { receivables } from "@/lib/domain/invoice";
 import { MorningBrief } from "@/components/MorningBrief";
+import { HomeAgenda } from "@/components/HomeAgenda";
 import { approvalQueue } from "@/lib/domain/approvals";
 import { urgentTasks, groupTasks, type Task } from "@/lib/domain/tasks";
 import { QuickAddTask, TaskEditModal, TaskRow } from "@/components/tasks/TaskWidgets";
@@ -201,6 +202,8 @@ export default function Home() {
         </div>
       </section>
       <TaskEditModal key={edit?.id ?? "none"} task={edit} onClose={() => setEdit(null)} />
+
+      <HomeAgenda />
 
       <MorningBrief skipOwn />
 
