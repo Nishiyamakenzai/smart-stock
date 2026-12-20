@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { badDay, conflicts, parseJma, planSteps } from "./schedule";
+import { autoPlan, badDay, conflicts, parseJma, planSteps, upgradeSteps } from "./schedule";
 
 const st = (no: string, name: string) => ({ no, name, excluded: false });
 const steps = [st("1", "近隣挨拶"), st("2", "足場架設・飛散防止ネット"), st("3", "高圧洗浄"), st("4", "ケレン・目荒らし"), st("5", "下地補修（クラック・欠損）"), st("11", "外壁 下塗り"), st("12", "外壁 中塗り"), st("13", "外壁 上塗り"), st("20", "足場解体")];
@@ -45,5 +45,35 @@ describe("工程表", () => {
     const days = parseJma(json);
     expect(days.find((d) => d.date === "2027-03-02")).toMatchObject({ pop: 60, tempMin: -1, tempMax: 9, weather: "くもり 後 雨" });
     expect(days.find((d) => d.date === "2027-03-03")).toMatchObject({ pop: 20, tempMax: 9 });
+  });
+
+  it("うちの段取り：シーリング3日→養生丸1日→屋根下中→付帯下中→外壁（4回塗り）→屋根上→付帯上", () => {
+    const full = upgradeSteps(
+      ["近隣挨拶", "足場架設・飛散防止ネット", "高圧洗浄", "ケレン・目荒らし", "下地補修（クラック・欠損）", "シーリング工事", "養生", "屋根 下塗り", "屋根 中塗り", "屋根 上塗り", "外壁 下塗り", "外壁 中塗り", "外壁 上塗り", "付帯部塗装（破風・軒天・雨樋等）", "自社完了検査・手直し", "足場解体"].map((n, i) => st(String(i + 1), n)),
+      (no, name, excluded) => ({ no, name, excluded }),
+    );
+    // 2027-03-01（月）着工、日曜休み、外壁4回塗り
+    const p = planSteps(full, { wall: 150, roof: 80 }, { start: "2027-03-01", offDays: [0], wallCoats: 4 });
+    const d = Object.fromEntries(p.map((x) => [x.name, [x.date, x.endDate]]));
+    expect(d["シーリング工事"]).toEqual(["2027-03-04", "2027-03-06"]); // 3日
+    expect(d["養生"]).toEqual(["2027-03-08", "2027-03-08"]); // 3/7日曜。丸1日
+    expect(d["屋根 下塗り"][0]).toBe("2027-03-09");
+    expect(d["屋根 中塗り"][0]).toBe("2027-03-10");
+    expect(d["付帯部 下塗り・中塗り（破風・軒天・雨樋等）"][0]).toBe("2027-03-11");
+    expect(d["外壁 下塗り"][0]).toBe("2027-03-12");
+    expect(d["外壁 中塗り"][0]).toBe("2027-03-13");
+    expect(d["外壁 上塗り"]).toEqual(["2027-03-15", "2027-03-16"]); // 4回塗り＝上塗り2日
+    expect(d["屋根 上塗り"][0]).toBe("2027-03-17");
+    expect(d["付帯部 上塗り"][0]).toBe("2027-03-18");
+    // 工期に収まらないときは屋根をシーリングと並行して詰める
+    const a = autoPlan(full, { wall: 150, roof: 80 }, { start: "2027-03-01", offDays: [0], wallCoats: 4, endBy: "2027-03-19" });
+    expect(a.compressed).toHaveLength(1);
+    const r = Object.fromEntries(a.steps.map((x) => [x.name, x.date]));
+    expect(r["屋根 下塗り"]).toBe("2027-03-05");
+    expect(r["屋根 中塗り"]).toBe("2027-03-06");
+    expect(a.overBy).toBe(0);
+    const ok = autoPlan(full, { wall: 150, roof: 80 }, { start: "2027-03-01", offDays: [0], endBy: "2027-03-31" });
+    expect(ok.compressed).toHaveLength(0);
+    expect(ok.spare).toBeGreaterThan(0);
   });
 });

@@ -8,6 +8,7 @@ import { readDocumentFile } from "@/lib/client/read-document";
 import { useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useMe } from "@/lib/store/selectors";
+import { VendorSeed } from "@/components/orders/VendorSeed";
 import { addSubcontractor, importSubcontractors, moveSubcontractor, patchSubcontractor, type VendorFileEntry } from "@/lib/store/actions-orders";
 import { DEFAULT_ORDER_NOTES, MATCH_RULES, guessRule, painterTemplate, scaffoldTemplate } from "@/lib/domain/suborder";
 import type { ImportedDoc } from "@/lib/domain/doc-import";
@@ -66,6 +67,7 @@ export default function VendorsPage() {
   return (
     <div className="mx-auto max-w-7xl space-y-4">
       <PageHeader title="協力業者・単価表" subtitle="業者ごとの単価表に沿って、見積から外注発注書を自動でつくります" />
+      <VendorSeed manual />
       <div className="grid gap-4 lg:grid-cols-[300px_minmax(0,1fr)]">
         <Card title={`業者（${list.length}）`} pad={false}>
           <ul className="divide-y divide-line">

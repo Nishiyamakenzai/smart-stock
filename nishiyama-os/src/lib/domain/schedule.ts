@@ -5,6 +5,10 @@
  * - 塗る工程は「降水確率50%以上」または「最高気温5℃以下」の日を避ける（塗料の一般的な施工条件）
  * - 足場・洗浄は「降水確率80%以上」の日を避ける
  * - 日曜（と指定した休み）は工事しない
+ * - 段取り（うちの基本）：足場 → 洗浄 → 下地 → シーリング（基本3日）→ 養生（丸1日・他と重ねない）
+ *   → 屋根 下塗り・中塗り → 付帯部 下塗り・中塗り → 外壁 下・中・上塗り（1日1工程。4回塗りなら上塗りをもう1日）
+ *   → 屋根 上塗り → 付帯部 上塗り → 防水 → 検査・片付け → 足場解体
+ * - 契約の工期に収まらないときは、屋根の下塗り・中塗りをシーリングの日に並行させて詰める
  * 天気予報は気象庁の予報（出典：気象庁ホームページ）を使う。予報が無い先の日は天気を考えない。
  */
 import type { Quantities, SiteStep } from "./types";
@@ -20,15 +24,47 @@ export interface DayWeather {
   tempMin?: number;
 }
 
+
+/** 段取り上の順番（小さいほど先）。工程表は現場シートの並び順ではなくこの順で組む */
+const ORDER: [RegExp, number][] = [
+  [/近隣挨拶/, 0],
+  [/足場解体/, 130],
+  [/足場/, 10],
+  [/高圧洗浄|洗浄/, 20],
+  [/ケレン|目荒/, 30],
+  [/下地補修|下地処理/, 31],
+  [/シーリング|コーキング/, 40],
+  [/養生撤去/, 115],
+  [/養生/, 50],
+  [/屋根.*上塗/, 90],
+  [/屋根.*(下塗|中塗)/, 60],
+  [/付帯.*上塗/, 95],
+  [/付帯/, 70],
+  [/外壁.*下塗/, 80],
+  [/外壁.*中塗/, 81],
+  [/外壁.*上塗/, 82],
+  [/防水/, 100],
+  [/完了検査|手直し/, 110],
+  [/光触媒/, 116],
+  [/立会/, 120],
+  [/清掃|完工写真/, 140],
+];
+export function rankOf(name: string): number | undefined {
+  return ORDER.find(([re]) => re.test(name))?.[1];
+}
+
 interface Rule {
   re: RegExp;
   /** 日数（0.5 = 半日） */
-  days: (q: Q) => number;
+  days: (q: Q, o: Pick<PlanOptions, "sealingDays" | "wallCoats" | "roofCoats">) => number;
   kind: WeatherKind;
+  /** 丸1日とって、ほかの工程と同じ日にしない */
+  exclusive?: boolean;
 }
 type Q = { wall: number; roof: number };
 
-const coat = (area: number) => (area <= 0 ? 0.5 : Math.max(0.5, Math.ceil(area / 180) / 2 + 0.5));
+/** 3回塗りなら上塗り1日、4回塗りなら上塗り2日（1日1工程） */
+const topDays = (coats: number | undefined) => Math.max(1, (coats ?? 3) - 2);
 const RULES: Rule[] = [
   { re: /近隣挨拶/, days: () => 0, kind: "none" },
   { re: /足場解体/, days: () => 1, kind: "outdoor" },
@@ -36,12 +72,14 @@ const RULES: Rule[] = [
   { re: /高圧洗浄/, days: () => 1, kind: "outdoor" },
   { re: /ケレン|目荒/, days: () => 0.5, kind: "none" },
   { re: /下地補修/, days: () => 0.5, kind: "none" },
-  { re: /シーリング/, days: (q) => (q.wall > 200 ? 2 : 1), kind: "paint" },
+  { re: /シーリング|コーキング/, days: (_q, o) => o.sealingDays ?? 3, kind: "paint" },
   { re: /養生撤去/, days: () => 0.5, kind: "none" },
-  { re: /^養生$/, days: () => 0.5, kind: "none" },
-  { re: /屋根.*(下|中|上)塗/, days: (q) => coat(q.roof), kind: "paint" },
-  { re: /外壁.*(下|中|上)塗/, days: (q) => coat(q.wall), kind: "paint" },
-  { re: /付帯/, days: () => 1.5, kind: "paint" },
+  { re: /^養生/, days: () => 1, kind: "none", exclusive: true },
+  { re: /屋根.*上塗/, days: (_q, o) => topDays(o.roofCoats), kind: "paint" },
+  { re: /屋根.*(下|中)塗/, days: () => 1, kind: "paint" },
+  { re: /外壁.*上塗/, days: (_q, o) => topDays(o.wallCoats), kind: "paint" },
+  { re: /外壁.*(下|中)塗/, days: () => 1, kind: "paint" },
+  { re: /付帯/, days: () => 1, kind: "paint" },
   { re: /防水/, days: () => 1, kind: "paint" },
   { re: /光触媒/, days: () => 0.5, kind: "paint" },
   { re: /完了検査|手直し/, days: () => 1, kind: "none" },
@@ -49,8 +87,8 @@ const RULES: Rule[] = [
   { re: /清掃|完工写真/, days: () => 0.5, kind: "none" },
 ];
 
-export function ruleOf(name: string): { days: (q: Q) => number; kind: WeatherKind } {
-  return RULES.find((r) => r.re.test(name)) ?? { days: () => 1, kind: "none" };
+export function ruleOf(name: string): Rule {
+  return RULES.find((r) => r.re.test(name)) ?? { re: /.*/, days: () => 1, kind: "none" };
 }
 
 export function quantitiesOf(q: Quantities | undefined): Q {
@@ -92,6 +130,13 @@ export interface PlanOptions {
   weather?: Map<string, DayWeather>;
   /** この日より前には予定を入れない（組み直しのとき今日） */
   notBefore?: string;
+  /** シーリングの日数（基本3日） */
+  sealingDays?: number;
+  /** 外壁・屋根の塗り回数（3回が基本。4回なら上塗りをもう1日） */
+  wallCoats?: number;
+  roofCoats?: number;
+  /** 屋根の下塗り・中塗りをシーリングの日に並行する（工期を詰めるとき） */
+  roofWithSealing?: boolean;
 }
 
 export interface PlannedStep {
@@ -107,9 +152,21 @@ export interface PlannedStep {
 
 const isOff = (d: string, o: PlanOptions) => o.offDays.includes(weekday(d)) || !!o.holidays?.includes(d);
 
+/** 段取りの順に並べ替える（順番の決まっていない工程は、現場シートで直前にある工程のすぐ後ろ） */
+export function orderSteps<T extends { name: string }>(list: T[]): T[] {
+  let last = -1;
+  const keyed = list.map((x, i) => {
+    const r = rankOf(x.name);
+    const k = r ?? last + 0.5;
+    if (r !== undefined) last = r;
+    return { x, k, i };
+  });
+  return keyed.sort((p, q) => p.k - q.k || p.i - q.i).map((y) => y.x);
+}
+
 /**
  * 工程の予定日を決める。done（完了日）がある工程はそのまま。
- * 半日の工程は同じ日にまとめる（例：ケレン＋下地補修）。
+ * 半日の工程は同じ日にまとめる（例：ケレン＋下地補修）。養生は丸1日・単独。
  */
 export function planSteps(steps: Pick<SiteStep, "no" | "name" | "excluded" | "done">[], q: Q, o: PlanOptions): PlannedStep[] {
   const out: PlannedStep[] = [];
@@ -121,10 +178,11 @@ export function planSteps(steps: Pick<SiteStep, "no" | "name" | "excluded" | "do
     return x;
   };
   day = nextWork(day);
-  const list = steps.filter((s) => !s.excluded && s.name.trim());
+  const list = orderSteps(steps.filter((s) => !s.excluded && s.name.trim()));
+  const sealingDays: string[] = []; // 並行に使えるシーリングの日
   for (const s of list) {
     const r = ruleOf(s.name);
-    const days = r.days(q);
+    const days = r.days(q, o);
     if (s.done) {
       out.push({ no: s.no, name: s.name, date: s.done, endDate: s.done, days, kind: r.kind });
       if (s.done >= day) {
@@ -140,7 +198,16 @@ export function planSteps(steps: Pick<SiteStep, "no" | "name" | "excluded" | "do
       out.push({ no: s.no, name: s.name, date: d, endDate: d, days, kind: r.kind });
       continue;
     }
-    if (used > 0 && used + days > 1) {
+    // 屋根の下塗り・中塗りをシーリングの2日目以降に並行（工期を詰めるとき）
+    if (o.roofWithSealing && /屋根.*(下|中)塗/.test(s.name) && !/上塗/.test(s.name)) {
+      const i = sealingDays.findIndex((d) => !badDay(r.kind, o.weather?.get(d)));
+      if (i >= 0) {
+        const d = sealingDays.splice(0, i + 1)[i];
+        out.push({ no: s.no, name: s.name, date: d, endDate: d, days, kind: r.kind });
+        continue;
+      }
+    }
+    if (used > 0 && (used + days > 1 || r.exclusive)) {
       day = nextWork(addDaysIso(day, 1));
       used = 0;
     }
@@ -155,19 +222,75 @@ export function planSteps(steps: Pick<SiteStep, "no" | "name" | "excluded" | "do
     const start = day;
     let left = days;
     let end = day;
+    const span: string[] = [];
     while (left > 0) {
       const take = Math.min(left, 1 - used);
       left -= take;
       used += take;
       end = day;
-      if (used >= 1 - 1e-9) {
+      if (!span.includes(day)) span.push(day);
+      if (used >= 1 - 1e-9 || (r.exclusive && left <= 0)) {
         day = nextWork(addDaysIso(day, 1));
         used = 0;
         // 複数日の塗装も、途中の悪天候の日は飛ばす
         for (let i = 0; i < 30 && left > 0 && badDay(r.kind, o.weather?.get(day)); i++) day = nextWork(addDaysIso(day, 1));
       }
     }
+    if (/シーリング|コーキング/.test(s.name)) sealingDays.push(...span.slice(1));
     out.push({ no: s.no, name: s.name, date: start, endDate: end, days, kind: r.kind, moved });
+  }
+  return out;
+}
+
+/** 稼働日の数（from〜to、両端を含む） */
+export function workDaysBetween(from: string, to: string, o: Pick<PlanOptions, "offDays" | "holidays">): number {
+  let n = 0;
+  for (let d = from, i = 0; d <= to && i < 400; d = addDaysIso(d, 1), i++) if (!isOff(d, o as PlanOptions)) n++;
+  return n;
+}
+
+export interface AutoPlan {
+  steps: PlannedStep[];
+  end?: string;
+  /** 契約の完工日 */
+  endBy?: string;
+  /** 工期からはみ出す稼働日数（0なら収まる） */
+  overBy: number;
+  /** 工期の余り（稼働日） */
+  spare: number;
+  /** 詰めるためにしたこと */
+  compressed: string[];
+}
+
+/** 契約の工期（endBy）に収まるように組む。はみ出すときは屋根をシーリングと並行させて詰める */
+export function autoPlan(steps: Pick<SiteStep, "no" | "name" | "excluded" | "done">[], q: Q, o: PlanOptions & { endBy?: string }): AutoPlan {
+  const lastEnd = (p: PlannedStep[]) => p.map((x) => x.endDate).sort().at(-1);
+  const measure = (p: PlannedStep[]) => {
+    const end = lastEnd(p);
+    if (!o.endBy || !end) return { end, overBy: 0, spare: 0 };
+    if (end > o.endBy) return { end, overBy: workDaysBetween(addDaysIso(o.endBy, 1), end, o), spare: 0 };
+    return { end, overBy: 0, spare: end < o.endBy ? workDaysBetween(addDaysIso(end, 1), o.endBy, o) : 0 };
+  };
+  const base = planSteps(steps, q, o);
+  const m = measure(base);
+  if (!m.overBy) return { steps: base, ...m, endBy: o.endBy, compressed: [] };
+  const tight = planSteps(steps, q, { ...o, roofWithSealing: true });
+  const m2 = measure(tight);
+  if (m2.end && m.end && m2.end < m.end) return { steps: tight, ...m2, endBy: o.endBy, compressed: ["屋根の下塗り・中塗りをシーリングの日に並行"] };
+  return { steps: base, ...m, endBy: o.endBy, compressed: [] };
+}
+
+/** 現場シートの工程を、いまの段取りに合わせる（付帯部を「下塗り・中塗り」と「上塗り」に分ける） */
+export function upgradeSteps<T extends Pick<SiteStep, "no" | "name" | "excluded">>(steps: T[], make: (no: string, name: string, excluded: boolean) => T): T[] {
+  const out: T[] = [];
+  const hasTop = steps.some((x) => /付帯.*上塗/.test(x.name));
+  for (const st of steps) {
+    if (!hasTop && /^付帯部塗装/.test(st.name)) {
+      out.push({ ...st, name: st.name.replace(/^付帯部塗装/, "付帯部 下塗り・中塗り") });
+      if (!steps.some((x) => x.no === `${st.no}-2`)) out.push(make(`${st.no}-2`, "付帯部 上塗り", st.excluded));
+      continue;
+    }
+    out.push(st);
   }
   return out;
 }

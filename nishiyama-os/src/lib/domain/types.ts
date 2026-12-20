@@ -580,6 +580,8 @@ export interface EstimateSettings {
   stockLinks?: Record<string, { paintId?: string; ignore?: boolean }>;
   /** 在庫の区分をこちらで直したもの（品目ID → 区分名）。スマートストック側の区分は変えない */
   stockGroups?: Record<string, string>;
+  /** 本番に置いた協力業者の単価表を自動で登録した日時（2回目からは自動で入れない） */
+  vendorSeedAt?: string;
   /** 既存システム（COATEX・ANDON）との双方向連携の設定 */
   extLink?: ExtLinkSettings;
   loanRate: number; // 年利

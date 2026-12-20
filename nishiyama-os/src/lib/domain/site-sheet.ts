@@ -19,7 +19,7 @@ const STEP_DEFS: [string, string][] = [
   ["外壁", "外壁 下塗り"],
   ["", "外壁 中塗り"],
   ["", "外壁 上塗り"],
-  ["付帯防水", "付帯部塗装（破風・軒天・雨樋等）"],
+  ["付帯防水", "付帯部 下塗り・中塗り（破風・軒天・雨樋等）"],
   ["", "床部防水"],
   ["検査仕上げ", "自社完了検査・手直し"],
   ["", "養生撤去・清掃"],
@@ -29,7 +29,7 @@ const STEP_DEFS: [string, string][] = [
   ["", "最終清掃・完工写真"],
 ];
 
-const emptyStep = (no: string, group: string, name: string): SiteStep => ({ no, group, name, excluded: false, photo: [false, false, false], ok: false, fix: false, checker: "", note: "" });
+export const emptyStep = (no: string, group: string, name: string): SiteStep => ({ no, group, name, excluded: false, photo: [false, false, false], ok: false, fix: false, checker: "", note: "" });
 
 export const PAINT_PARTS = ["屋根 下塗り", "屋根 中・上塗り", "外壁 下塗り", "外壁 中・上塗り"];
 
@@ -49,7 +49,7 @@ export function blankSiteSheet(id: string, caseId: string, today: string, now: s
     roofColor: "",
     noRoof: false,
     accessoryColor: "",
-    steps: STEP_DEFS.map(([g, n], i) => emptyStep(String(i + 1), g, n)),
+    steps: STEP_DEFS.flatMap(([g, n], i) => (i === 13 ? [emptyStep("14", g, n), emptyStep("14-2", "", "付帯部 上塗り")] : [emptyStep(String(i + 1), g, n)])),
     extraSteps: ["A", "B", "C", "D", "E", "F", "G"].map((no, i) => emptyStep(no, i === 0 ? "追加" : "", "")),
     flags: Object.fromEntries(SITE_FLAGS.map((f) => [f, false])) as SiteSheet["flags"],
     notes: "",
@@ -157,6 +157,7 @@ export function autoFillSiteSheet(sheet: SiteSheet, ctx: SiteContext, overwrite 
         "12": !f.wallPaint,
         "13": !f.wallPaint,
         "14": !f.accessory,
+        "14-2": !f.accessory,
         "15": !f.waterproof,
         "18": !f.photocat,
         "20": !f.scaffold,

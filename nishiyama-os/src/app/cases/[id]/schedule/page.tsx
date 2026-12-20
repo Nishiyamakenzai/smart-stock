@@ -11,8 +11,10 @@ import { useAppState } from "@/lib/store/state";
 import { useCaseBundle } from "@/lib/store/selectors";
 import { ensureSiteSheet, patchSiteSheet } from "@/lib/store/actions-orders";
 import { patchContract } from "@/lib/store/actions-sales";
-import { addDaysIso, conflicts, planSteps, quantitiesOf, weekday, type DayWeather, type PlannedStep } from "@/lib/domain/schedule";
-import { Badge, Button, Callout, Card, Field, Input, Toggle, cx } from "@/components/ui";
+import { addDaysIso, autoPlan, conflicts, planSteps, quantitiesOf, upgradeSteps, weekday, type AutoPlan, type DayWeather, type PlannedStep } from "@/lib/domain/schedule";
+import { emptyStep } from "@/lib/domain/site-sheet";
+import { coatsOf, normalizeJa } from "@/lib/domain/suborder";
+import { Badge, Button, Callout, Card, Field, Input, Select, Toggle, cx } from "@/components/ui";
 import { jpDate, todayIso } from "@/lib/util/id";
 
 const WD = ["日", "月", "火", "水", "木", "金", "土"];
@@ -29,10 +31,23 @@ export default function SchedulePage() {
   const [start, setStart] = useState(sheet?.startDate ?? ct?.startDate ?? addDaysIso(todayIso(), 14));
   const [sat, setSat] = useState(false);
   const [newYear, setNewYear] = useState(true);
-  const [preview, setPreview] = useState<PlannedStep[] | null>(null);
+  const [plan, setPlan] = useState<AutoPlan | null>(null);
+  const preview = plan?.steps ?? null;
+  const setPreview = (p: null) => setPlan(p);
+  // 契約したプランから塗り回数を読む（書いていなければ3回）
+  const est = ct ? s.estimates.find((e) => e.id === ct.estimateId) : undefined;
+  const cplan = est?.plans.find((p) => p.id === ct?.planId);
+  const coatsIn = (cat: string) => {
+    const l = cplan?.lines.find((x) => x.category === cat && /塗|施工費/.test(normalizeJa(x.name)) && x.unit !== "缶");
+    return l ? coatsOf(l) : 3;
+  };
+  const [wallCoats, setWallCoats] = useState(() => coatsIn("外壁工事"));
+  const [roofCoats, setRoofCoats] = useState(() => coatsIn("屋根工事"));
+  const [sealingDays, setSealingDays] = useState(3);
+  const [endBy, setEndBy] = useState(ct?.endDate ?? sheet?.endDate ?? "");
   const q = quantitiesOf(b.property.quantities);
   const today = todayIso();
-  const opts = { start, offDays: sat ? [0, 6] : [0], weather, holidays: newYear ? yearEnd(start) : [] };
+  const opts = { start, offDays: sat ? [0, 6] : [0], weather, holidays: newYear ? yearEnd(start) : [], sealingDays, wallCoats, roofCoats };
 
   if (!sheet)
     return (
@@ -44,17 +59,20 @@ export default function SchedulePage() {
       </Card>
     );
 
-  const steps = sheet.steps.filter((x) => !x.excluded);
+  // 付帯部を「下塗り・中塗り」と「上塗り」に分けた工程で組む（古い現場シートもここで分ける）
+  const allSteps = upgradeSteps(sheet.steps, (no, name, excluded) => ({ ...emptyStep(no, "", name), excluded }));
+  const steps = allSteps.filter((x) => !x.excluded);
   const hasPlan = steps.some((x) => x.planned);
   const conf = conflicts(sheet.steps, weather);
   const started = steps.some((x) => x.done);
 
-  const make = (fromToday: boolean) => setPreview(planSteps(sheet.steps, q, { ...opts, notBefore: fromToday ? today : undefined }));
+  const make = (fromToday: boolean) => setPlan(autoPlan(allSteps, q, { ...opts, notBefore: fromToday ? today : undefined, endBy: endBy || undefined }));
   const apply = (p: PlannedStep[]) => {
     const byNo = new Map(p.map((x) => [x.no, x]));
     const first = p.filter((x) => x.days > 0).map((x) => x.date).sort()[0];
     const last = p.map((x) => x.endDate).sort().at(-1);
     patchSiteSheet(sheet.id, (sh) => {
+      if (sh.steps.length !== allSteps.length) sh.steps = upgradeSteps(sh.steps, (no, name, excluded) => ({ ...emptyStep(no, "", name), excluded }));
       for (const st of sh.steps) {
         const x = byNo.get(st.no);
         if (x && !st.done) st.planned = x.date;
@@ -72,12 +90,17 @@ export default function SchedulePage() {
 
   // 表示する予定（プレビューがあればそれ）
   const shown: { no: string; name: string; date?: string; endDate?: string; done?: string; moved?: string }[] = preview
-    ? preview.map((p) => ({ ...p, done: sheet.steps.find((x) => x.no === p.no)?.done }))
-    : steps.map((x) => {
-        const p = planSteps(sheet.steps, q, opts).find((y) => y.no === x.no);
-        const end = x.planned && p ? addSpan(x.planned, p) : x.planned;
-        return { no: x.no, name: x.name, date: x.done ?? x.planned, endDate: x.done ?? end, done: x.done };
-      });
+    ? [...preview].sort((a, z) => a.date.localeCompare(z.date)).map((p) => ({ ...p, done: sheet.steps.find((x) => x.no === p.no)?.done }))
+    : (() => {
+        const base = planSteps(allSteps, q, opts);
+        return steps
+          .map((x) => {
+            const p = base.find((y) => y.no === x.no);
+            const end = x.planned && p ? addSpan(x.planned, p) : x.planned;
+            return { no: x.no, name: x.name, date: x.done ?? x.planned, endDate: x.done ?? end, done: x.done };
+          })
+          .sort((a, z) => (a.date ?? "9").localeCompare(z.date ?? "9"));
+      })();
   const dates = shown.flatMap((x) => [x.date, x.endDate]).filter((x): x is string => !!x).sort();
   const from = dates[0];
   const to = dates.at(-1);
@@ -92,6 +115,36 @@ export default function SchedulePage() {
             <Field label="着工日">
               <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} className="w-44" />
             </Field>
+            <Field label="この日までに終える（契約の工期）">
+              <Input type="date" value={endBy} onChange={(e) => setEndBy(e.target.value)} className="w-44" />
+            </Field>
+            <Field label="シーリング">
+              <Select value={sealingDays} onChange={(e) => setSealingDays(Number(e.target.value))} className="w-36">
+                {[1, 2, 3, 4, 5].map((n) => (
+                  <option key={n} value={n}>
+                    {n}日{n === 3 ? "（基本）" : ""}
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="外壁の塗り回数">
+              <Select value={wallCoats} onChange={(e) => setWallCoats(Number(e.target.value))} className="w-28">
+                {[2, 3, 4].map((n) => (
+                  <option key={n} value={n}>
+                    {n}回
+                  </option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="屋根の塗り回数">
+              <Select value={roofCoats} onChange={(e) => setRoofCoats(Number(e.target.value))} className="w-28">
+                {[2, 3, 4].map((n) => (
+                  <option key={n} value={n}>
+                    {n}回
+                  </option>
+                ))}
+              </Select>
+            </Field>
             <label className="flex h-11 items-center gap-2 text-sm">
               <Toggle checked={sat} onChange={setSat} label="土曜も休み" />
             </label>
@@ -104,6 +157,7 @@ export default function SchedulePage() {
             {hasPlan && <Button onClick={() => make(true)}>今日から組み直す（雨を避ける）</Button>}
           </div>
           <p className="mt-2 text-xs text-muted">
+            段取り：足場 → 洗浄 → 下地 → シーリング → 養生（丸1日・他と重ねない）→ 屋根 下塗り・中塗り → 付帯部 下塗り・中塗り → 外壁 下・中・上塗り（1日1工程）→ 屋根 上塗り → 付帯部 上塗り → 防水 → 検査・片付け → 足場解体。契約の工期に収まらないときは、屋根の下塗り・中塗りをシーリングの日に並行させて詰めます。
             日曜は休み。塗る工程は降水確率50%以上・最高気温5℃以下の日を避け、足場・洗浄は降水確率80%以上の日を避けます。外壁{q.wall || "—"}㎡・屋根{q.roof || "—"}㎡ から日数を見積もっています。工程を減らす・足すときは現場シートで「除外」や追加工程を使ってください。
           </p>
           {preview && (
@@ -120,6 +174,21 @@ export default function SchedulePage() {
                 <li className="text-muted">
                   完工予定 {jpDate(preview.map((p) => p.endDate).sort().at(-1))}（{preview.filter((p) => p.days > 0).length}工程）
                 </li>
+                {plan?.endBy && !plan.overBy && (
+                  <li className="font-semibold text-ok">
+                    ✓ 契約の工期（{jpDate(plan.endBy)}まで）に収まります{plan.spare ? `（あと${plan.spare}日の余裕）` : ""}
+                  </li>
+                )}
+                {plan?.endBy && plan.overBy > 0 && (
+                  <li className="font-semibold text-danger">
+                    ⚠ 契約の工期（{jpDate(plan.endBy)}まで）から {plan.overBy}日 はみ出します。着工日を早める・シーリングの日数を減らす・土曜も作業する、などを検討してください。
+                  </li>
+                )}
+                {plan?.compressed.map((c) => (
+                  <li key={c} className="text-info">
+                    ↺ 工期に合わせて詰めました：{c}
+                  </li>
+                ))}
               </ul>
               <div className="mt-2 flex gap-2">
                 <Button variant="primary" onClick={() => apply(preview)}>

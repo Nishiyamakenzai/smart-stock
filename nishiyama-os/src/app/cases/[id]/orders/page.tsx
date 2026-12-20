@@ -13,6 +13,7 @@ import { buildDrafts, classifyLine, initialAssignment, subLineAmount, subOrderTo
 import { lineAmount, yen } from "@/lib/domain/estimate-calc";
 import { TRADES, type SubOrder, type Trade } from "@/lib/domain/types";
 import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, NumberInput, Select, Textarea, cx } from "@/components/ui";
+import { VendorSeed } from "@/components/orders/VendorSeed";
 import { SubOrderDocument } from "@/components/orders/SubOrderDocument";
 import { jpDate, todayIso, uid } from "@/lib/util/id";
 
@@ -73,6 +74,7 @@ export default function OrdersPage() {
 
   return (
     <div className="space-y-4">
+      <VendorSeed />
       {!options.length ? (
         <Empty icon="⚒" title="見積がありません">
           <div className="space-y-3">
