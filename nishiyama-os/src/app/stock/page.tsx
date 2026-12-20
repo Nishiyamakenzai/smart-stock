@@ -15,6 +15,7 @@ import { stockItemOps, stockMove } from "@/lib/store/extsync";
 import { ConnectCard } from "@/components/stock/ConnectCard";
 import type { SsItem } from "@/lib/domain/stock";
 import { allocate, guessPaint, itemLabel, orderList, paintLabel } from "@/lib/domain/stock";
+import { STOCK_GROUPS, groupStock, productOf, stockGroupOf, type GroupBucket } from "@/lib/domain/stock-groups";
 import { Badge, Button, Callout, Card, Empty, Field, Input, Modal, NumberInput, PageHeader, Select, cx } from "@/components/ui";
 import { jpDate, todayIso } from "@/lib/util/id";
 
@@ -27,6 +28,15 @@ export default function StockPage() {
   const [copied, setCopied] = useState(false);
   const [move, setMove] = useState<{ item: SsItem; type: "in" | "out" } | null>(null);
   const [edit, setEdit] = useState<SsItem | "new" | null>(null);
+  const [group, setGroup] = useState("");
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const toggle = (k: string) =>
+    setOpen((o) => {
+      const n = new Set(o);
+      if (n.has(k)) n.delete(k);
+      else n.add(k);
+      return n;
+    });
 
   const calc = useMemo(() => {
     if (!s || !ss.snap) return null;
@@ -50,7 +60,16 @@ export default function StockPage() {
     patchSettings({ stockLinks: next });
   };
 
-  const items = (ss.snap?.items ?? []).filter((i) => !q || itemLabel(i).includes(q));
+  const items = (ss.snap?.items ?? []).filter((i) => !q || itemLabel(i).normalize("NFKC").toLowerCase().includes(q.normalize("NFKC").toLowerCase()));
+  const groupOv = s.settings.stockGroups ?? {};
+  const setGroupOv = (itemId: string, g: string) => {
+    const next = { ...groupOv };
+    if (g) next[itemId] = g;
+    else delete next[itemId];
+    patchSettings({ stockGroups: next });
+  };
+  const groupsAll = groupStock(ss.snap?.items ?? [], groupOv);
+  const groups = groupStock(items, groupOv);
   const live = visibleCases(s)
     .filter((c) => s.contracts.some((x) => x.caseId === c.id && x.status === "締結済") && !["完工", "失注"].includes(c.status))
     .map((c) => c.id);
@@ -130,66 +149,127 @@ export default function StockPage() {
             >
               <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="色番号・色名・塗料名で絞り込み" className="mb-3" />
               {!items.length && <p className="text-sm text-muted">品目がありません。</p>}
-              <ul className="divide-y divide-line">
-                {items.map((it) => {
-                  const al = calc?.allocations.filter((a) => a.itemId === it.id) ?? [];
-                  const reserved = Math.round(al.reduce((n, a) => n + a.cans, 0) * 100) / 100;
-                  const free = Math.round((it.stock - reserved) * 100) / 100;
-                  const low = it.minStock !== undefined && it.stock <= it.minStock;
-                  return (
-                    <li key={it.id} className="py-3">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="h-6 w-6 shrink-0 rounded-md border border-line" style={{ background: it.colorHex || "#ccc" }} />
-                        <span className="font-semibold">
-                          {it.colorCode} {it.colorName}
+              <GroupTiles groups={groupsAll} active={group} onPick={(g) => setGroup(g === group ? "" : g)} />
+              <div className="mt-4 space-y-5">
+                {groups
+                  .filter((g) => !group || g.group === group)
+                  .map((g) => (
+                    <section key={g.group}>
+                      <h3 className="mb-2 flex flex-wrap items-baseline gap-2 border-b border-line pb-1">
+                        <span className="text-base font-bold">{g.group}</span>
+                        <span className="text-xs text-muted">
+                          {g.products.length}種類・{g.count}色・合計 {g.total}
+                          {g.unit}
                         </span>
-                        <span className="text-xs text-muted">{[it.category, it.note].filter(Boolean).join(" ・ ")}</span>
-                        {low && <Badge tone="warn">残りわずか</Badge>}
-                        <span className="num ml-auto text-right">
-                          <b className="text-lg">{it.stock}</b>
-                          {it.unit}
-                        </span>
-                      </div>
-                      <div className="mt-1.5 flex flex-wrap gap-1.5">
-                        <Button size="sm" onClick={() => setMove({ item: it, type: "in" })}>
-                          ＋ 入庫
-                        </Button>
-                        <Button size="sm" onClick={() => setMove({ item: it, type: "out" })}>
-                          − 出庫
-                        </Button>
-                        <Button size="sm" variant="ghost" onClick={() => setEdit(it)}>
-                          直す
-                        </Button>
-                      </div>
-                      {al.length > 0 && (
-                        <div className="mt-1 text-xs text-muted">
-                          使う予定：{al.map((a) => `${caseName(a.caseId)} ${a.cans}${it.unit}`).join("、")} →{" "}
-                          <b className={cx(free <= 0 ? "text-danger" : "text-ok")}>
-                            空き {Math.max(0, free)}
-                            {it.unit}
-                          </b>
-                        </div>
-                      )}
-                      <div className="mt-1 flex items-center gap-2 text-xs">
-                        <span className="shrink-0 text-muted">この品目の塗料</span>
-                        <Select value={links[it.id]?.paintId ?? (links[it.id]?.ignore ? "" : "?")} disabled={!admin} onChange={(e) => setLink(it.id, e.target.value)} className="h-9 max-w-[22rem] text-xs">
-                          <option value="?" disabled>
-                            （未設定）{guessPaint(it, s.paints) ? ` 候補：${paintLabel(guessPaint(it, s.paints)!)}` : ""}
-                          </option>
-                          <option value="">現場の計算に使わない</option>
-                          {s.paints
-                            .filter((p) => p.active)
-                            .map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {paintLabel(p)}（{p.target}・{p.canKg}kg）
+                        {g.low > 0 && <Badge tone="warn">残りわずか {g.low}</Badge>}
+                      </h3>
+                      <div className="space-y-2">
+                        {g.products.map((p) => {
+                          const key = `${g.group}|${p.name}`;
+                          const isOpen = open.has(key) || !!q;
+                          return (
+                            <div key={key} className="rounded-xl border border-line">
+                              <button type="button" className="flex w-full flex-wrap items-center gap-2 px-3 py-2.5 text-left" aria-expanded={isOpen} onClick={() => toggle(key)}>
+                                <span className="text-xs text-muted">{isOpen ? "▼" : "▶"}</span>
+                                <span className="font-semibold">{p.name}</span>
+                                <span className="text-xs text-muted">
+                                  {p.items.length}色・{p.total}
+                                  {p.unit}
+                                </span>
+                                {p.low > 0 && <Badge tone="warn">残りわずか {p.low}</Badge>}
+                                <span className="flex w-full flex-wrap gap-1.5 sm:ml-auto sm:w-auto">
+                                  {p.items.map((it) => (
+                                    <span key={it.id} title={`${it.colorCode} ${it.colorName} ${it.stock}${it.unit}`} className="inline-flex items-center gap-1 rounded-full border border-line px-1.5 py-0.5 text-xs">
+                                      <span className="h-3.5 w-3.5 rounded-full border border-line" style={{ background: it.colorHex || "#ccc" }} />
+                                      <span className="max-w-[7rem] truncate">{it.colorName || it.colorCode}</span>
+                                      <b className="num">{it.stock}</b>
+                                    </span>
+                                  ))}
+                                </span>
+                              </button>
+                              {isOpen && (
+                                <ul className="divide-y divide-line border-t border-line px-3">
+                                  {p.items.map((it) => {
+              const al = calc?.allocations.filter((a) => a.itemId === it.id) ?? [];
+                      const reserved = Math.round(al.reduce((n, a) => n + a.cans, 0) * 100) / 100;
+                      const free = Math.round((it.stock - reserved) * 100) / 100;
+                      const low = it.minStock !== undefined && it.minStock > 0 && it.stock <= it.minStock;
+                      return (
+                        <li key={it.id} className="py-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="h-6 w-6 shrink-0 rounded-md border border-line" style={{ background: it.colorHex || "#ccc" }} />
+                            <span className="font-semibold">
+                              {it.colorCode} {it.colorName}
+                            </span>
+                            {productOf(it).gloss && <Badge>{productOf(it).gloss}</Badge>}
+                            {it.category && <span className="text-xs text-muted">スマートストックの区分：{it.category}</span>}
+                            {low && <Badge tone="warn">残りわずか</Badge>}
+                            <span className="num ml-auto text-right">
+                              <b className="text-lg">{it.stock}</b>
+                              {it.unit}
+                            </span>
+                          </div>
+                          <div className="mt-1.5 flex flex-wrap gap-1.5">
+                            <Button size="sm" onClick={() => setMove({ item: it, type: "in" })}>
+                              ＋ 入庫
+                            </Button>
+                            <Button size="sm" onClick={() => setMove({ item: it, type: "out" })}>
+                              − 出庫
+                            </Button>
+                            <Button size="sm" variant="ghost" onClick={() => setEdit(it)}>
+                              直す
+                            </Button>
+                          </div>
+                          {al.length > 0 && (
+                            <div className="mt-1 text-xs text-muted">
+                              使う予定：{al.map((a) => `${caseName(a.caseId)} ${a.cans}${it.unit}`).join("、")} →{" "}
+                              <b className={cx(free <= 0 ? "text-danger" : "text-ok")}>
+                                空き {Math.max(0, free)}
+                                {it.unit}
+                              </b>
+                            </div>
+                          )}
+                          <div className="mt-1 flex items-center gap-2 text-xs">
+                            <span className="shrink-0 text-muted">この品目の塗料</span>
+                            <Select value={links[it.id]?.paintId ?? (links[it.id]?.ignore ? "" : "?")} disabled={!admin} onChange={(e) => setLink(it.id, e.target.value)} className="h-9 max-w-[22rem] text-xs">
+                              <option value="?" disabled>
+                                （未設定）{guessPaint(it, s.paints) ? ` 候補：${paintLabel(guessPaint(it, s.paints)!)}` : ""}
                               </option>
-                            ))}
-                        </Select>
+                              <option value="">現場の計算に使わない</option>
+                              {s.paints
+                                .filter((p) => p.active)
+                                .map((p) => (
+                                  <option key={p.id} value={p.id}>
+                                    {paintLabel(p)}（{p.target}・{p.canKg}kg）
+                                  </option>
+                                ))}
+                            </Select>
+                          </div>
+                          {admin && (
+                            <div className="mt-1 flex items-center gap-2 text-xs">
+                              <span className="shrink-0 text-muted">表示する区分</span>
+                              <Select value={groupOv[it.id] ?? ""} onChange={(e) => setGroupOv(it.id, e.target.value)} className="h-9 max-w-[22rem] text-xs">
+                                <option value="">自動（{stockGroupOf(it)}）</option>
+                                {STOCK_GROUPS.map((g) => (
+                                  <option key={g} value={g}>
+                                    {g}
+                                  </option>
+                                ))}
+                              </Select>
+                            </div>
+                          )}
+                        </li>
+                      );
+                                  })}
+                                </ul>
+                              )}
+                            </div>
+                          );
+                        })}
                       </div>
-                    </li>
-                  );
-                })}
-              </ul>
+                    </section>
+                  ))}
+              </div>
             </Card>
           </div>
           <Card title="最近の入出庫（スマートストック）" className="mt-4">
@@ -229,6 +309,53 @@ export default function StockPage() {
         </Link>
         画面の「必要材料」に出ます。
       </p>
+    </div>
+  );
+}
+
+const TILE_COLOR: Record<string, string> = {
+  外壁用上塗材: "#3b82f6",
+  屋根用上塗材: "#b45309",
+  下塗材: "#9ca3af",
+  付帯部用塗料: "#7c3aed",
+  シーリング材: "#0d9488",
+  防水材: "#0284c7",
+};
+
+/** 区分ごとの入口（押すとその区分だけを表示。もう一度押すと全部に戻る） */
+function GroupTiles({ groups, active, onPick }: { groups: GroupBucket[]; active: string; onPick: (g: string) => void }) {
+  if (!groups.length) return null;
+  return (
+    <div className="grid grid-cols-2 gap-2 sm:grid-cols-3">
+      {groups.map((g) => (
+        <button
+          key={g.group}
+          type="button"
+          aria-pressed={active === g.group}
+          onClick={() => onPick(g.group)}
+          className={cx("rounded-xl border px-3 py-2 text-left transition", active === g.group ? "border-accent bg-accent/10 ring-2 ring-accent/30" : "border-line hover:bg-black/5")}
+        >
+          <div className="flex items-center gap-2">
+            <span className="h-3 w-3 shrink-0 rounded-sm" style={{ background: TILE_COLOR[g.group] ?? "#6b7280" }} />
+            <span className="truncate text-sm font-bold">{g.group}</span>
+          </div>
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-2 text-xs text-muted">
+            <span>
+              <b className="num text-base text-fg">{g.total}</b>
+              {g.unit}
+            </span>
+            <span>
+              {g.products.length}種類・{g.count}色
+            </span>
+          </div>
+          {g.low > 0 && <div className="mt-0.5 text-xs font-semibold text-warn">残りわずか {g.low}色</div>}
+        </button>
+      ))}
+      {active && (
+        <button type="button" onClick={() => onPick(active)} className="rounded-xl border border-dashed border-line px-3 py-2 text-sm text-muted hover:bg-black/5">
+          すべての区分を表示
+        </button>
+      )}
     </div>
   );
 }

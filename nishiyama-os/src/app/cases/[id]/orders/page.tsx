@@ -5,11 +5,11 @@
  * → 画面で直す → 承認 → 印刷・PDF保存 → 「発注した」
  */
 import { useParams } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle, useMe } from "@/lib/store/selectors";
 import { approveSubOrder, createSubOrders, deleteSubOrder, ensureSiteSheet, patchSubOrder, chooseEstimatePlan } from "@/lib/store/actions-orders";
-import { buildDrafts, initialAssignment, subLineAmount, subOrderTotals, type Assignment } from "@/lib/domain/suborder";
+import { buildDrafts, classifyLine, initialAssignment, subLineAmount, subOrderTotals, type Assignment } from "@/lib/domain/suborder";
 import { lineAmount, yen } from "@/lib/domain/estimate-calc";
 import { TRADES, type SubOrder, type Trade } from "@/lib/domain/types";
 import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, NumberInput, Select, Textarea, cx } from "@/components/ui";
@@ -148,6 +148,39 @@ function Builder({
   const result = useMemo(() => buildDrafts(plan, a, subs), [plan, a, subs]);
   const trades = TRADES.filter((t) => plan.lines.some((l) => a.lineTrade[l.id] === t));
   const [done, setDone] = useState<string | null>(null);
+  // 協力業者があとから届いた（クラウドの読み込みが後になった・単価表を登録した）ときも、未定の工種に既定の業者を入れる
+  const subsKey = subs.map((v) => v.id).join(",");
+  useEffect(() => {
+    if (!subs.length) return;
+    setA((cur) => {
+      let changed = false;
+      const tv = { ...cur.tradeVendor };
+      for (const t of Object.keys(tv) as Trade[]) {
+        if (tv[t] && subs.some((v) => v.id === tv[t])) continue;
+        const v = subs.find((x) => x.trades.includes(t));
+        if (v && tv[t] !== v.id) {
+          tv[t] = v.id;
+          changed = true;
+        }
+      }
+      return changed ? { ...cur, tradeVendor: tv } : cur;
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [subsKey]);
+  const paintVendors = [...subs.filter((v) => v.trades.includes("塗装")), ...subs.filter((v) => !v.trades.includes("塗装"))];
+  /** 業者を選ぶ：その業者が受け持つ工種をまとめて切り替える（工種が決まっていない見積の行は、その業者の主な工種に振り分ける） */
+  const pickVendor = (vid: string) => {
+    const v = subs.find((x) => x.id === vid);
+    if (!v) return;
+    const main = (v.trades[0] ?? "塗装") as Trade;
+    const lt = { ...a.lineTrade };
+    if (!trades.length) for (const l of plan.lines) if (!lt[l.id] && !classifyLine(l).material && (lineAmount(l, s.settings.lineRounding) ?? 0) > 0) lt[l.id] = main;
+    const used = new Set(plan.lines.map((l) => lt[l.id]).filter(Boolean) as Trade[]);
+    const tv = { ...a.tradeVendor };
+    for (const t of used) if (v.trades.includes(t) || used.size === 1) tv[t] = v.id;
+    setA({ ...a, lineTrade: lt, tradeVendor: tv });
+  };
+  const currentVendor = trades.length && trades.every((t) => a.tradeVendor[t] === a.tradeVendor[trades[0]]) ? (a.tradeVendor[trades[0]] ?? "") : (a.tradeVendor["塗装"] ?? "");
 
   return (
     <Card title="発注書（案）を自動でつくる" action={contract ? <Badge tone={contract.status === "締結済" ? "ok" : "warn"}>契約 {contract.status}</Badge> : <Badge tone="warn">契約前</Badge>}>
@@ -186,31 +219,23 @@ function Builder({
             </a>
           </Callout>
         )}
-        {subs.length > 1 && (
+        {subs.length > 0 && (
           <div className="mb-3 flex flex-wrap items-center gap-2 rounded-xl bg-surface-2 p-3">
-            <span className="text-sm font-semibold">塗装業者をまとめて選ぶ</span>
-            <Select
-              className="h-10 w-auto min-w-[14rem]"
-              value={a.tradeVendor["塗装"] ?? ""}
-              onChange={(e) => {
-                const v = subs.find((x) => x.id === e.target.value);
-                if (!v) return;
-                const tv = { ...a.tradeVendor };
-                for (const t of trades) if (v.trades.includes(t)) tv[t] = v.id;
-                setA({ ...a, tradeVendor: tv });
-              }}
-            >
-              <option value="">選んでください</option>
-              {subs
-                .filter((v) => v.trades.includes("塗装"))
-                .map((v) => (
-                  <option key={v.id} value={v.id}>
-                    {v.name}
-                  </option>
-                ))}
+            <span className="text-sm font-semibold">協力業者を選ぶ</span>
+            <Select className="h-10 w-auto min-w-[14rem]" value={subs.some((v) => v.id === currentVendor) ? currentVendor : ""} onChange={(e) => pickVendor(e.target.value)} aria-label="協力業者を選ぶ">
+              <option value="">選んでください（{subs.length}社）</option>
+              {paintVendors.map((v) => (
+                <option key={v.id} value={v.id}>
+                  {v.name}
+                  {v.trades.length ? `（${v.trades.join("・")}）` : ""}
+                </option>
+              ))}
             </Select>
-            <span className="text-xs text-muted">選んだ業者が受け持つ工種（塗装・シーリング・防水など）をまとめて切り替えます</span>
+            <span className="text-xs text-muted">選ぶと、その業者の単価表の単価が自動で入ります。業者が受け持つ工種（塗装・シーリング・防水など）をまとめて切り替えます。</span>
           </div>
+        )}
+        {subs.length > 0 && !trades.length && (
+          <Callout tone="warn">この見積には、外注に出す行（施工費）が見つかりませんでした。上で業者を選ぶと施工の行をその業者に振り分けます。うまくいかないときは下の「見積の行の振り分け」で工種を選んでください。</Callout>
         )}
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {trades.map((t) => (

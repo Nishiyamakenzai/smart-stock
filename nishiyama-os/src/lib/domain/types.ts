@@ -578,6 +578,8 @@ export interface EstimateSettings {
   marginRules?: { targets?: Partial<Record<string, number>>; portalCut?: number };
   /** スマートストックの品目 → このシステムの塗料（在庫の引当に使う） */
   stockLinks?: Record<string, { paintId?: string; ignore?: boolean }>;
+  /** 在庫の区分をこちらで直したもの（品目ID → 区分名）。スマートストック側の区分は変えない */
+  stockGroups?: Record<string, string>;
   /** 既存システム（COATEX・ANDON）との双方向連携の設定 */
   extLink?: ExtLinkSettings;
   loanRate: number; // 年利
