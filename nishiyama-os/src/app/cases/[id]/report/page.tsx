@@ -13,6 +13,9 @@ import { buildReportSections, ratingsOf, type ReportInput } from "@/lib/domain/r
 import type { Report, ReportSection } from "@/lib/domain/types";
 import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, Select, Tabs, Textarea, Toggle, cx } from "@/components/ui";
 import { ReportDocument } from "@/components/ReportDocument";
+import { ReportFactsModal } from "@/components/report/ReportFactsModal";
+import { readReportFacts } from "@/lib/client/read-report";
+import type { ReportFacts } from "@/lib/domain/report-extract";
 import { MediaThumb } from "@/components/MediaThumb";
 import { jpDateTime, todayIso } from "@/lib/util/id";
 
@@ -22,6 +25,8 @@ export default function ReportPage() {
   const b = useCaseBundle(id)!;
   const { me, can } = useMe();
   const [selId, setSelId] = useState<string | null>(null);
+  /** 取り込んだばかりの報告書（開いたらすぐ中身を読み取る） */
+  const [autoRead, setAutoRead] = useState<string | null>(null);
   const [view, setView] = useState<"edit" | "preview">("edit");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
@@ -104,7 +109,15 @@ export default function ReportPage() {
     download(new Blob(["﻿", html], { type: "application/msword" }), `${b.customer.name}様邸_診断報告書_v${report.version}.doc`);
   }
 
-  const importBtn = <ImportReportButton caseId={id} onDone={setSelId} />;
+  const importBtn = (
+    <ImportReportButton
+      caseId={id}
+      onDone={(rid) => {
+        setSelId(rid);
+        setAutoRead(rid);
+      }}
+    />
+  );
 
   if (!b.survey && !report)
     return (
@@ -170,7 +183,7 @@ export default function ReportPage() {
             {b.survey && GenerateButtons}
           </div>
         </div>
-        <ImportedReportView report={report} caseId={id} who={s.users.find((u) => u.id === report.createdBy)?.name} />
+        <ImportedReportView report={report} caseId={id} who={s.users.find((u) => u.id === report.createdBy)?.name} autoRead={autoRead === report.id} onAutoRead={() => setAutoRead(null)} />
       </div>
     );
 
@@ -325,11 +338,7 @@ function ImportReportButton({ caseId, onDone }: { caseId: string; onDone: (id: s
   const [busy, setBusy] = useState(false);
   return (
     <>
-      <Button
-        size="lg"
-        disabled={busy}
-        onClick={() => ref.current?.click()}
-      >
+      <Button size="lg" disabled={busy} onClick={() => ref.current?.click()}>
         {busy ? "取り込み中…" : "⇪ 作ってある報告書を取り込む"}
       </Button>
       <input
@@ -344,6 +353,7 @@ function ImportReportButton({ caseId, onDone }: { caseId: string; onDone: (id: s
           if (f.size > 25 * 1024 * 1024) return alert("25MBまでのファイルを選んでください");
           setBusy(true);
           try {
+            // 取り込んだら、そのまま建物の情報・診断結果などを読み取る（この端末の中だけで読む）
             onDone(await importReportFile(caseId, f));
           } finally {
             setBusy(false);
@@ -354,7 +364,39 @@ function ImportReportButton({ caseId, onDone }: { caseId: string; onDone: (id: s
   );
 }
 
-function ImportedReportView({ report, caseId, who }: { report: Report; caseId: string; who?: string }) {
+function ReadFactsButton({ report, caseId, auto, onAuto }: { report: Report; caseId: string; auto?: boolean; onAuto?: () => void }) {
+  const f = report.importedFile!;
+  const [busy, setBusy] = useState(false);
+  const [facts, setFacts] = useState<ReportFacts | null | undefined>(undefined);
+  const isPdf = f.mimeType.includes("pdf") || f.fileName.toLowerCase().endsWith(".pdf");
+  const run = async () => {
+    setBusy(true);
+    try {
+      const b = await getBlob(f.blobKey);
+      setFacts(b ? await readReportFacts(b, f.fileName) : null);
+    } finally {
+      setBusy(false);
+    }
+  };
+  useEffect(() => {
+    if (!auto) return;
+    onAuto?.();
+    if (isPdf) void run();
+    else setFacts(null); // 写真の報告書は読めないことを知らせる
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [auto]);
+  if (!isPdf) return facts === null ? <ReportFactsModal caseId={caseId} reportId={report.id} facts={null} fileName={f.fileName} onClose={() => setFacts(undefined)} /> : null;
+  return (
+    <>
+      <Button size="sm" disabled={busy} onClick={run}>
+        {busy ? "読み取り中…" : "📋 報告書から案件に記入"}
+      </Button>
+      {facts !== undefined && <ReportFactsModal caseId={caseId} reportId={report.id} facts={facts} fileName={f.fileName} onClose={() => setFacts(undefined)} />}
+    </>
+  );
+}
+
+function ImportedReportView({ report, caseId, who, autoRead, onAutoRead }: { report: Report; caseId: string; who?: string; autoRead?: boolean; onAutoRead?: () => void }) {
   const f = report.importedFile!;
   const url = useBlobUrl(f.blobKey);
   const [toDrive, setToDrive] = useState(false);
@@ -368,7 +410,8 @@ function ImportedReportView({ report, caseId, who }: { report: Report; caseId: s
             {f.fileName} ・ {who ?? ""} が {jpDateTime(report.createdAt)} に取り込み
           </span>
         </div>
-        <div className="flex gap-2">
+        <div className="flex flex-wrap gap-2">
+          <ReadFactsButton report={report} caseId={caseId} auto={autoRead} onAuto={onAutoRead} />
           {url && (
             <a href={url} download={f.fileName} className="inline-flex h-9 items-center rounded-xl border border-line px-3">
               ⬇ ダウンロード

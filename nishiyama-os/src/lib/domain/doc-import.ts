@@ -95,9 +95,9 @@ export function parseJaDate(s: string): string | undefined {
   return `${m[1]}-${m[2].padStart(2, "0")}-${m[3].padStart(2, "0")}`;
 }
 
-type Row = { page: number; y: number; items: PosItem[] };
+export type Row = { page: number; y: number; items: PosItem[] };
 
-function toRows(items: PosItem[]): Row[] {
+export function toRows(items: PosItem[]): Row[] {
   const rows: Row[] = [];
   const sorted = [...items].sort((a, b) => a.page - b.page || a.y - b.y || a.x - b.x);
   for (const it of sorted) {
@@ -110,7 +110,7 @@ function toRows(items: PosItem[]): Row[] {
 }
 
 /** 行内の文字をつなげる（離れている所だけ空白を入れる） */
-function joinItems(items: PosItem[]): string {
+export function joinItems(items: PosItem[]): string {
   let out = "";
   let end = -Infinity;
   for (const it of items) {

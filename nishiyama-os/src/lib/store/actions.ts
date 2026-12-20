@@ -8,6 +8,7 @@ import { getState, update } from "./state";
 import { idb } from "./idb";
 import { addDays, nowIso, todayIso, uid } from "../util/id";
 import { emptyPartSurvey } from "../domain/diagnosis";
+import { applyFacts as applyFactsDomain } from "../domain/report-apply";
 import { can } from "../domain/permissions";
 import type { EstimateSettings, Paint as PaintT, WorkItem as WorkItemT, PlanTemplate as PlanT } from "../domain/types";
 import type {
@@ -645,4 +646,18 @@ export function registerCase(v: {
     if (v.subcontract) c.subcontract = true;
   });
   return caseId;
+}
+
+/** 取り込んだ報告書から読み取った内容のうち、担当者が選んだものを記入する */
+export function applyReportFacts(caseId: string, reportId: string | undefined, facts: import("../domain/report-extract").ReportFacts, ids: string[]): number {
+  let n = 0;
+  const set = new Set(ids);
+  update(
+    (d) => {
+      n = applyFactsDomain(d, facts, caseId, reportId, set, nowIso(), () => uid("sv"));
+      if (n) advanceCase(d, caseId, "診断書作成");
+    },
+    { action: "報告書の内容を案件に記入", entity: "case", entityId: caseId, detail: `${ids.length}項目` },
+  );
+  return n;
 }
