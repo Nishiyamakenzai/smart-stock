@@ -1,14 +1,17 @@
 "use client";
 /**
- * Googleカレンダー（読むだけ）。クラウド運用ではURLはサーバーにだけ保存。端末だけのモードではこの端末に覚える。
- * 予定は5分ごと・画面に戻ったときに読み直し、最後に読んだ予定は端末に覚えておく（つながらないときに出す）。
+ * Googleカレンダー（読むだけ・何本でも）。
+ * クラウド運用ではURLはサーバーにだけ保存し、画面には名前・色・表示オン/オフだけが来る。
+ * 端末だけのモードではこの端末に覚える。
+ * 予定は5分ごと・画面に戻ったときに読み直し、最後に読んだ予定は端末に覚えておく（つながらないカレンダーはそれを出す）。
  */
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { isCloud, sessionReady } from "./cloud";
-import type { CalEvent } from "../domain/ical";
+import { mergeEvents, newCalId, nextColor, normalizeStore, sameUrl, type GcalCal, type GcalCalMeta, type GcalColor, type MergedEvent, type TaggedEvent } from "../domain/gcal-cals";
 
-const LOCAL_URL = "nos-gcal-url";
-const CACHE = "nos-gcal-cache";
+const LOCAL_OLD = "nos-gcal-url";
+const LOCAL_CALS = "nos-gcal-cals";
+const CACHE = "nos-gcal-cache2";
 const read = <T,>(k: string): T | null => {
   try {
     const v = localStorage.getItem(k);
@@ -23,6 +26,18 @@ const write = (k: string, v: unknown) => {
     else localStorage.setItem(k, JSON.stringify(v));
   } catch {}
 };
+/** 端末だけのモードのカレンダー（前の1本だけの保存もそのまま1本目にする） */
+const localCals = (): GcalCal[] => {
+  const s = read<unknown>(LOCAL_CALS);
+  if (s) return normalizeStore({ cals: s }).cals;
+  const old = read<string>(LOCAL_OLD);
+  if (!old) return [];
+  const cals = normalizeStore({ url: old, savedAt: "" }).cals;
+  write(LOCAL_CALS, cals);
+  write(LOCAL_OLD, null);
+  return cals;
+};
+const toMeta = ({ url: _u, ...c }: GcalCal): GcalCalMeta => c;
 
 async function post<T>(body: object): Promise<T> {
   const r = await fetch("/api/gcal", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
@@ -31,40 +46,69 @@ async function post<T>(body: object): Promise<T> {
   return j as T;
 }
 
+interface Cache {
+  from: string;
+  to: string;
+  events: TaggedEvent[];
+  fetchedAt: string;
+  cals?: GcalCalMeta[];
+}
+interface EventsRes {
+  connected: boolean;
+  events?: TaggedEvent[];
+  errors?: { id: string; name: string; error: string }[];
+  okIds?: string[];
+  cals?: GcalCalMeta[];
+  fetchedAt?: string;
+}
+
 export interface GcalState {
   connected: boolean | null;
-  account?: string;
-  events: CalEvent[];
+  cals: GcalCalMeta[];
+  raw: TaggedEvent[];
   fetchedAt?: string;
+  /** 読めなかったカレンダー */
+  errors: { id: string; name: string; error: string }[];
   error: string;
   loading: boolean;
 }
+export type CalPatch = { name?: string; color?: GcalColor; visible?: boolean };
 
 export function useGcal(from: string, to: string) {
   const [st, setSt] = useState<GcalState>(() => {
-    const c = typeof window === "undefined" ? null : read<{ from: string; to: string; events: CalEvent[]; fetchedAt: string }>(CACHE);
-    return { connected: null, events: c?.events ?? [], fetchedAt: c?.fetchedAt, error: "", loading: false };
+    const c = typeof window === "undefined" ? null : read<Cache>(CACHE);
+    return { connected: null, cals: c?.cals ?? [], raw: c?.events ?? [], fetchedAt: c?.fetchedAt, errors: [], error: "", loading: false };
   });
+
   const load = useCallback(async () => {
     await sessionReady();
-    const local = isCloud() ? null : read<string>(LOCAL_URL);
+    const local = isCloud() ? null : localCals();
     setSt((x) => ({ ...x, loading: true }));
     try {
-      if (!isCloud() && !local) {
-        setSt((x) => ({ ...x, connected: false, events: [], loading: false }));
+      if (local && !local.length) {
+        setSt((x) => ({ ...x, connected: false, cals: [], raw: [], errors: [], loading: false }));
         return;
       }
-      const j = await post<{ connected: boolean; events?: CalEvent[]; fetchedAt?: string }>({ action: "events", from, to, ...(local ? { url: local } : {}) });
-      if (!j.connected) {
-        setSt((x) => ({ ...x, connected: false, events: [], loading: false, error: "" }));
+      const body = { action: "events", from, to, ...(local ? { cals: local.filter((c) => c.visible).map((c) => ({ id: c.id, url: c.url })) } : {}) };
+      const j = await post<EventsRes>(body);
+      const cals = local ? local.map(toMeta) : (j.cals ?? []);
+      if (!cals.length) {
+        write(CACHE, null);
+        setSt((x) => ({ ...x, connected: false, cals: [], raw: [], errors: [], error: "", loading: false }));
         return;
       }
-      write(CACHE, { from, to, events: j.events, fetchedAt: j.fetchedAt });
-      setSt((x) => ({ ...x, connected: true, events: j.events ?? [], fetchedAt: j.fetchedAt, error: "", loading: false }));
+      const errs = j.errors ?? [];
+      // 読めなかったカレンダーは、前に読んだ予定を残す
+      const prev = read<Cache>(CACHE);
+      const keep = prev && prev.from === from ? prev.events.filter((e) => errs.some((x) => x.id === e.calId)) : [];
+      const raw = [...(j.events ?? []), ...keep];
+      write(CACHE, { from, to, events: raw, fetchedAt: j.fetchedAt ?? new Date().toISOString(), cals });
+      setSt((x) => ({ ...x, connected: true, cals, raw, fetchedAt: j.fetchedAt, errors: errs.map((e) => ({ ...e, name: cals.find((c) => c.id === e.id)?.name ?? e.name })), error: "", loading: false }));
     } catch (e) {
-      setSt((x) => ({ ...x, connected: x.connected ?? true, error: e instanceof Error ? e.message : String(e), loading: false }));
+      setSt((x) => ({ ...x, connected: x.connected ?? (x.cals.length > 0 || null), error: e instanceof Error ? e.message : String(e), loading: false }));
     }
   }, [from, to]);
+
   useEffect(() => {
     void load();
     const onFocus = () => document.visibilityState === "visible" && void load();
@@ -75,25 +119,68 @@ export function useGcal(from: string, to: string) {
       clearInterval(t);
     };
   }, [load]);
-  useEffect(() => {
-    void (async () => {
-      await sessionReady();
-      if (!isCloud()) return;
-      const j = await post<{ connected: boolean; account?: string }>({ action: "status" }).catch(() => null);
-      if (j) setSt((x) => ({ ...x, account: j.account }));
-    })();
-  }, []);
-  const connect = async (url: string) => {
-    const j = await post<{ connected: boolean; account?: string }>({ action: "save", url });
-    if (!isCloud()) write(LOCAL_URL, url.trim());
-    setSt((x) => ({ ...x, connected: true, account: j.account }));
+
+  const setCals = (cals: GcalCalMeta[]) => setSt((x) => ({ ...x, cals, connected: cals.length > 0 }));
+
+  const add = async (url: string, name?: string, color?: GcalColor) => {
+    await sessionReady();
+    const n = name?.trim() || undefined;
+    if (isCloud()) {
+      const j = await post<{ cals: GcalCalMeta[] }>({ action: "add", url, name: n, color });
+      setCals(j.cals);
+    } else {
+      const cur = localCals();
+      if (cur.some((c) => sameUrl(c.url, url))) throw new Error("このカレンダーはもうつながっています");
+      const j = await post<{ cal: GcalCalMeta }>({ action: "add", url, name: n, color }); // URLが読めるかの確認
+      const cal: GcalCal = { ...j.cal, id: newCalId(cur), color: color ?? nextColor(cur.map((c) => c.color)), url: url.trim() };
+      const next = [...cur, cal];
+      write(LOCAL_CALS, next);
+      setCals(next.map(toMeta));
+    }
     await load();
   };
-  const disconnect = async () => {
-    await post({ action: "clear" }).catch(() => {});
-    write(LOCAL_URL, null);
-    write(CACHE, null);
-    setSt({ connected: false, events: [], error: "", loading: false });
+
+  const update = async (id: string, patch: CalPatch) => {
+    setSt((x) => ({ ...x, cals: x.cals.map((c) => (c.id === id ? { ...c, ...patch } : c)) })); // すぐ見た目に出す
+    await sessionReady();
+    if (isCloud()) {
+      const j = await post<{ cals: GcalCalMeta[] }>({ action: "update", id, ...patch }).catch((e) => {
+        void load();
+        throw e;
+      });
+      setCals(j.cals);
+    } else {
+      const next = localCals().map((c) => (c.id === id ? { ...c, ...patch } : c));
+      write(LOCAL_CALS, next);
+      setCals(next.map(toMeta));
+    }
+    // オンにしたときは、まだ読んでいない予定を読みに行く
+    if (patch.visible) await load();
   };
-  return { ...st, reload: load, connect, disconnect };
+
+  const remove = async (id: string) => {
+    await sessionReady();
+    if (isCloud()) {
+      const j = await post<{ cals: GcalCalMeta[] }>({ action: "remove", id });
+      setCals(j.cals);
+    } else {
+      const next = localCals().filter((c) => c.id !== id);
+      write(LOCAL_CALS, next.length ? next : null);
+      setCals(next.map(toMeta));
+    }
+    setSt((x) => ({ ...x, raw: x.raw.filter((e) => e.calId !== id), errors: x.errors.filter((e) => e.id !== id) }));
+    const c = read<Cache>(CACHE);
+    if (c) write(CACHE, { ...c, events: c.events.filter((e) => e.calId !== id) });
+  };
+
+  /** 表示オンのカレンダーの予定を、同じ予定は1つにまとめて */
+  const events: MergedEvent[] = useMemo(() => {
+    const on = st.cals.filter((c) => c.visible).map((c) => c.id);
+    return mergeEvents(
+      st.raw.filter((e) => on.includes(e.calId)),
+      on,
+    );
+  }, [st.raw, st.cals]);
+
+  return { ...st, events, reload: load, add, update, remove };
 }
