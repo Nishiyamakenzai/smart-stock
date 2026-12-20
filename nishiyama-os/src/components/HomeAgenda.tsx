@@ -146,7 +146,7 @@ export function HomeAgenda() {
         })}
       </div>
       <p className="mt-2 text-[11px] text-muted">色つきの予定＝Googleカレンダー（色と名前でどのカレンダーかわかります。同じ予定が複数のカレンダーにあるときは1つにまとめています）、タスク＝自分のタスクの期限、工程＝担当現場の工程表、追客＝担当案件の次の連絡予定。</p>
-      {open && <GcalModal cals={g.cals} onAdd={g.add} onUpdate={g.update} onRemove={g.remove} onClose={() => setOpen(false)} />}
+      {open && <GcalModal cals={g.cals} counts={Object.fromEntries(g.cals.map((c) => [c.id, g.raw.filter((e) => e.calId === c.id).length]))} errors={g.errors} fetchedAt={g.fetchedAt} onAdd={g.add} onUpdate={g.update} onRemove={g.remove} onClose={() => setOpen(false)} />}
     </section>
   );
 }
@@ -173,7 +173,7 @@ function ColorPick({ value, onChange }: { value: GcalColor; onChange: (c: GcalCo
   );
 }
 
-function CalRow({ c, onUpdate, onRemove }: { c: GcalCalMeta; onUpdate: (id: string, p: CalPatch) => Promise<void>; onRemove: (id: string) => Promise<void> }) {
+function CalRow({ c, count, error, onUpdate, onRemove }: { c: GcalCalMeta; count: number; error?: string; onUpdate: (id: string, p: CalPatch) => Promise<void>; onRemove: (id: string) => Promise<void> }) {
   const [name, setName] = useState(c.name);
   const [colors, setColors] = useState(false);
   const [err, setErr] = useState("");
@@ -202,6 +202,9 @@ function CalRow({ c, onUpdate, onRemove }: { c: GcalCalMeta; onUpdate: (id: stri
           外す
         </button>
       </div>
+      <p className={cx("mt-1 pl-8 text-xs font-semibold", error ? "text-danger" : c.visible ? "text-ok" : "text-muted")}>
+        {error ? `✕ 読み込めませんでした：${error}` : c.visible ? `✓ 読み込みOK・今日から1週間の予定 ${count}件` : "非表示中（読み込んでいません）"}
+      </p>
       {colors && (
         <div className="mt-2 pl-8">
           <ColorPick
@@ -218,7 +221,7 @@ function CalRow({ c, onUpdate, onRemove }: { c: GcalCalMeta; onUpdate: (id: stri
   );
 }
 
-function GcalModal({ cals, onAdd, onUpdate, onRemove, onClose }: { cals: GcalCalMeta[]; onAdd: (url: string, name?: string, color?: GcalColor) => Promise<void>; onUpdate: (id: string, p: CalPatch) => Promise<void>; onRemove: (id: string) => Promise<void>; onClose: () => void }) {
+function GcalModal({ cals, counts, errors, fetchedAt, onAdd, onUpdate, onRemove, onClose }: { cals: GcalCalMeta[]; counts: Record<string, number>; errors: { id: string; error: string }[]; fetchedAt?: string; onAdd: (url: string, name?: string, color?: GcalColor) => Promise<void>; onUpdate: (id: string, p: CalPatch) => Promise<void>; onRemove: (id: string) => Promise<void>; onClose: () => void }) {
   const used = cals.map((c) => c.color as string);
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
@@ -256,10 +259,13 @@ function GcalModal({ cals, onAdd, onUpdate, onRemove, onClose }: { cals: GcalCal
     >
       {cals.length > 0 && (
         <>
-          <h3 className="mb-2 text-sm font-bold">つないでいるカレンダー（{cals.length}）</h3>
+          <h3 className="mb-2 text-sm font-bold">
+            つないでいるカレンダー（{cals.length}）
+            {fetchedAt && <span className="ml-2 text-xs font-normal text-muted">最後に読んだ時刻 {new Date(fetchedAt).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit" })}</span>}
+          </h3>
           <ul className="mb-2 space-y-2">
             {cals.map((c) => (
-              <CalRow key={c.id} c={c} onUpdate={onUpdate} onRemove={onRemove} />
+              <CalRow key={c.id} c={c} count={counts[c.id] ?? 0} error={errors.find((e) => e.id === c.id)?.error} onUpdate={onUpdate} onRemove={onRemove} />
             ))}
           </ul>
           <p className="mb-4 text-[11px] text-muted">名前は書きかえるとそのまま保存されます。左の丸で色、右のスイッチでホームに出す・出さないを切りかえます。</p>
