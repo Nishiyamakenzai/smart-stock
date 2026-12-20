@@ -87,6 +87,9 @@ export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locke
               <Field label="いえかるて 一式（円）">
                 <NumberInput value={defaults.iekarte} onChange={(v) => setDef("iekarte", v)} />
               </Field>
+              <Field label="HOME SHIELD 一式（円）">
+                <NumberInput value={defaults.homeShield} onChange={(v) => setDef("homeShield", v)} />
+              </Field>
               <Field label="足場 ㎡あたり（円）">
                 <NumberInput value={defaults.scaffoldPerM2} onChange={(v) => setDef("scaffoldPerM2", v)} />
               </Field>

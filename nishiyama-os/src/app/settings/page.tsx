@@ -94,7 +94,7 @@ export default function SettingsPage() {
             <Field label="口座番号"><Input value={s.company.bankAccountNumber ?? ""} disabled={!editable} onChange={(e) => setCompany({ bankAccountNumber: e.target.value })} inputMode="numeric" /></Field>
             <Field label="口座名義（空なら会社名と代表者）"><Input value={s.company.bankAccountHolder ?? ""} disabled={!editable} onChange={(e) => setCompany({ bankAccountHolder: e.target.value })} /></Field>
             <SealPicker label="社印（発注書に押す角印）" value={s.company.sealDataUrl} disabled={!editable} onChange={(v) => setCompany({ sealDataUrl: v })} />
-            <SealPicker label="代表印（発注書の「代表」欄）" value={s.company.repSealDataUrl} disabled={!editable} onChange={(v) => setCompany({ repSealDataUrl: v })} />
+            <SealPicker label="代表印（発注書を承認すると「代表」欄に押します）" value={s.company.repSealDataUrl} disabled={!editable} onChange={(v) => setCompany({ repSealDataUrl: v })} />
             <Field label="ロゴ画像">
               <div className="flex items-center gap-3">
                 {/* eslint-disable-next-line @next/next/no-img-element */}

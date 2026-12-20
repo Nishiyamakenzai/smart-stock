@@ -16,6 +16,8 @@ export function SubOrderDocument({ order, company, taxRate }: { order: SubOrder;
   const t = subOrderTotals(order.lines, taxRate);
   const rows = Math.max(order.lines.length, order.notes.length > 6 ? 12 : 15);
   const draft = order.status === "案" || order.status === "承認待ち";
+  /** 承認されたら「代表」欄に代表印を押す */
+  const approved = order.status === "承認済" || order.status === "発注済";
   const label = "border px-2 py-[5px] text-center font-semibold";
   return (
     <div className="a4-page relative mx-auto bg-white text-[11px] leading-snug text-black shadow-lg print:shadow-none" style={{ width: "210mm", minHeight: "296mm", fontFamily: "'Noto Sans JP', 'Hiragino Sans', sans-serif" }}>
@@ -23,7 +25,17 @@ export function SubOrderDocument({ order, company, taxRate }: { order: SubOrder;
       <div className="px-[10mm] pt-[6mm] pb-[4mm]">
         {/* 見出し */}
         <div className="relative flex items-start">
-          <div className="flex-1" />
+          <div className="flex-1">
+            {company.logoDataUrl && (
+              <div className="flex items-center gap-2 pt-1">
+                <img src={company.logoDataUrl} alt={company.companyName} className="h-[13mm] w-auto object-contain" />
+                <div className="leading-tight" style={{ color: NAVY }}>
+                  <div className="text-[12px] font-bold">{company.companyName}</div>
+                  {company.brandName && <div className="text-[9px]">{company.brandName}</div>}
+                </div>
+              </div>
+            )}
+          </div>
           <div className="flex-[1.4] text-center">
             <div className="inline-block border-b-[3px] border-double px-10 pb-1 text-[28px] font-bold tracking-[.6em]" style={{ color: NAVY, borderColor: NAVY }}>
               発注書
@@ -90,7 +102,6 @@ export function SubOrderDocument({ order, company, taxRate }: { order: SubOrder;
           <div className="relative">
             <div className="flex items-start justify-between">
               <div className="flex items-center gap-2 pt-1">
-                {company.logoDataUrl && <img src={company.logoDataUrl} alt="" className="h-12 w-auto" />}
                 <span className="text-[15px] font-bold" style={{ color: NAVY }}>
                   {company.companyName}
                 </span>
@@ -117,7 +128,7 @@ export function SubOrderDocument({ order, company, taxRate }: { order: SubOrder;
                 <tr>
                   {[0, 1, 2].map((i) => (
                     <td key={i} className="h-[16mm] border" style={{ borderColor: "#9aa3c7" }}>
-                      {i === 0 && company.repSealDataUrl && <img src={company.repSealDataUrl} alt="代表印" className="mx-auto h-[13mm] w-[13mm] object-contain" />}
+                      {i === 0 && approved && company.repSealDataUrl && <img src={company.repSealDataUrl} alt="代表印" className="mx-auto h-[13mm] w-[13mm] object-contain" style={{ mixBlendMode: "multiply", transform: "rotate(-4deg)" }} />}
                     </td>
                   ))}
                 </tr>

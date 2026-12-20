@@ -585,9 +585,11 @@ export interface EstimateSettings {
   /** 自動で取り込んだ単価表の版（新しい版が来たら、足りない業者・単価の行だけ足す） */
   vendorSeedVer?: number;
   /** 原価の自動計算に使う標準値（いえかるて一式・足場㎡単価） */
-  costDefaults?: { iekarte: number; scaffoldPerM2: number; photocat?: number; sealBox?: number; sealMPerBox?: number; roofOnlyOverhead?: number; sealLabel?: string };
+  costDefaults?: { iekarte: number; scaffoldPerM2: number; photocat?: number; sealBox?: number; sealMPerBox?: number; roofOnlyOverhead?: number; sealLabel?: string; homeShield?: number };
   /** 本番の設定から入れた原価の標準値の版 */
   costSeedVer?: number;
+  /** 本番に置いた会社のロゴ・代表印・原価の標準値を入れた版 */
+  companySeedVer?: number;
   /** 塗料原価（AP ONLINE）を塗料マスターに入れた版 */
   paintCostVer?: string;
   /** 既存システム（COATEX・ANDON）との双方向連携の設定 */

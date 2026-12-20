@@ -6,6 +6,8 @@ import path from "path";
 const nextConfig: NextConfig = {
   turbopack: { root: path.resolve(__dirname) },
   poweredByHeader: false,
+  // 会社のロゴ・代表印（private-assets はリポジトリに入れず、本番デプロイにだけ含める）
+  outputFileTracingIncludes: { "/api/company-seed": ["./private-assets/**/*"] },
   async headers() {
     return [
       {

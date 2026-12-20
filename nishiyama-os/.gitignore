@@ -8,3 +8,6 @@ next-env.d.ts
 !.env.example
 .vercel
 .DS_Store
+
+# 会社のロゴ・代表印など（公開リポジトリに入れない。本番デプロイにだけ含める）
+/private-assets

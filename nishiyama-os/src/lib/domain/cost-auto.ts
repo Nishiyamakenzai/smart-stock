@@ -3,6 +3,7 @@
  * - 塗料：塗料マスターの仕入原価（AP ONLINEの価格を参考）。缶数は半端でも切り上げて計算（estimate-calc の lineCost）
  * - 塗装などの工事：外注費（協力業者の単価表）から
  * - いえかるて：一式 6,500円
+ * - HOME SHIELD：一式（金額は本番の設定から。未設定なら原価の漏れとして知らせる）
  * - 足場：㎡あたり 550円（養生シート・階段は込み）
  * - 光触媒（自社で吹付け）：材料 1現場 15,000円（4L 1ボトルで約3棟）
  * - シール材（弊社支給）：打替・増打の合計m を 80m で1箱（ペール缶）として切り上げ × 1箱の値段。シーリングの行の原価に外注費と合わせて入れる
@@ -28,8 +29,10 @@ export interface CostDefaults {
   roofOnlyOverhead?: number;
   /** シール材の商品名（表示用） */
   sealLabel?: string;
+  /** HOME SHIELD 一式の原価（0＝未設定） */
+  homeShield?: number;
 }
-export const COST_DEFAULTS: Required<CostDefaults> = { iekarte: 6500, scaffoldPerM2: 550, photocat: 15000, sealBox: 16000, sealMPerBox: 80, roofOnlyOverhead: ROOF_ONLY_OVERHEAD, sealLabel: "" };
+export const COST_DEFAULTS: Required<CostDefaults> = { iekarte: 6500, scaffoldPerM2: 550, photocat: 15000, sealBox: 16000, sealMPerBox: 80, roofOnlyOverhead: ROOF_ONLY_OVERHEAD, sealLabel: "", homeShield: 0 };
 export const withDefaults = (d?: CostDefaults): Required<CostDefaults> => ({ ...COST_DEFAULTS, ...(d ?? {}) });
 
 const isSealing = (n: string) => /シーリング|コーキング|ｼｰﾘﾝｸﾞ/.test(n.normalize("NFKC"));
@@ -86,6 +89,7 @@ export function suggestLineCost(line: EstimateLine, ctx: CostContext): CostSugge
   const all = normalizeJa(`${line.category} ${line.name}`);
   const out = (unitCost: number | null, source: string): CostSuggestion => ({ lineId: line.id, name: n, unitCost, source });
   const q = line.qty ?? 0;
+  if (/HOME\s*SHIELD|ホーム\s*シールド/i.test(n) && d.homeShield > 0) return out(q > 0 ? Math.round((d.homeShield / q) * 100) / 100 : d.homeShield, `HOME SHIELD 一式${d.homeShield.toLocaleString()}円`);  // サービス（0円）で載せても原価はかかる
   if (/値引|出精|端数調整/.test(n) || (line.unitPrice ?? 0) <= 0) return out(0, "金額0・値引のため原価なし");
   if (/いえかるて/i.test(n)) return out(q > 0 ? Math.round((d.iekarte / q) * 100) / 100 : d.iekarte, `いえかるて 一式${d.iekarte.toLocaleString()}円`);
   if (/足場|仮設/.test(all) || /養生シート|飛散防止|メッシュシート|昇降階段/.test(n)) {

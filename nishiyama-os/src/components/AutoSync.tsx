@@ -9,6 +9,7 @@ import { useAppState } from "@/lib/store/state";
 import { syncAndon } from "@/lib/store/actions-andon";
 import { canMq, syncMqFromContracts } from "@/lib/store/actions-mq";
 import { startExtSync } from "@/lib/store/extsync";
+import { update } from "@/lib/store/state";
 
 export function AutoSync() {
   const s = useAppState();
@@ -22,5 +23,28 @@ export function AutoSync() {
     }, 300);
     return () => clearTimeout(h);
   }, [s?.cases, s?.surveys, s?.reports, s?.estimates, s?.contracts, s?.subOrders, s?.orders, s?.siteSheets, s?.properties, s?.andonConfig, s?.currentUserId, !!s]);
+  // 会社のロゴ・代表印・原価の標準値（HOME SHIELD など）を本番の設定から入れる（管理者・版ごとに1回。すでに入っている画像は上書きしない）
+  const admin = !!s && s.users.find((u) => u.id === s.currentUserId)?.role === "admin";
+  useEffect(() => {
+    if (!admin) return;
+    let stop = false;
+    fetch("/api/company-seed")
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((j: { version?: number; logoDataUrl?: string; repSealDataUrl?: string; costDefaults?: Record<string, number> }) => {
+        if (stop || !j.version) return;
+        update(
+          (d) => {
+            if ((d.settings.companySeedVer ?? 0) >= j.version!) return;
+            if (j.logoDataUrl && !d.company.logoDataUrl) d.company.logoDataUrl = j.logoDataUrl;
+            if (j.repSealDataUrl && !d.company.repSealDataUrl) d.company.repSealDataUrl = j.repSealDataUrl;
+            if (j.costDefaults) d.settings.costDefaults = { iekarte: 6500, scaffoldPerM2: 550, ...(d.settings.costDefaults ?? {}), ...j.costDefaults };
+            d.settings.companySeedVer = j.version;
+          },
+          { action: "会社のロゴ・代表印・原価の標準値を本番の設定から入れた", entity: "company" },
+        );
+      })
+      .catch(() => {});
+    return () => void (stop = true);
+  }, [admin, s?.settings.companySeedVer]);
   return null;
 }

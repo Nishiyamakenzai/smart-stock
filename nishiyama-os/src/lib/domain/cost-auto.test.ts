@@ -95,3 +95,12 @@ describe("取り込んだ見積（塗料マスターとつながっていない�
     expect(suggestLineCost(L({ name: "知らない塗料X", unit: "缶", qty: 2, origin: "外部取込" }), { ...ctx, apRows: rows }).unitCost).toBeNull();
   });
 });
+
+describe("HOME SHIELD", () => {
+  it("設定した一式の原価を入れる（0円のサービス行でも）", async () => {
+    const { suggestLineCost } = await import("./cost-auto");
+    const line = { id: "h", category: "その他", name: "HOME SHIELD", qty: 1, unit: "式", unitPrice: 0 } as never;
+    expect(suggestLineCost(line, { paints: [], vendors: [], defaults: { iekarte: 6500, scaffoldPerM2: 550, homeShield: 50000 } } as never).unitCost).toBe(50000);
+    expect(suggestLineCost(line, { paints: [], vendors: [], defaults: { iekarte: 6500, scaffoldPerM2: 550 } } as never).unitCost).toBe(0);
+  });
+});
