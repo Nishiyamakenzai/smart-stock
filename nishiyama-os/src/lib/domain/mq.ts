@@ -574,6 +574,14 @@ export function syncProjects(projects: MqProject[], ctx: LinkContext, rulesFor: 
     const fy0 = cur?.fy ?? fyOf(ct.endDate || ct.startDate || ct.contractDate);
     const auto = deriveFromContract(ct, ctx, rulesFor(fy0));
     if (!cur) {
+      // 登録のときに「COATEXにすでにある案件を使う」を選んでいたら、新しく作らずにその案件につなぐ（COATEXでダブらない）
+      const useId = ctx.cases.find((c) => c.id === ct.caseId)?.mqProjectId;
+      const k = useId ? out.findIndex((x) => x.id === useId && !x.contractId) : -1;
+      if (k >= 0) {
+        out[k] = { ...mergeAuto({ ...out[k], contractId: ct.id, caseId: ct.caseId }, auto, rulesFor(fy0)), updatedAt: now };
+        updated++;
+        continue;
+      }
       out.push({ ...auto, id: newId(ct.id), createdAt: now, updatedAt: now });
       added++;
       continue;

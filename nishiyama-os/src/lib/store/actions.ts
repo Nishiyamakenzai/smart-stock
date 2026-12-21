@@ -614,6 +614,8 @@ export function registerCase(v: {
   constructionUserId?: string;
   memo?: string;
   subcontract?: boolean;
+  /** COATEX（経営管理）にすでにある案件を使う */
+  mqProjectId?: string;
 }): string {
   let caseId: string;
   if (v.customerId) {
@@ -646,6 +648,13 @@ export function registerCase(v: {
     if (v.constructionUserId) c.constructionUserId = v.constructionUserId;
     if (v.memo) c.memo = v.memo;
     if (v.subcontract) c.subcontract = true;
+    if (v.mqProjectId) {
+      const p = d.mqProjects.find((x) => x.id === v.mqProjectId && !x.contractId);
+      if (p) {
+        c.mqProjectId = p.id;
+        p.caseId = c.id;
+      }
+    }
   });
   return caseId;
 }

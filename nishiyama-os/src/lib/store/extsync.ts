@@ -669,3 +669,34 @@ export function useLinkStatus(): LinkStatus {
 }
 
 export { refreshSmartStock };
+
+// ───────── 登録前のダブりチェック ─────────
+
+/** ANDONの案件一覧（つながっていなければ null） */
+export async function andonProjectsForDup(): Promise<{ projects: AndonData["projects"]; linked: Set<string> } | null> {
+  const s = getState();
+  if (!s.settings.extLink?.andon?.on) return null;
+  try {
+    const data = await Promise.race([linkPost<AndonData>({ action: "andon.get" }), new Promise<never>((_, rej) => setTimeout(() => rej(new Error("timeout")), 8000))]);
+    return { projects: data.projects, linked: new Set(s.andonTracks.map((t) => t.ext?.id).filter((x): x is string => !!x)) };
+  } catch {
+    return null;
+  }
+}
+
+/** ANDONにすでにある案件を、新しく作らずにこちらへ取り込んで使う */
+export async function importAndonCase(extId: string): Promise<string> {
+  const data = await linkPost<AndonData>({ action: "andon.get" });
+  const x = data.projects.find((p) => String(p.id) === extId);
+  if (!x) throw new Error("ANDONにその案件が見つかりませんでした");
+  const now = nowIso();
+  update(
+    (d) => {
+      importAndon(d, x, now);
+      const a = d.settings.extLink?.andon;
+      if (a?.ignore?.includes(extId)) d.settings.extLink = { ...d.settings.extLink, andon: { ...a, ignore: a.ignore.filter((i) => i !== extId) } };
+    },
+    { action: "ANDONにある案件を取り込んで使う（ダブり防止）", entity: "case", entityId: `cs-ax-${extId}` },
+  );
+  return `cs-ax-${extId}`;
+}

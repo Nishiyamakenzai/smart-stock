@@ -7,6 +7,8 @@ import { syncAndon } from "@/lib/store/actions-andon";
 import { INQUIRY_SOURCES, type InquirySource } from "@/lib/domain/types";
 import { todayIso } from "@/lib/util/id";
 import { Button, Card, Field, Input, NumberInput, PageHeader, Select, Textarea, cx } from "@/components/ui";
+import { DupModal, checkDuplicates } from "@/components/cases/DupCheck";
+import type { DupHit } from "@/lib/domain/dup-check";
 
 const WALLS = ["窯業系サイディング", "金属サイディング", "モルタル", "ALC", "RC（コンクリート）", "木部", "その他"];
 const ROOFS = ["化粧スレート", "金属（ガルバリウム等）", "瓦棒（金属）", "セメント瓦", "日本瓦", "アスファルトシングル", "シート防水", "その他"];
@@ -55,8 +57,22 @@ export default function NewCasePage() {
   const autoTitle = who ? `${who} 様邸 ${f.work}工事`.replace("工事工事", "工事") : "";
   const ok = mode === "new" ? !!f.name.trim() : !!existing;
 
-  const submit = () => {
+  const [dups, setDups] = useState<DupHit[] | null>(null);
+  const [checking, setChecking] = useState(false);
+  /** 登録前に、ANDON・COATEX・このシステムに同じ案件が無いか確かめる */
+  const submit = async () => {
+    if (mode === "new") {
+      setChecking(true);
+      const hits = await checkDuplicates({ name: f.name, phone: f.phone, address: f.address }).catch(() => []);
+      setChecking(false);
+      if (hits.length) return setDups(hits);
+    }
+    register({});
+  };
+  const register = (opt: { mqProjectId?: string }) => {
+    setDups(null);
     const id = registerCase({
+      mqProjectId: opt.mqProjectId,
       customerId: mode === "existing" ? existing : undefined,
       customer: mode === "new" ? { name: f.name, kana: f.kana, phone: f.phone, email: f.email, address: f.address } : undefined,
       property: { builtYear: f.builtYear ?? undefined, floors: f.floors ?? undefined, wallMaterial: f.wallMaterial, roofMaterial: f.roofMaterial },
@@ -227,11 +243,12 @@ export default function NewCasePage() {
       <div className="rounded-3xl border border-line bg-surface p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <span className="min-w-0 truncate text-sm text-muted">{ok ? `${who}様の案件を登録します` : "お客様のお名前を入れてください"}</span>
-          <Button variant="primary" size="lg" disabled={!ok} onClick={submit}>
+          <Button variant="primary" size="lg" disabled={!ok || checking} onClick={() => void submit()}>
             登録する
           </Button>
         </div>
       </div>
+      {dups && <DupModal name={f.name} hits={dups} onRegister={register} onClose={() => setDups(null)} />}
     </div>
   );
 }

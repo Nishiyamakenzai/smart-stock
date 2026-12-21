@@ -193,6 +193,8 @@ export interface Case {
   /** 反響媒体（どこから問合せが来たか） */
   source?: InquirySource;
   /** 下請け案件（元請けから請けた工事）。目標粗利率が変わる */
+  /** 登録のときに「COATEXにすでにある案件を使う」を選んだ：経営管理のこの案件（ID）を、契約したときに使う */
+  mqProjectId?: string;
   subcontract?: boolean;
   /** アフターフォロー（点検・口コミ依頼）の記録 */
   afterCare?: { key: string; doneAt: string; skipped?: boolean; note?: string }[];

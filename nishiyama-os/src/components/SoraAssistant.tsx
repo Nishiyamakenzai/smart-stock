@@ -21,13 +21,16 @@ import { stockMove } from "@/lib/store/extsync";
 import { findPage, findStockMove } from "@/lib/domain/sora-extra";
 import { getState } from "@/lib/store/state";
 import { pageProposals, type PageProposal } from "@/lib/sora/page-handlers";
+import { checkDuplicates } from "./cases/DupCheck";
+import { importAndonCase } from "@/lib/store/extsync";
 
 /** ソラが画面側で読み取る追加の操作（日報・在庫・画面を開く） */
 type Extra =
   | { kind: "siteDone"; caseId: string; label: string; steps: { no: string; name: string }[]; text: string }
   | { kind: "stockMove"; itemId: string; type: "in" | "out"; amount: number; label: string; reason: string }
   | { kind: "open"; href: string; label: string }
-  | { kind: "page"; p: PageProposal };
+  | { kind: "page"; p: PageProposal }
+  | { kind: "useAndon"; extId: string; label: string };
 
 function extrasOf(text: string): Extra[] {
   const s = getState();
@@ -112,11 +115,27 @@ export function SoraAssistant() {
       // 日報・在庫・画面を開く・画面の操作が読み取れたときは、それとかぶる「案件を開く」だけの提案は外す
       const actions = ex.length && fallbackOnly ? r.data.result.actions.filter((a) => a.kind !== "navigate") : r.data.result.actions;
       const notes = ex.length ? r.data.result.notes.filter((n) => !/読み取れなかった|分かりませんでした/.test(n)) : [...r.data.result.notes.filter((n) => !(pg.notes.length && /読み取れなかった|分かりませんでした/.test(n))), ...pg.notes];
+      // 新規問合せ：ANDON・COATEX・このシステムに同じ案件があれば知らせ、登録はチェックを外しておく（既存のものを使う提案を出す）
+      const dupOff = new Set<number>();
+      const dupX: number[] = [];
+      for (const [i, a] of actions.entries()) {
+        if (a.kind !== "createInquiry") continue;
+        const hits = await checkDuplicates({ name: a.customerName, phone: a.phone, address: a.address }).catch(() => []);
+        if (!hits.length) continue;
+        dupOff.add(i);
+        for (const h of hits) {
+          if (h.kind !== "coatex") dupX.push(ex.length);
+          if (h.kind === "nos") ex.push({ kind: "open", href: `/cases/${h.caseId}`, label: `すでにある案件を使う：${h.label}（${h.fromAndon ? "ANDONから取込済み" : "このシステム"}）` });
+          else if (h.kind === "andon") ex.push({ kind: "useAndon", extId: h.extId, label: `ANDONにある案件を使う：${h.label}` });
+        }
+        notes.push(`${a.customerName}様と同じ案件が すでにあります（${[...new Set(hits.map((h) => (h.kind === "coatex" ? "COATEX" : h.kind === "andon" || (h.kind === "nos" && h.fromAndon) ? "ANDON" : "このシステム")))].join("・")}）。新しく登録すると ANDON・COATEX でダブります。同じ案件なら下の「すでにある案件を使う」を、それでも登録するなら「新規問合せを登録」にチェックを入れて実行してください。${hits.some((h) => h.kind === "coatex") ? "COATEXの案件とつなげたいときは「案件登録」の画面から登録してください。" : ""}`);
+      }
       setResult({ ...r.data.result, actions, notes, mode: r.mode });
       // 画面の操作があるときは、追客の記録などはチェックを外しておく（必要なら人が入れる）
-      setPicked(actions.map(() => !pg.proposals.length));
+      setPicked(actions.map((_, i) => !pg.proposals.length && !dupOff.has(i)));
       setExtras(ex);
-      setPickedX(ex.map((x) => (x.kind === "page" ? x.p.checked !== false : true)));
+      // すでにある案件を使う提案は、いちばん上だけチェックしておく
+      setPickedX(ex.map((x, i) => (x.kind === "page" ? x.p.checked !== false : dupX.includes(i) ? i === dupX[0] : true)));
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));
     } finally {
@@ -139,6 +158,11 @@ export function SoraAssistant() {
           await stockMove(x.itemId, x.type, x.amount, x.reason);
           msgs.push(`${x.label} を ${x.amount} ${x.type === "in" ? "入庫" : "出庫"}しました（スマートストックにも入りました）`);
         } else if (x.kind === "page") msgs.push(x.p.run());
+        else if (x.kind === "useAndon") {
+          const id = await importAndonCase(x.extId);
+          msgs.push(`${x.label.replace(/^ANDONにある案件を使う：/, "")} をANDONから取り込みました（新しくは作っていません）`);
+          href ??= `/cases/${id}`;
+        }
         else href ??= x.href;
       } catch (e) {
         msgs.push(`失敗：${e instanceof Error ? e.message : String(e)}`);
@@ -308,7 +332,7 @@ export function SoraAssistant() {
                   <input type="checkbox" checked={!!pickedX[i]} onChange={(e) => setPickedX((p) => p.map((v, k) => (k === i ? e.target.checked : v)))} className="mt-1 h-5 w-5 accent-[var(--color-ai)]" />
                   <div className="min-w-0">
                     <div className="font-semibold">
-                      <span className="mr-1.5 text-ai">{x.kind === "siteDone" ? "✔" : x.kind === "stockMove" ? "▦" : x.kind === "page" ? x.p.icon : "→"}</span>
+                      <span className="mr-1.5 text-ai">{x.kind === "siteDone" ? "✔" : x.kind === "stockMove" ? "▦" : x.kind === "page" ? x.p.icon : x.kind === "useAndon" ? "⇄" : "→"}</span>
                       {x.kind === "siteDone" ? `日報：${x.label} の工程を完了に` : x.kind === "stockMove" ? `在庫を${x.type === "in" ? "入庫" : "出庫"}：${x.amount}` : x.kind === "page" ? x.p.title : x.label}
                     </div>
                     <div className="text-sm text-muted">{x.kind === "siteDone" ? x.steps.map((y) => y.name).join("・") : x.kind === "stockMove" ? `${x.label}（スマートストックにも入ります）` : x.kind === "page" ? x.p.lines.join(" / ") : ""}</div>
