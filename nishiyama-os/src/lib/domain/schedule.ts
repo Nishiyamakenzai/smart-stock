@@ -168,7 +168,7 @@ export function orderSteps<T extends { name: string }>(list: T[]): T[] {
  * 工程の予定日を決める。done（完了日）がある工程はそのまま。
  * 半日の工程は同じ日にまとめる（例：ケレン＋下地補修）。養生は丸1日・単独。
  */
-export function planSteps(steps: Pick<SiteStep, "no" | "name" | "excluded" | "done">[], q: Q, o: PlanOptions): PlannedStep[] {
+export function planSteps(steps: Pick<SiteStep, "no" | "name" | "excluded" | "done" | "days">[], q: Q, o: PlanOptions): PlannedStep[] {
   const out: PlannedStep[] = [];
   let day = o.notBefore && o.notBefore > o.start ? o.notBefore : o.start;
   let used = 0; // その日に使った日数（0〜1）
@@ -182,7 +182,7 @@ export function planSteps(steps: Pick<SiteStep, "no" | "name" | "excluded" | "do
   const sealingDays: string[] = []; // 並行に使えるシーリングの日
   for (const s of list) {
     const r = ruleOf(s.name);
-    const days = r.days(q, o);
+    const days = s.days ?? r.days(q, o);
     if (s.done) {
       out.push({ no: s.no, name: s.name, date: s.done, endDate: s.done, days, kind: r.kind });
       if (s.done >= day) {
@@ -242,6 +242,40 @@ export function planSteps(steps: Pick<SiteStep, "no" | "name" | "excluded" | "do
   return out;
 }
 
+/** 休みの日か（日曜・指定の休み・臨時の休み） */
+export function isOffDay(d: string, o: Pick<PlanOptions, "offDays" | "holidays">): boolean {
+  return isOff(d, o as PlanOptions);
+}
+
+/** 稼働日で n 日ずらす（休みは数えない。n<0 で前へ） */
+export function shiftWorkDays(date: string, n: number, o: Pick<PlanOptions, "offDays" | "holidays">): string {
+  let d = date;
+  const step = n < 0 ? -1 : 1;
+  for (let left = Math.abs(n), i = 0; left > 0 && i < 400; i++) {
+    d = addDaysIso(d, step);
+    if (!isOffDay(d, o)) left--;
+  }
+  return d;
+}
+
+/** 休みの日なら、次の稼働日へ */
+export function nextWorkDay(date: string, o: Pick<PlanOptions, "offDays" | "holidays">): string {
+  let d = date;
+  for (let i = 0; i < 60 && isOffDay(d, o); i++) d = addDaysIso(d, 1);
+  return d;
+}
+
+/** 開始日から days 日（稼働日で数える。半日は1日に切り上げ）かかるときの終わりの日 */
+export function spanEnd(start: string, days: number, o: Pick<PlanOptions, "offDays" | "holidays">): string {
+  const n = Math.max(1, Math.ceil(days - 1e-9));
+  let d = start;
+  for (let left = n - (isOffDay(start, o) ? 0 : 1), i = 0; left > 0 && i < 400; i++) {
+    d = addDaysIso(d, 1);
+    if (!isOffDay(d, o)) left--;
+  }
+  return d;
+}
+
 /** 稼働日の数（from〜to、両端を含む） */
 export function workDaysBetween(from: string, to: string, o: Pick<PlanOptions, "offDays" | "holidays">): number {
   let n = 0;
@@ -263,7 +297,7 @@ export interface AutoPlan {
 }
 
 /** 契約の工期（endBy）に収まるように組む。はみ出すときは屋根をシーリングと並行させて詰める */
-export function autoPlan(steps: Pick<SiteStep, "no" | "name" | "excluded" | "done">[], q: Q, o: PlanOptions & { endBy?: string }): AutoPlan {
+export function autoPlan(steps: Pick<SiteStep, "no" | "name" | "excluded" | "done" | "days">[], q: Q, o: PlanOptions & { endBy?: string }): AutoPlan {
   const lastEnd = (p: PlannedStep[]) => p.map((x) => x.endDate).sort().at(-1);
   const measure = (p: PlannedStep[]) => {
     const end = lastEnd(p);

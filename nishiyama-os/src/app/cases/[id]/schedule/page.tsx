@@ -11,10 +11,11 @@ import { useAppState } from "@/lib/store/state";
 import { useCaseBundle } from "@/lib/store/selectors";
 import { ensureSiteSheet, patchSiteSheet } from "@/lib/store/actions-orders";
 import { patchContract } from "@/lib/store/actions-sales";
-import { addDaysIso, autoPlan, conflicts, planSteps, quantitiesOf, upgradeSteps, weekday, type AutoPlan, type DayWeather, type PlannedStep } from "@/lib/domain/schedule";
+import { addDaysIso, autoPlan, conflicts, isOffDay, nextWorkDay, quantitiesOf, ruleOf, shiftWorkDays, spanEnd, upgradeSteps, weekday, type AutoPlan, type DayWeather, type PlannedStep } from "@/lib/domain/schedule";
 import { emptyStep } from "@/lib/domain/site-sheet";
 import { coatsOf, normalizeJa } from "@/lib/domain/suborder";
-import { Badge, Button, Callout, Card, Field, Input, Select, Toggle, cx } from "@/components/ui";
+import { Badge, Button, Callout, Card, Field, Input, Modal, NumberInput, Select, Toggle, cx } from "@/components/ui";
+import type { SiteSheet, SiteStep } from "@/lib/domain/types";
 import { jpDate, todayIso } from "@/lib/util/id";
 
 const WD = ["日", "月", "火", "水", "木", "金", "土"];
@@ -29,7 +30,12 @@ export default function SchedulePage() {
   const wx = useWeather();
   const weather = useMemo(() => new Map((wx?.days ?? []).map((d) => [d.date, d])), [wx]);
   const [start, setStart] = useState(sheet?.startDate ?? ct?.startDate ?? addDaysIso(todayIso(), 14));
-  const [sat, setSat] = useState(false);
+  const sat = !!sheet?.offSaturday;
+  const sunday = !!sheet?.workSunday;
+  const setSat = (v: boolean) => sheet && patchSiteSheet(sheet.id, (sh) => void (sh.offSaturday = v));
+  const setSunday = (v: boolean) => sheet && patchSiteSheet(sheet.id, (sh) => void (sh.workSunday = v));
+  const [editNo, setEditNo] = useState<string | "new" | null>(null);
+  const [chain, setChain] = useState(true);
   const [newYear, setNewYear] = useState(true);
   const [plan, setPlan] = useState<AutoPlan | null>(null);
   const preview = plan?.steps ?? null;
@@ -47,7 +53,7 @@ export default function SchedulePage() {
   const [endBy, setEndBy] = useState(ct?.endDate ?? sheet?.endDate ?? "");
   const q = quantitiesOf(b.property.quantities);
   const today = todayIso();
-  const opts = { start, offDays: sat ? [0, 6] : [0], weather, holidays: newYear ? yearEnd(start) : [], sealingDays, wallCoats, roofCoats };
+  const opts = { start, offDays: [...(sunday ? [] : [0]), ...(sat ? [6] : [])], weather, holidays: newYear ? yearEnd(start) : [], sealingDays, wallCoats, roofCoats };
 
   if (!sheet)
     return (
@@ -60,11 +66,62 @@ export default function SchedulePage() {
     );
 
   // 付帯部を「下塗り・中塗り」と「上塗り」に分けた工程で組む（古い現場シートもここで分ける）
-  const allSteps = upgradeSteps(sheet.steps, (no, name, excluded) => ({ ...emptyStep(no, "", name), excluded }));
+  const allSteps = [...upgradeSteps(sheet.steps, (no, name, excluded) => ({ ...emptyStep(no, "", name), excluded })), ...sheet.extraSteps.filter((x) => x.name.trim())];
   const steps = allSteps.filter((x) => !x.excluded);
   const hasPlan = steps.some((x) => x.planned);
   const conf = conflicts(sheet.steps, weather);
   const started = steps.some((x) => x.done);
+
+  const daysOf = (x: Pick<SiteStep, "name" | "days">) => x.days ?? ruleOf(x.name).days(q, opts);
+  /** 現場シートの工程を、いまの段取りに合わせる（付帯部を分ける） */
+  const upgrade = (sh: SiteSheet) => {
+    if (sh.steps.some((x) => /^付帯部塗装/.test(x.name)) && !sh.steps.some((x) => /付帯.*上塗/.test(x.name))) sh.steps = upgradeSteps(sh.steps, (no, name, excluded) => ({ ...emptyStep(no, "", name), excluded }));
+  };
+  /** 工程表の終わりの日を現場シートに入れる */
+  const fixEnd = (sh: SiteSheet) => {
+    const live = [...sh.steps, ...sh.extraSteps].filter((x) => !x.excluded && x.name.trim() && (x.planned || x.done));
+    const ends = live.map((x) => x.done ?? spanEnd(x.planned!, daysOf(x), opts)).sort();
+    const starts = live.filter((x) => daysOf(x) > 0).map((x) => x.done ?? x.planned!).sort();
+    if (ends.length) sh.endDate = ends.at(-1);
+    if (starts.length && !sh.steps.some((x) => x.done)) sh.startDate = starts[0];
+  };
+  const editStep = (no: string, fn: (st: SiteStep, sh: SiteSheet) => void) =>
+    patchSiteSheet(sheet.id, (sh) => {
+      upgrade(sh);
+      const st = [...sh.steps, ...sh.extraSteps].find((x) => x.no === no);
+      if (st) fn(st, sh);
+      fixEnd(sh);
+    });
+  /** 稼働日で n 日ずらす（「後ろもいっしょに」なら、その日以降の未完了の工程もずらす） */
+  const shift = (no: string, n: number) =>
+    editStep(no, (st, sh) => {
+      if (!st.planned) return;
+      const from = st.planned;
+      const list = chain ? [...sh.steps, ...sh.extraSteps].filter((x) => !x.done && !x.excluded && x.planned && x.planned >= from) : [st];
+      for (const x of list) x.planned = shiftWorkDays(x.planned!, n, opts);
+    });
+  /** 表のマスを押したら、その日から始める（休みなら次の稼働日） */
+  const moveTo = (no: string, day: string) =>
+    editStep(no, (st, sh) => {
+      const to = nextWorkDay(day, opts);
+      if (!st.planned || st.done) return void (st.done || (st.planned = to));
+      if (chain) {
+        const from = st.planned;
+        // 稼働日の差の分だけ、後ろの工程もずらす
+        let n = 0;
+        if (to > from) for (let d = from; d < to; d = addDaysIso(d, 1)) n += isOffDay(addDaysIso(d, 1), opts) ? 0 : 1;
+        else for (let d = from; d > to; d = addDaysIso(d, -1)) n -= isOffDay(addDaysIso(d, -1), opts) ? 0 : 1;
+        for (const x of [...sh.steps, ...sh.extraSteps].filter((y) => !y.done && !y.excluded && y.planned && y.planned >= from)) x.planned = x === st ? to : shiftWorkDays(x.planned!, n, opts);
+      } else st.planned = to;
+    });
+  const syncContractEnd = () => {
+    const last = sheet.endDate;
+    if (ct && last && ct.endDate !== last)
+      patchContract(ct.id, (c) => {
+        if (sheet.startDate && !started) c.startDate = sheet.startDate;
+        c.endDate = last;
+      }, "工程表に合わせて工期を変更");
+  };
 
   const make = (fromToday: boolean) => setPlan(autoPlan(allSteps, q, { ...opts, notBefore: fromToday ? today : undefined, endBy: endBy || undefined }));
   const apply = (p: PlannedStep[]) => {
@@ -72,8 +129,8 @@ export default function SchedulePage() {
     const first = p.filter((x) => x.days > 0).map((x) => x.date).sort()[0];
     const last = p.map((x) => x.endDate).sort().at(-1);
     patchSiteSheet(sheet.id, (sh) => {
-      if (sh.steps.length !== allSteps.length) sh.steps = upgradeSteps(sh.steps, (no, name, excluded) => ({ ...emptyStep(no, "", name), excluded }));
-      for (const st of sh.steps) {
+      upgrade(sh);
+      for (const st of [...sh.steps, ...sh.extraSteps]) {
         const x = byNo.get(st.no);
         if (x && !st.done) st.planned = x.date;
       }
@@ -91,16 +148,13 @@ export default function SchedulePage() {
   // 表示する予定（プレビューがあればそれ）
   const shown: { no: string; name: string; date?: string; endDate?: string; done?: string; moved?: string }[] = preview
     ? [...preview].sort((a, z) => a.date.localeCompare(z.date)).map((p) => ({ ...p, done: sheet.steps.find((x) => x.no === p.no)?.done }))
-    : (() => {
-        const base = planSteps(allSteps, q, opts);
-        return steps
-          .map((x) => {
-            const p = base.find((y) => y.no === x.no);
-            const end = x.planned && p ? addSpan(x.planned, p) : x.planned;
-            return { no: x.no, name: x.name, date: x.done ?? x.planned, endDate: x.done ?? end, done: x.done };
-          })
-          .sort((a, z) => (a.date ?? "9").localeCompare(z.date ?? "9"));
-      })();
+    : steps
+        .map((x) => {
+          const d = daysOf(x);
+          const end = x.planned ? spanEnd(x.planned, d, opts) : undefined;
+          return { no: x.no, name: x.name, date: x.done ?? x.planned, endDate: x.done ?? end, done: x.done, days: d };
+        })
+        .sort((a, z) => (a.date ?? "9").localeCompare(z.date ?? "9"));
   const dates = shown.flatMap((x) => [x.date, x.endDate]).filter((x): x is string => !!x).sort();
   const from = dates[0];
   const to = dates.at(-1);
@@ -149,6 +203,9 @@ export default function SchedulePage() {
               <Toggle checked={sat} onChange={setSat} label="土曜も休み" />
             </label>
             <label className="flex h-11 items-center gap-2 text-sm">
+              <Toggle checked={sunday} onChange={setSunday} label="日曜も作業する（基本は休み）" />
+            </label>
+            <label className="flex h-11 items-center gap-2 text-sm">
               <Toggle checked={newYear} onChange={setNewYear} label="年末年始（12/29〜1/3）休み" />
             </label>
             <Button variant="primary" onClick={() => make(false)}>
@@ -158,7 +215,7 @@ export default function SchedulePage() {
           </div>
           <p className="mt-2 text-xs text-muted">
             段取り：足場 → 洗浄 → 下地 → シーリング → 養生（丸1日・他と重ねない）→ 屋根 下塗り・中塗り → 付帯部 下塗り・中塗り → 外壁 下・中・上塗り（1日1工程）→ 屋根 上塗り → 付帯部 上塗り → 防水 → 検査・片付け → 足場解体。契約の工期に収まらないときは、屋根の下塗り・中塗りをシーリングの日に並行させて詰めます。
-            日曜は休み。塗る工程は降水確率50%以上・最高気温5℃以下の日を避け、足場・洗浄は降水確率80%以上の日を避けます。外壁{q.wall || "—"}㎡・屋根{q.roof || "—"}㎡ から日数を見積もっています。工程を減らす・足すときは現場シートで「除外」や追加工程を使ってください。
+            日曜は休み。塗る工程は降水確率50%以上・最高気温5℃以下の日を避け、足場・洗浄は降水確率80%以上の日を避けます。外壁{q.wall || "—"}㎡・屋根{q.roof || "—"}㎡ から日数を見積もっています。できた工程表は、下の表で ◀ ▶（1日ずらす）・マスを押す（その日に動かす）・✎（日数・名前・不要・完了）で直せます。
           </p>
           {preview && (
             <div className="mt-3 rounded-xl border border-accent/40 bg-accent/5 p-3">
@@ -239,7 +296,31 @@ export default function SchedulePage() {
         </div>
       )}
 
-      <Card title={<span>工程表 {preview && <Badge tone="accent">案</Badge>}</span>} action={<Button size="sm" onClick={() => window.print()}>印刷・PDF</Button>}>
+      <Card
+        title={<span>工程表 {preview && <Badge tone="accent">案</Badge>}</span>}
+        action={
+          <div className="no-print flex flex-wrap gap-2">
+            {!preview && (
+              <Button size="sm" onClick={() => setEditNo("new")}>
+                ＋ 工程を追加
+              </Button>
+            )}
+            <Button size="sm" onClick={() => window.print()}>
+              印刷・PDF
+            </Button>
+          </div>
+        }
+      >
+        {!preview && cols.length > 0 && (
+          <div className="no-print mb-2 flex flex-wrap items-center gap-3 text-sm">
+            <Toggle checked={chain} onChange={setChain} label="ずらすときは後ろの工程もいっしょに" />
+            {ct && sheet.endDate && ct.endDate !== sheet.endDate && (
+              <Button size="sm" onClick={syncContractEnd}>
+                契約の完工予定日（{jpDate(ct.endDate)}）を工程表の{jpDate(sheet.endDate)}に合わせる
+              </Button>
+            )}
+          </div>
+        )}
         <div className="print-only mb-2 text-sm">
           {b.customer.name} 様邸　{b.property.address}　工期 {jpDate(from)} 〜 {jpDate(to)}　{s.company.brandName}
         </div>
@@ -267,12 +348,44 @@ export default function SchedulePage() {
                 {shown.map((x) => (
                   <tr key={x.no} className="border-t border-line">
                     <td className="sticky left-0 z-10 bg-surface px-2 py-1">
-                      {x.name}
-                      {x.moved && <span className="ml-1 text-warn">☂</span>}
+                      <div className="flex items-center gap-1">
+                        <span className="min-w-0 flex-1">
+                          {x.name}
+                          {x.moved && <span className="ml-1 text-warn">☂</span>}
+                          {x.done && <span className="ml-1 text-ok">✓</span>}
+                        </span>
+                        {!preview && !x.done && (
+                          <span className="no-print flex shrink-0 gap-0.5">
+                            {x.date && (
+                              <>
+                                <button type="button" className="h-6 w-6 rounded border border-line hover:bg-black/5" aria-label={`${x.name}を1日前へ`} onClick={() => shift(x.no, -1)}>
+                                  ◀
+                                </button>
+                                <button type="button" className="h-6 w-6 rounded border border-line hover:bg-black/5" aria-label={`${x.name}を1日後ろへ`} onClick={() => shift(x.no, 1)}>
+                                  ▶
+                                </button>
+                              </>
+                            )}
+                            <button type="button" className="h-6 w-6 rounded border border-line hover:bg-black/5" aria-label={`${x.name}を直す`} onClick={() => setEditNo(x.no)}>
+                              ✎
+                            </button>
+                          </span>
+                        )}
+                      </div>
                     </td>
                     {cols.map((d) => {
-                      const on = x.date && x.endDate && d >= x.date && d <= x.endDate;
-                      return <td key={d} className={cx("h-6 border-l border-line", weekday(d) === 0 && "bg-danger/5")}>{on && <div className={cx("mx-0.5 h-3.5 rounded", x.done ? "bg-ok" : preview ? "bg-accent" : "bg-info")} />}</td>;
+                      const off = isOffDay(d, opts);
+                      const on = x.date && x.endDate && d >= x.date && d <= x.endDate && (!off || x.date === d);
+                      return (
+                        <td
+                          key={d}
+                          className={cx("h-6 border-l border-line", off && "bg-danger/5", !preview && !x.done && "cursor-pointer hover:bg-accent/10")}
+                          title={!preview && !x.done ? `${x.name}を ${d.slice(5).replace("-", "/")} からにする` : undefined}
+                          onClick={!preview && !x.done ? () => moveTo(x.no, d) : undefined}
+                        >
+                          {on && <div className={cx("mx-0.5 h-3.5 rounded", x.done ? "bg-ok" : preview ? "bg-accent" : "bg-info")} />}
+                        </td>
+                      );
                     })}
                   </tr>
                 ))}
@@ -280,16 +393,46 @@ export default function SchedulePage() {
             </table>
           </div>
         )}
-        <p className="mt-2 text-xs text-muted">緑＝完了、{preview ? "橙＝案" : "色付き＝予定"}。天気により前後します。</p>
+        <p className="mt-2 text-xs text-muted">緑＝完了、{preview ? "橙＝案" : "色付き＝予定"}。赤い列は休み（{sunday ? "" : "日曜"}{sat ? "・土曜" : ""}・年末年始）で、工程は休みを飛ばして数えます。天気により前後します。</p>
       </Card>
+      {editNo && (
+        <StepModal
+          step={editNo === "new" ? null : allSteps.find((x) => x.no === editNo) ?? null}
+          defDays={(st) => ruleOf(st).days(q, opts)}
+          onClose={() => setEditNo(null)}
+          onSave={(v) => {
+            if (editNo === "new") {
+              patchSiteSheet(sheet.id, (sh) => {
+                let slot = sh.extraSteps.find((x) => !x.name.trim());
+                if (!slot) {
+                  slot = emptyStep(`追${sh.extraSteps.length + 1}`, "", "");
+                  sh.extraSteps.push(slot);
+                }
+                Object.assign(slot, { name: v.name, planned: v.planned ? nextWorkDay(v.planned, opts) : undefined, days: v.days, excluded: false });
+                fixEnd(sh);
+              });
+            } else
+              editStep(editNo, (st) => {
+                st.name = v.name;
+                st.planned = v.planned ? (v.planned === st.planned ? v.planned : nextWorkDay(v.planned, opts)) : undefined;
+                st.days = v.days;
+                st.done = v.done || undefined;
+                st.excluded = v.excluded;
+              });
+            setEditNo(null);
+          }}
+          onRemove={
+            editNo !== "new" && sheet.extraSteps.some((x) => x.no === editNo)
+              ? () => {
+                  editStep(editNo, (st) => Object.assign(st, { name: "", planned: undefined, days: undefined, done: undefined }));
+                  setEditNo(null);
+                }
+              : undefined
+          }
+        />
+      )}
     </div>
   );
-}
-
-/** 予定日から、その工程の日数ぶんの終わりの日（休みをまたぐ） */
-function addSpan(date: string, p: PlannedStep) {
-  const len = Math.max(0, Math.round((Date.parse(p.endDate) - Date.parse(p.date)) / 86400000));
-  return addDaysIso(date, len);
 }
 
 /** 年末年始の休み（着工年とその翌年） */
@@ -299,4 +442,57 @@ function yearEnd(start: string): string[] {
   for (const yy of [y - 1, y]) for (const d of ["12-29", "12-30", "12-31"]) out.push(`${yy}-${d}`);
   for (const yy of [y, y + 1]) for (const d of ["01-01", "01-02", "01-03"]) out.push(`${yy}-${d}`);
   return out;
+}
+
+/** 工程を直す・足す（名前・始める日・日数・完了・不要） */
+function StepModal({ step, defDays, onClose, onSave, onRemove }: { step: SiteStep | null; defDays: (name: string) => number; onClose: () => void; onSave: (v: { name: string; planned?: string; days?: number; done?: string; excluded: boolean }) => void; onRemove?: () => void }) {
+  const [name, setName] = useState(step?.name ?? "");
+  const [planned, setPlanned] = useState(step?.planned ?? "");
+  const [days, setDays] = useState<number | null>(step?.days ?? null);
+  const [done, setDone] = useState(step?.done ?? "");
+  const [excluded, setExcluded] = useState(!!step?.excluded);
+  const std = defDays(name || "工程");
+  const sunday = planned && weekday(planned) === 0;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={step ? `工程を直す：${step.name}` : "工程を追加"}
+      footer={
+        <>
+          {onRemove && (
+            <Button variant="ghost" className="mr-auto text-danger" onClick={() => confirm("この工程を消しますか？") && onRemove()}>
+              消す
+            </Button>
+          )}
+          <Button variant="ghost" onClick={onClose}>
+            やめる
+          </Button>
+          <Button variant="primary" disabled={!name.trim()} onClick={() => onSave({ name: name.trim(), planned: planned || undefined, days: days ?? undefined, done: done || undefined, excluded })}>
+            保存
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="工程の名前" className="sm:col-span-2">
+          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="例：ベランダ防水" autoFocus={!step} />
+        </Field>
+        <Field label="始める日">
+          <Input type="date" value={planned} onChange={(e) => setPlanned(e.target.value)} />
+        </Field>
+        <Field label={`日数（空なら標準の${std}日。0.5＝半日）`}>
+          <NumberInput value={days} step={0.5} min={0} placeholder={String(std)} onChange={setDays} />
+        </Field>
+        <Field label="終わった日（完了）">
+          <Input type="date" value={done} onChange={(e) => setDone(e.target.value)} />
+        </Field>
+        <label className="flex items-center gap-2 self-end pb-3 text-sm">
+          <input type="checkbox" checked={excluded} onChange={(e) => setExcluded(e.target.checked)} className="h-5 w-5" />
+          この現場では不要（工程表に出さない）
+        </label>
+      </div>
+      {sunday && <p className="mt-2 text-sm text-warn">日曜日は基本お休みです。保存すると次の稼働日（月曜）にします。日曜も作業するときは上の「日曜も作業する」をオンにしてください。</p>}
+    </Modal>
+  );
 }

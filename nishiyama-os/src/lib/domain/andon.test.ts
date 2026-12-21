@@ -129,3 +129,27 @@ describe("だれが・いつ", () => {
     expect(p.note).toBe("12/5 14:05 ゆうゆう：架空様の現地調査報告書を作成");
   });
 });
+
+describe("書類の「不要」・単独の領収書", () => {
+  const base = newTrack("cs", DEFAULT_ANDON_CONFIG, T);
+  it("発注書・請求書を不要にすると、その工程が「不要」になる", () => {
+    const c = { ...cs, docSkip: { order: { reason: "自社施工のため", by: "u", at: "2026-12-10T09:00:00.000Z" }, invoice: { reason: "現金でいただいた", by: "u", at: "2026-12-10T09:00:00.000Z" } } };
+    const t = applyAuto(base, ctx({ cases: [c] }), TODAY);
+    expect(st(t, "発注書作成")).toMatchObject({ status: "不要", skipReason: "自社施工のため" });
+    expect(st(t, "着手金請求書").status).toBe("不要");
+    expect(st(t, "完工金請求書").status).toBe("不要");
+    expect(st(t, "領収書").status).toBe("未完了");
+  });
+  it("実際に作った発注書があれば「不要」より「完了」", () => {
+    const c = { ...cs, docSkip: { order: { reason: "不要", by: "u", at: "2026-12-10T09:00:00.000Z" } } };
+    const so = { id: "so1", caseId: "cs", number: "1", status: "発注済" as const, subcontractorName: "架空塗装", trades: [], issueDate: "2026-12-11", workName: "", siteAddress: "", paymentTerms: "", lines: [], notes: [], createdBy: "u", createdAt: "2026-12-11T09:00:00.000Z", updatedAt: "2026-12-11T09:00:00.000Z", imported: { blobKey: "b", fileName: "a.pdf", mimeType: "application/pdf" } };
+    const t = applyAuto(base, ctx({ cases: [c], subOrders: [so] }), TODAY);
+    expect(st(t, "発注書作成").status).toBe("完了");
+    expect(st(t, "協力業者手配").status).toBe("完了");
+  });
+  it("請求書なしで作った領収書でも、全額入金なら「領収書」が完了", () => {
+    const c2: Contract = { ...ct, payments: [{ id: "p1", label: "一括", rate: 1, amount: 1_650_000, paidAt: "2026-12-12" }], receipts: [{ id: "r1", number: "R1", issueDate: "2026-12-12", paidAt: "2026-12-12", amount: 1_650_000, proviso: "工事代金として", method: "現金", createdBy: "u", createdAt: T }] };
+    const t = applyAuto(base, ctx({ contracts: [c2] }), TODAY);
+    expect(st(t, "領収書").status).toBe("完了");
+  });
+});

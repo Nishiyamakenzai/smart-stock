@@ -77,3 +77,17 @@ describe("工程表", () => {
     expect(ok.spare).toBeGreaterThan(0);
   });
 });
+
+import { nextWorkDay, shiftWorkDays, spanEnd } from "./schedule";
+describe("日曜は休み（手で直すとき）", () => {
+  const o = { offDays: [0] };
+  it("2日かかる土曜開始の工程は月曜に終わる", () => {
+    expect(spanEnd("2026-12-19", 2, o)).toBe("2026-12-21");
+    expect(spanEnd("2026-12-19", 0.5, o)).toBe("2026-12-19");
+  });
+  it("1日後ろへずらすと日曜を飛ばす", () => {
+    expect(shiftWorkDays("2026-12-19", 1, o)).toBe("2026-12-21");
+    expect(shiftWorkDays("2026-12-21", -1, o)).toBe("2026-12-19");
+    expect(nextWorkDay("2026-12-20", o)).toBe("2026-12-21");
+  });
+});

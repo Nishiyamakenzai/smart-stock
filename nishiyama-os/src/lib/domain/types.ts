@@ -194,6 +194,8 @@ export interface Case {
   source?: InquirySource;
   /** 下請け案件（元請けから請けた工事）。目標粗利率が変わる */
   /** 登録のときに「COATEXにすでにある案件を使う」を選んだ：経営管理のこの案件（ID）を、契約したときに使う */
+  /** 発注書・請求書・領収書を「不要」にした（この案件では作らない） */
+  docSkip?: Partial<Record<DocKind, DocSkip>>;
   mqProjectId?: string;
   subcontract?: boolean;
   /** アフターフォロー（点検・口コミ依頼）の記録 */
@@ -270,6 +272,8 @@ export interface Contract {
   additions?: AdditionalWork[];
   /** 発行した請求書（領収書もここに付く） */
   invoices?: Invoice[];
+  /** 請求書とは別に作った・取り込んだ領収書 */
+  receipts?: Receipt[];
   createdBy: ID;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
@@ -301,6 +305,39 @@ export interface InvoiceLine {
   amount: number;
 }
 
+/** 外部から取り込んだ書類のファイル（PDF・画像） */
+export interface ImportedFile {
+  blobKey: string;
+  fileName: string;
+  mimeType: string;
+}
+
+/** 書類を「不要」にした記録（発注書・請求書・領収書） */
+export type DocKind = "order" | "invoice" | "receipt";
+export interface DocSkip {
+  reason: string;
+  by: ID;
+  at: ISODateTime;
+}
+
+/** 請求書とは別に作る領収書（現金で受け取った・請求書なしで入金があった・外部で作った領収書を取り込んだ など） */
+export interface Receipt {
+  id: ID;
+  number: string;
+  issueDate: ISODate;
+  paidAt: ISODate;
+  /** 税込 */
+  amount: number;
+  proviso: string;
+  /** お支払方法（銀行振込・現金 など） */
+  method?: string;
+  /** この入金で受け取った支払条件 */
+  paymentId?: ID;
+  imported?: ImportedFile;
+  createdBy: ID;
+  createdAt: ISODateTime;
+}
+
 export interface Invoice {
   id: ID;
   /** 請求書No.（例 2612-261218-01） */
@@ -319,6 +356,8 @@ export interface Invoice {
   createdAt: ISODateTime;
   /** 領収書（入金後に発行） */
   receipt?: { number: string; issueDate: ISODate; paidAt: ISODate; amount: number; proviso: string };
+  /** 外部で作った請求書を取り込んだもの */
+  imported?: ImportedFile;
 }
 
 export interface Goals {
@@ -851,6 +890,8 @@ export interface SubOrder {
   approvedBy?: ID;
   approvedAt?: ISODateTime;
   orderedAt?: ISODateTime;
+  /** 外部で作った発注書を取り込んだもの */
+  imported?: ImportedFile;
 }
 
 // ───────── 現場管理マスターシート ─────────
@@ -861,6 +902,8 @@ export interface SiteStep {
   name: string;
   excluded: boolean;
   planned?: ISODate;
+  /** 工程表で手で決めた日数（0.5＝半日。無ければ段取りの標準日数） */
+  days?: number;
   done?: ISODate;
   photo: [boolean, boolean, boolean];
   ok: boolean;
@@ -904,6 +947,9 @@ export interface SiteSheet {
   accessoryColor: string;
   steps: SiteStep[];
   extraSteps: SiteStep[];
+  /** 工程表：日曜も作業する（基本は休み）・土曜も休み */
+  workSunday?: boolean;
+  offSaturday?: boolean;
   flags: Record<SiteFlag, boolean>;
   notes: string;
   changes: { date: string; content: string; by: string; customerOk: boolean }[];

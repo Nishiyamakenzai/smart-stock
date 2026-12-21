@@ -12,9 +12,11 @@ import { approveSubOrder, createSubOrders, deleteSubOrder, ensureSiteSheet, patc
 import { SPECIAL_WORK, buildDrafts, classifyLine, initialAssignment, normalizeJa, subLineAmount, subOrderTotals, type Assignment } from "@/lib/domain/suborder";
 import { lineAmount, yen } from "@/lib/domain/estimate-calc";
 import { TRADES, type SubOrder, type Trade } from "@/lib/domain/types";
-import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, NumberInput, Select, Textarea, cx } from "@/components/ui";
+import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, Modal, NumberInput, Select, Textarea, cx } from "@/components/ui";
 import { VendorSeed } from "@/components/orders/VendorSeed";
 import { SubOrderDocument } from "@/components/orders/SubOrderDocument";
+import { DocSkipBar, FilePick, ImportedFileView } from "@/components/docs/DocImport";
+import { importSubOrderFile } from "@/lib/store/actions-docs";
 import { jpDate, todayIso, uid } from "@/lib/util/id";
 import { useSoraHandler, lineEditProposals } from "@/lib/sora/page-handlers";
 import { areasFrom, parseLineEdit } from "@/lib/domain/line-voice";
@@ -28,6 +30,8 @@ export default function OrdersPage() {
   const { can } = useMe();
   const [printIds, setPrintIds] = useState<string[] | null>(null);
   const [editId, setEditId] = useState<string | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [fileOf, setFileOf] = useState<string | null>(null);
 
   const contract = s.contracts.filter((c) => c.caseId === id && c.status !== "取消").sort((a, z) => z.createdAt.localeCompare(a.createdAt))[0];
   const ests = s.estimates.filter((e) => e.caseId === id && e.status !== "失効").sort((a, z) => z.createdAt.localeCompare(a.createdAt));
@@ -78,8 +82,11 @@ export default function OrdersPage() {
 
   if (!can("order.view")) return <Empty title="発注書を見る権限がありません">施工管理・店長・管理者が使えます。</Empty>;
 
+  const fileOrder = fileOf ? orders.find((o) => o.id === fileOf) : undefined;
+  if (fileOrder?.imported) return <ImportedFileView file={fileOrder.imported} title={`発注書 ${fileOrder.subcontractorName} No.${fileOrder.number}`} onBack={() => setFileOf(null)} />;
+
   if (printIds) {
-    const list = orders.filter((o) => printIds.includes(o.id));
+    const list = orders.filter((o) => printIds.includes(o.id) && !o.imported);
     return (
       <div>
         <div className="no-print mb-4 flex flex-wrap items-center gap-2">
@@ -122,25 +129,37 @@ export default function OrdersPage() {
       <Card
         title={`発注書（${orders.length}）`}
         action={
-          orders.length > 0 && (
-            <div className="flex gap-2">
-              <Button size="sm" onClick={() => setPrintIds(orders.filter((o) => o.status !== "取消").map((o) => o.id))}>
+          <div className="flex flex-wrap gap-2">
+            <Button size="sm" onClick={() => setImporting(true)}>
+              📄 外部の発注書を取り込む
+            </Button>
+            <DocSkipBar caseId={id} kind="order" />
+          {orders.length > 0 && (
+            <>
+              <Button size="sm" onClick={() => setPrintIds(orders.filter((o) => o.status !== "取消" && !o.imported).map((o) => o.id))}>
                 まとめて印刷
               </Button>
               <LinkButton size="sm" href={`/cases/${id}/site`}>
                 現場管理シートへ
               </LinkButton>
-            </div>
-          )
+            </>
+          )}
+          </div>
         }
       >
+        {b.case.docSkip?.order && (
+          <div className="mb-3">
+            <DocSkipBar caseId={id} kind="order" />
+          </div>
+        )}
         {!orders.length && <p className="text-sm text-muted">まだ発注書はありません。上の「発注書（案）をつくる」で業者ごとに自動でつくれます。</p>}
         <div className="space-y-3">
           {orders.map((o) => (
-            <OrderCard key={o.id} o={o} editing={editId === o.id} onEdit={() => setEditId(editId === o.id ? null : o.id)} onPrint={() => setPrintIds([o.id])} taxRate={s.settings.taxRate} canApprove={can("order.approve")} />
+            <OrderCard key={o.id} o={o} editing={editId === o.id} onEdit={() => setEditId(editId === o.id ? null : o.id)} onPrint={() => (o.imported ? setFileOf(o.id) : setPrintIds([o.id]))} taxRate={s.settings.taxRate} canApprove={can("order.approve")} />
           ))}
         </div>
       </Card>
+      {importing && <ImportOrderModal caseId={id} onClose={() => setImporting(false)} />}
       <p className="text-center text-xs text-muted">
         このシステムから業者へ自動で送ることはしません。承認後に印刷・PDFで業者へ渡し、「発注した」を押してください。お客様：{b.customer.name} 様
       </p>
@@ -514,6 +533,7 @@ function OrderCard({ o, editing, onEdit, onPrint, taxRate, canApprove }: { o: Su
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-semibold">{o.subcontractorName}</span>
         <Badge tone={TONE[o.status]}>{o.status}</Badge>
+        {o.imported && <Badge tone="info">取り込み</Badge>}
         <span className="text-xs text-muted">
           No.{o.number} ・ {jpDate(o.issueDate)}
         </span>
@@ -524,8 +544,13 @@ function OrderCard({ o, editing, onEdit, onPrint, taxRate, canApprove }: { o: Su
       {o.lines.some((l) => l.needsCheck) && <p className="text-xs text-warn">単価表にない行があります（要確認）</p>}
       <div className="mt-2 flex flex-wrap gap-2">
         <Button size="sm" variant="primary" onClick={onPrint}>
-          表示・印刷・PDF
+          {o.imported ? "取り込んだ発注書を見る" : "表示・印刷・PDF"}
         </Button>
+        {o.imported && o.status !== "取消" && (
+          <Button size="sm" variant="ghost" className="text-danger" onClick={() => confirm("取り込んだこの発注書を取り消しますか？") && patchSubOrder(o.id, (x) => void (x.status = "取消"), "取り込んだ発注書を取消")}>
+            取消
+          </Button>
+        )}
         {!locked && <Button size="sm" onClick={onEdit}>{editing ? "編集を閉じる" : "内容を直す"}</Button>}
         {o.status === "案" && <Button size="sm" onClick={() => patchSubOrder(o.id, (x) => void (x.status = "承認待ち"), "外注発注の承認を依頼")}>承認を依頼</Button>}
         {(o.status === "案" || o.status === "承認待ち") && canApprove && (
@@ -654,5 +679,90 @@ function LumpToggle({ lump, onClick }: { lump: boolean; onClick: () => void }) {
     <button type="button" onClick={onClick} className="mt-0.5 text-[11px] font-semibold text-accent underline">
       {lump ? "↩ 数量×単価に戻す" : "一式いくらにする"}
     </button>
+  );
+}
+
+/** 外部で作った発注書（業者の書式・手書きなど）を取り込む */
+function ImportOrderModal({ caseId, onClose }: { caseId: string; onClose: () => void }) {
+  const s = useAppState()!;
+  const subs = s.subcontractors.filter((v) => v.active).sort((a, z) => a.sortOrder - z.sortOrder);
+  const [file, setFile] = useState<File | null>(null);
+  const [subId, setSubId] = useState("");
+  const [vendor, setVendor] = useState("");
+  const [number, setNumber] = useState("");
+  const [issueDate, setIssueDate] = useState(todayIso());
+  const [amount, setAmount] = useState<number | null>(null);
+  const [scaffold, setScaffold] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const save = async () => {
+    if (!file) return setErr("ファイルを選んでください");
+    setBusy(true);
+    try {
+      const sid = await importSubOrderFile(caseId, file, { vendor: vendor || subs.find((x) => x.id === subId)?.name || "", subcontractorId: subId || undefined, number, issueDate, amount });
+      if (scaffold) patchSubOrder(sid, (x) => void (x.trades = ["足場"]));
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="外部の発注書を取り込む"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            やめる
+          </Button>
+          <Button variant="primary" disabled={busy || !file} onClick={save}>
+            {busy ? "取り込み中…" : "取り込む"}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <FilePick file={file} onFile={setFile} />
+        </div>
+        <Field label="発注先（協力業者）">
+          <Select
+            value={subId}
+            onChange={(e) => {
+              setSubId(e.target.value);
+              setVendor(subs.find((x) => x.id === e.target.value)?.name ?? "");
+            }}
+          >
+            <option value="">（一覧にない・手で入れる）</option>
+            {subs.map((v) => (
+              <option key={v.id} value={v.id}>
+                {v.name}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="発注先の名前">
+          <Input value={vendor} onChange={(e) => setVendor(e.target.value)} placeholder="例：○○塗装" />
+        </Field>
+        <Field label="発注No.（空なら自動）">
+          <Input value={number} onChange={(e) => setNumber(e.target.value)} />
+        </Field>
+        <Field label="発注日">
+          <Input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} />
+        </Field>
+        <Field label="発注金額（税抜・任意。原価の目安になります）">
+          <NumberInput value={amount} onChange={setAmount} min={0} />
+        </Field>
+        <label className="flex items-center gap-2 self-end pb-3 text-sm">
+          <input type="checkbox" checked={scaffold} onChange={(e) => setScaffold(e.target.checked)} className="h-5 w-5" />
+          足場の発注書
+        </label>
+      </div>
+      <p className="mt-2 text-xs text-muted">取り込んだ発注書は「発注済」になり、ANDONの「発注書作成」「{scaffold ? "足場手配" : "協力業者手配"}」も完了になります。ファイルは社内だけで見られる場所に保存します。</p>
+      {err && <p className="mt-2 text-sm text-danger">{err}</p>}
+    </Modal>
   );
 }

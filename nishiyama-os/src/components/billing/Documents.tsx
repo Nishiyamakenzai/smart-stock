@@ -166,8 +166,8 @@ export function InvoiceDocument({ inv, contract: c, company: co, who, workName, 
  * 領収書。electronic=true は LINE・メールで送る電子領収書（紙を渡さないので収入印紙は不要）。
  * 紙で渡すときは electronic=false（5万円以上なら印紙の欄を出す）。
  */
-export function ReceiptDocument({ inv, company: co, who, taxRate, electronic }: { inv: Invoice; company: CompanyProfile; who: Who; taxRate: number; electronic: boolean }) {
-  const r = inv.receipt!;
+export function ReceiptDocument({ inv, receipt, company: co, who, taxRate, electronic }: { inv?: Invoice; receipt?: { number: string; issueDate: string; paidAt: string; amount: number; proviso: string; method?: string }; company: CompanyProfile; who: Who; taxRate: number; electronic: boolean }) {
+  const r: { number: string; issueDate: string; paidAt: string; amount: number; proviso: string; method?: string } = receipt ?? inv!.receipt!;
   const tax = taxIncluded(r.amount, taxRate);
   const net = r.amount - tax;
   const stamp = !electronic && net >= 50_000;
@@ -193,8 +193,8 @@ export function ReceiptDocument({ inv, company: co, who, taxRate, electronic }: 
             <Row label="内訳　税抜金額" amount={net} />
             <Row label={`消費税（${Math.round(taxRate * 100)}%）`} amount={tax} />
             <Row label="ご入金日" amount={jpDate(r.paidAt)} />
-            <Row label="お支払方法" amount="銀行振込" />
-            <Row label="請求書No." amount={inv.number} />
+            <Row label="お支払方法" amount={r.method || "銀行振込"} />
+            {inv && <Row label="請求書No." amount={inv.number} />}
           </tbody>
         </table>
         {stamp ? (

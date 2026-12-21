@@ -407,6 +407,10 @@ class SyncEngine {
     const files = [
       ...s.media.map((m) => ({ keys: [m.blobKey, m.annotatedBlobKey], mimeType: m.mimeType })),
       ...s.reports.filter((r) => r.importedFile).map((r) => ({ keys: [r.importedFile!.blobKey], mimeType: r.importedFile!.mimeType })),
+      // 取り込んだ発注書・請求書・領収書
+      ...[...s.subOrders.map((o) => o.imported), ...s.contracts.flatMap((c) => [...(c.invoices ?? []).map((i) => i.imported), ...(c.receipts ?? []).map((r) => r.imported)])]
+        .filter((f): f is NonNullable<typeof f> => !!f)
+        .map((f) => ({ keys: [f.blobKey], mimeType: f.mimeType })),
     ];
     for (const m of files) {
       for (const key of m.keys) {

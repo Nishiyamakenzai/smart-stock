@@ -14,11 +14,14 @@ import { grandTotal, invoiceFigures, invoicePaidAt, standardPayments } from "@/l
 import { paidTotal } from "@/lib/domain/sales";
 import type { Contract, Invoice, InvoiceLine } from "@/lib/domain/types";
 import { InvoiceDocument, ReceiptDocument } from "@/components/billing/Documents";
-import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, Modal, NumberInput, Textarea, cx } from "@/components/ui";
+import { DocSkipBar, FilePick, ImportedFileView } from "@/components/docs/DocImport";
+import { createReceipt, deleteReceipt, importInvoiceFile, importReceiptFile } from "@/lib/store/actions-docs";
+import type { Receipt } from "@/lib/domain/types";
+import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, Modal, NumberInput, Select, Textarea, cx } from "@/components/ui";
 import { jpDate, todayIso } from "@/lib/util/id";
 
 const yen = (n: number) => Math.round(n).toLocaleString("ja-JP");
-type View = { type: "invoice" | "receipt"; id: string } | null;
+type View = { type: "invoice" | "receipt" | "invfile" | "rc" | "rcfile"; id: string } | null;
 
 export default function BillingPage() {
   const { id } = useParams<{ id: string }>();
@@ -30,6 +33,7 @@ export default function BillingPage() {
   const [electronic, setElectronic] = useState(true);
   const [editing, setEditing] = useState<string | null>(null);
   const [err, setErr] = useState("");
+  const [modal, setModal] = useState<null | "importInvoice" | "receipt" | "importReceipt">(null);
 
   if (!ct)
     return (
@@ -37,6 +41,10 @@ export default function BillingPage() {
         契約を作ると、ここで着手金・完工金の請求書と領収書を作れます。
         <div className="mt-3">
           <LinkButton href={`/cases/${id}/contract`}>契約をつくる</LinkButton>
+        </div>
+        <div className="mt-3 flex flex-wrap justify-center gap-2">
+          <DocSkipBar caseId={id} kind="invoice" />
+          <DocSkipBar caseId={id} kind="receipt" />
         </div>
       </Empty>
     );
@@ -60,6 +68,40 @@ export default function BillingPage() {
     }
   };
 
+  if (view?.type === "invfile") {
+    const inv = invoices.find((i) => i.id === view.id);
+    if (inv?.imported) return <ImportedFileView file={inv.imported} title={`${inv.kind}の請求書 No.${inv.number}`} onBack={() => setView(null)} />;
+  }
+  if (view?.type === "rc" || view?.type === "rcfile") {
+    const r = (ct.receipts ?? []).find((x) => x.id === view.id);
+    if (r?.imported) return <ImportedFileView file={r.imported} title={`領収書 No.${r.number}`} onBack={() => setView(null)} />;
+    if (r)
+      return (
+        <div>
+          <div className="no-print mb-4 flex flex-wrap items-center gap-2">
+            <Button onClick={() => setView(null)}>← 戻る</Button>
+            <Button variant="primary" onClick={() => window.print()}>
+              印刷・PDF保存
+            </Button>
+            <div className="flex overflow-hidden rounded-xl border border-line text-sm">
+              <button className={cx("h-10 px-3", electronic ? "bg-brand text-white" : "bg-surface")} onClick={() => setElectronic(true)}>
+                電子領収書（LINE・メール）
+              </button>
+              <button className={cx("h-10 px-3", !electronic ? "bg-brand text-white" : "bg-surface")} onClick={() => setElectronic(false)}>
+                紙で渡す
+              </button>
+            </div>
+            <CopyText text={`${b.customer.name}様\nこのたびはお支払いいただき、誠にありがとうございました。${s.company.brandName}${me?.name ? `の${me.name}` : ""}です。\n${r.proviso.replace(/として$/, "")}（${yen(r.amount)}円）の領収書をお送りいたします。\n今後ともどうぞよろしくお願いいたします。`} />
+          </div>
+          {!electronic && r.amount >= 55_000 && (
+            <div className="no-print mb-3">
+              <Callout tone="warn">紙でお渡しする領収書は、税抜5万円以上だと収入印紙が必要です（印紙の欄を出しています）。LINE・メールでPDFを送るだけなら印紙は不要です。</Callout>
+            </div>
+          )}
+          <ReceiptDocument receipt={r} company={s.company} who={who} taxRate={s.settings.taxRate} electronic={electronic} />
+        </div>
+      );
+  }
   if (view) {
     const inv = invoices.find((i) => i.id === view.id);
     if (inv)
@@ -124,13 +166,58 @@ export default function BillingPage() {
             <Button variant="ghost" onClick={() => run(() => createInvoice(ct.id, "その他"))}>
               ＋ その他の請求書
             </Button>
+            <Button variant="ghost" onClick={() => setModal("importInvoice")}>
+              📄 外部の請求書を取り込む
+            </Button>
+            {!b.case.docSkip?.invoice && <DocSkipBar caseId={id} kind="invoice" />}
           </div>
+          {b.case.docSkip?.invoice && (
+            <div className="mb-3">
+              <DocSkipBar caseId={id} kind="invoice" />
+            </div>
+          )}
           {!invoices.length && <p className="text-sm text-muted">まだ請求書はありません。上のボタンで下書きを作り、内容を確認してから印刷・PDFにしてください。</p>}
           <ul className="space-y-3">
             {invoices.map((inv) => (
-              <InvoiceRow key={inv.id} inv={inv} ct={ct} closed={closed} onView={(type) => setView({ type, id: inv.id })} onEdit={() => setEditing(inv.id)} run={run} />
+              <InvoiceRow key={inv.id} inv={inv} ct={ct} closed={closed} onView={(type) => setView({ type: type === "invoice" && inv.imported ? "invfile" : type, id: inv.id })} onEdit={() => setEditing(inv.id)} run={run} />
             ))}
           </ul>
+        </Card>
+        <Card title="領収書">
+          <div className="mb-3 flex flex-wrap gap-2">
+            <Button variant="primary" onClick={() => setModal("receipt")}>
+              ＋ 領収書をつくる
+            </Button>
+            <Button variant="ghost" onClick={() => setModal("importReceipt")}>
+              📄 外部の領収書を取り込む
+            </Button>
+            {!b.case.docSkip?.receipt && <DocSkipBar caseId={id} kind="receipt" />}
+          </div>
+          {b.case.docSkip?.receipt && (
+            <div className="mb-3">
+              <DocSkipBar caseId={id} kind="receipt" />
+            </div>
+          )}
+          <p className="mb-2 text-xs text-muted">請求書から出す領収書は、上の請求書で「入金を記録」→「領収書を発行」。現金でいただいた・請求書なしで入金があったときは「領収書をつくる」で金額と但し書きを入れて作れます。</p>
+          <ul className="space-y-2">
+            {invoices
+              .filter((i) => i.receipt)
+              .map((i) => (
+                <li key={i.id} className="flex flex-wrap items-center gap-2 rounded-xl border border-line p-2 text-sm">
+                  <Badge tone="ok">請求書から</Badge>
+                  <span className="text-xs text-muted">No.{i.receipt!.number}</span>
+                  <span>{i.receipt!.proviso}</span>
+                  <span className="num ml-auto font-semibold">¥{yen(i.receipt!.amount)}</span>
+                  <Button size="sm" onClick={() => setView({ type: "receipt", id: i.id })}>
+                    表示・PDF
+                  </Button>
+                </li>
+              ))}
+            {(ct.receipts ?? []).map((r) => (
+              <ReceiptRow key={r.id} r={r} ct={ct} onView={() => setView({ type: r.imported ? "rcfile" : "rc", id: r.id })} run={run} />
+            ))}
+          </ul>
+          {!invoices.some((i) => i.receipt) && !(ct.receipts ?? []).length && <p className="text-sm text-muted">まだ領収書はありません。</p>}
         </Card>
         <Additions ct={ct} taxRate={s.settings.taxRate} run={run} />
       </div>
@@ -173,6 +260,8 @@ export default function BillingPage() {
         </Card>
       </div>
       {editing && <EditInvoice ct={ct} inv={invoices.find((i) => i.id === editing)!} onClose={() => setEditing(null)} />}
+      {modal === "importInvoice" && <ImportInvoiceModal ct={ct} onClose={() => setModal(null)} />}
+      {(modal === "receipt" || modal === "importReceipt") && <ReceiptModal ct={ct} importing={modal === "importReceipt"} onClose={() => setModal(null)} />}
     </div>
   );
 }
@@ -187,6 +276,7 @@ function InvoiceRow({ inv, ct, closed, onView, onEdit, run }: { inv: Invoice; ct
       <div className="flex flex-wrap items-center gap-2">
         <Badge tone={inv.kind === "着手金" ? "info" : inv.kind === "完工金" ? "brand" : "neutral"}>{inv.kind}</Badge>
         <span className="text-xs text-muted">No.{inv.number}</span>
+        {inv.imported && <Badge tone="info">取り込み</Badge>}
         {paid ? <Badge tone="ok">入金済 {jpDate(paid)}</Badge> : late ? <Badge tone="danger">期日超過</Badge> : <Badge tone="warn">入金待ち</Badge>}
         {inv.receipt && <Badge tone="ok">領収書発行済</Badge>}
         <span className="num ml-auto text-lg font-bold">¥{yen(f.thisTotal)}</span>
@@ -197,7 +287,7 @@ function InvoiceRow({ inv, ct, closed, onView, onEdit, run }: { inv: Invoice; ct
       </div>
       <div className="mt-2 flex flex-wrap gap-2">
         <Button size="sm" variant="primary" onClick={() => onView("invoice")}>
-          請求書を表示・PDF
+          {inv.imported ? "取り込んだ請求書を見る" : "請求書を表示・PDF"}
         </Button>
         {!paid && (
           <Button size="sm" onClick={onEdit}>
@@ -391,4 +481,217 @@ function lineInvoiceText(inv: Invoice, ct: Contract, customer: string, co: Co, s
 }
 function lineReceiptText(inv: Invoice, customer: string, co: Co, staff?: string) {
   return `${customer}様\nこのたびはお振込みいただき、誠にありがとうございました。${co.brandName}${staff ? `の${staff}` : ""}です。\n${inv.kind}（${yen(inv.receipt?.amount ?? 0)}円）の領収書をお送りいたします。\n今後ともどうぞよろしくお願いいたします。`;
+}
+
+function ReceiptRow({ r, ct, onView, run }: { r: Receipt; ct: Contract; onView: () => void; run: (fn: () => void) => void }) {
+  const p = r.paymentId ? ct.payments.find((x) => x.id === r.paymentId) : undefined;
+  return (
+    <li className="flex flex-wrap items-center gap-2 rounded-xl border border-line p-2 text-sm">
+      <Badge tone={r.imported ? "info" : "brand"}>{r.imported ? "取り込み" : "単独で作成"}</Badge>
+      <span className="text-xs text-muted">No.{r.number}</span>
+      <span>
+        {r.proviso}
+        <span className="ml-1 text-xs text-muted">
+          {jpDate(r.paidAt)}受領{r.method ? `・${r.method}` : ""}
+          {p ? `・${p.label}` : ""}
+        </span>
+      </span>
+      <span className="num ml-auto font-semibold">¥{yen(r.amount)}</span>
+      <Button size="sm" onClick={onView}>
+        {r.imported ? "見る" : "表示・PDF"}
+      </Button>
+      <button className="text-xs text-danger underline" onClick={() => confirm("この領収書を削除しますか？（記録した入金はそのままです）") && run(() => deleteReceipt(ct.id, r.id))}>
+        削除
+      </button>
+    </li>
+  );
+}
+
+/** 外部で作った請求書を取り込む */
+function ImportInvoiceModal({ ct, onClose }: { ct: Contract; onClose: () => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const deposit = ct.payments.length > 1 ? ct.payments[0] : undefined;
+  const final = ct.payments[ct.payments.length - 1];
+  const [kind, setKind] = useState<Invoice["kind"]>(deposit && !deposit.paidAt ? "着手金" : "完工金");
+  const pay = kind === "着手金" ? deposit : kind === "完工金" ? final : undefined;
+  const [amount, setAmount] = useState<number | null>(pay?.amount ?? null);
+  const [number, setNumber] = useState("");
+  const [issueDate, setIssueDate] = useState(todayIso());
+  const [dueDate, setDueDate] = useState(pay?.dueDate ?? "");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const save = async () => {
+    if (!file) return setErr("ファイルを選んでください");
+    if (!amount) return setErr("請求金額（税込）を入れてください");
+    setBusy(true);
+    try {
+      await importInvoiceFile(ct.id, file, { kind, number, issueDate, dueDate: dueDate || undefined, amount });
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="外部の請求書を取り込む"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            やめる
+          </Button>
+          <Button variant="primary" disabled={busy || !file} onClick={save}>
+            {busy ? "取り込み中…" : "取り込む"}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <div className="sm:col-span-2">
+          <FilePick file={file} onFile={setFile} />
+        </div>
+        <Field label="種類">
+          <div className="flex gap-1">
+            {(["着手金", "完工金", "その他"] as const).map((k) => (
+              <button
+                key={k}
+                type="button"
+                className={cx("h-10 flex-1 rounded-xl border text-sm", kind === k ? "border-brand bg-brand text-white" : "border-line")}
+                onClick={() => {
+                  setKind(k);
+                  const p = k === "着手金" ? deposit : k === "完工金" ? final : undefined;
+                  if (p) {
+                    setAmount(p.amount);
+                    setDueDate(p.dueDate ?? "");
+                  }
+                }}
+              >
+                {k}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <Field label="請求金額（税込）">
+          <NumberInput value={amount} onChange={setAmount} min={0} />
+        </Field>
+        <Field label="請求書No.（任意）">
+          <Input value={number} onChange={(e) => setNumber(e.target.value)} />
+        </Field>
+        <Field label="請求日">
+          <Input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} />
+        </Field>
+        <Field label="お支払期限">
+          <Input type="date" value={dueDate} onChange={(e) => setDueDate(e.target.value)} />
+        </Field>
+      </div>
+      <p className="mt-2 text-xs text-muted">
+        {pay ? `支払条件「${pay.label}」に結びつけるので、この請求書で入金を記録できます。` : "「その他」は支払条件に結びつけません（入金は契約画面で記録）。"} ANDONの「{kind === "その他" ? "—" : `${kind}請求書`}」も完了になります。
+      </p>
+      {err && <p className="mt-2 text-sm text-danger">{err}</p>}
+    </Modal>
+  );
+}
+
+/** 請求書とは別に領収書をつくる（または外部の領収書を取り込む） */
+function ReceiptModal({ ct, importing, onClose }: { ct: Contract; importing: boolean; onClose: () => void }) {
+  const open = ct.payments.filter((p) => !p.paidAt);
+  const [paymentId, setPaymentId] = useState(open[0]?.id ?? "");
+  const pay = ct.payments.find((p) => p.id === paymentId);
+  const [amount, setAmount] = useState<number | null>(pay?.amount ?? null);
+  const [paidAt, setPaidAt] = useState(todayIso());
+  const [issueDate, setIssueDate] = useState(todayIso());
+  const [method, setMethod] = useState("現金");
+  const [proviso, setProviso] = useState(pay ? `${ct.planName ? `${ct.planName} ` : ""}${pay.label}として` : "工事代金として");
+  const [number, setNumber] = useState("");
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const pick = (pid: string) => {
+    setPaymentId(pid);
+    const p = ct.payments.find((x) => x.id === pid);
+    if (p) {
+      setAmount(p.paidAmount ?? p.amount);
+      setProviso(`${ct.planName ? `${ct.planName} ` : ""}${p.label}として`);
+      if (p.paidAt) setPaidAt(p.paidAt);
+    }
+  };
+  const save = async () => {
+    setErr("");
+    if (!amount) return setErr("金額（税込）を入れてください");
+    if (importing && !file) return setErr("ファイルを選んでください");
+    setBusy(true);
+    try {
+      const v = { paidAt, amount, proviso, method, paymentId: paymentId || undefined, issueDate, number };
+      if (importing && file) await importReceiptFile(ct.id, file, v);
+      else createReceipt(ct.id, v);
+      onClose();
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={importing ? "外部の領収書を取り込む" : "領収書をつくる"}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            やめる
+          </Button>
+          <Button variant="primary" disabled={busy} onClick={save}>
+            {busy ? "保存中…" : importing ? "取り込む" : "つくる"}
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        {importing && (
+          <div className="sm:col-span-2">
+            <FilePick file={file} onFile={setFile} />
+          </div>
+        )}
+        <Field label="どの支払いの領収書？">
+          <Select value={paymentId} onChange={(e) => pick(e.target.value)}>
+            <option value="">（支払条件と結びつけない）</option>
+            {ct.payments.map((p) => (
+              <option key={p.id} value={p.id}>
+                {p.label} ¥{yen(p.amount)}
+                {p.paidAt ? `（${jpDate(p.paidAt)}入金済）` : ""}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="金額（税込）">
+          <NumberInput value={amount} onChange={setAmount} min={0} />
+        </Field>
+        <Field label="受け取った日">
+          <Input type="date" value={paidAt} onChange={(e) => setPaidAt(e.target.value)} />
+        </Field>
+        <Field label="お支払方法">
+          <Select value={method} onChange={(e) => setMethod(e.target.value)}>
+            {["現金", "銀行振込", "クレジットカード", "その他"].map((m) => (
+              <option key={m}>{m}</option>
+            ))}
+          </Select>
+        </Field>
+        <Field label="但し書き" className="sm:col-span-2">
+          <Input value={proviso} onChange={(e) => setProviso(e.target.value)} />
+        </Field>
+        <Field label="発行日">
+          <Input type="date" value={issueDate} onChange={(e) => setIssueDate(e.target.value)} />
+        </Field>
+        <Field label="領収書No.（空なら自動）">
+          <Input value={number} onChange={(e) => setNumber(e.target.value)} />
+        </Field>
+      </div>
+      {pay && !pay.paidAt && <p className="mt-2 text-xs text-info">「{pay.label}」はまだ入金の記録がないので、この日付で入金済みにします。</p>}
+      {err && <p className="mt-2 text-sm text-danger">{err}</p>}
+    </Modal>
+  );
 }

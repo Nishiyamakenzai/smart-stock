@@ -238,6 +238,8 @@ export interface AutoEvent {
   by?: string;
   /** 実際にやった日時（分まで） */
   stamp?: string;
+  /** 完了ではなく「不要」にする（書類を不要にした） */
+  skip?: boolean;
 }
 
 /** 「12/19 14:05 佐藤：山田様の見積書を作成」 */
@@ -306,8 +308,14 @@ export function autoEvents(caseId: string, ctx: AndonContext, today: string): Au
     if (dep.length) add("着手金請求書", minOf(dep.map((i) => i.createdAt)), "着手金の請求書を作成", dep[0].createdBy);
     const fin = invs.filter((i) => i.kind === "完工金");
     if (fin.length) add("完工金請求書", minOf(fin.map((i) => i.createdAt)), "完工金の請求書を作成", fin[0].createdBy);
-    const rc = invs.filter((i) => i.receipt);
-    if (rc.length && ct.payments.every((p) => p.paidAt)) add("領収書", maxOf(rc.map((i) => i.receipt!.issueDate)), "領収書を発行");
+    const rcDates = [...invs.flatMap((i) => (i.receipt ? [i.receipt.issueDate] : [])), ...(ct.receipts ?? []).map((r) => r.issueDate)];
+    if (rcDates.length && ct.payments.every((p) => p.paidAt)) add("領収書", maxOf(rcDates), "領収書を発行");
+  }
+  // 書類を「不要」にした（この案件では作らない）
+  const skipNames: Record<string, string[]> = { order: ["発注書作成"], invoice: ["着手金請求書", "完工金請求書"], receipt: ["領収書"] };
+  for (const [k, v] of Object.entries(cs.docSkip ?? {})) {
+    if (!v) continue;
+    for (const n of skipNames[k] ?? []) ev.push({ name: n, at: iso(v.at)!, why: v.reason, by: v.by, stamp: v.at, skip: true });
   }
 
   const review = cs.afterCare?.find((a) => a.key === "review" && !a.skipped);
@@ -317,7 +325,7 @@ export function autoEvents(caseId: string, ctx: AndonContext, today: string): Au
   const placed = so.filter((o) => o.status === "承認済" || o.status === "発注済");
   const scaf = placed.filter((o) => o.trades.includes("足場"));
   if (scaf.length) add("足場手配", minOf(scaf.map((o) => o.orderedAt ?? o.approvedAt ?? o.updatedAt)), "足場の発注書を確定");
-  const others = placed.filter((o) => o.trades.some((t) => t !== "足場"));
+  const others = placed.filter((o) => o.trades.some((t) => t !== "足場") || (o.imported && !o.trades.length));
   if (others.length) add("協力業者手配", minOf(others.map((o) => o.orderedAt ?? o.approvedAt ?? o.updatedAt)), "協力業者の発注書を確定");
   const mats = ctx.orders.filter((o) => o.caseId === caseId && o.status === "発注済");
   if (mats.length) add("材料発注", minOf(mats.map((o) => o.orderedAt ?? o.createdAt)), "材料を発注");
@@ -347,7 +355,8 @@ export function applyAuto(track: AndonTrack, ctx: AndonContext, today: string): 
   const first = new Map<string, AutoEvent>();
   for (const e of evs) {
     const prev = first.get(e.name);
-    if (!prev || e.at < prev.at) first.set(e.name, e);
+    // 実際に作った・取り込んだものがあれば「完了」を優先（不要より先）
+    if (!prev || (prev.skip && !e.skip) || (!!prev.skip === !!e.skip && e.at < prev.at)) first.set(e.name, e);
   }
   const procs = sorted(track.processes);
   for (const p of procs) {
@@ -360,10 +369,15 @@ export function applyAuto(track: AndonTrack, ctx: AndonContext, today: string): 
     const who = e.by ? ctx.users?.find((u) => u.id === e.by)?.name : undefined;
     const cust = cs ? ctx.customers?.find((c) => c.id === cs.customerId)?.name : undefined;
     const stamp = e.stamp ?? e.at;
-    const memo = stampText(stamp, who, `${cust ? `${cust}様の` : ""}${e.why}`);
-    Object.assign(q, { status: "完了", actualAssigneeId: actor, completedAt: e.at, auto: true, problemNote: undefined, updatedAt: e.at, note: q.note ? q.note : memo });
-    d.logs.unshift({ id: `auto-${q.id}`, at: stamp, processId: q.id, processName: q.name, fromStatus: from, toStatus: "完了", detail: `完了：${memo}`, by: actor });
-    const ns = deriveStatus(q.name, "complete");
+    if (e.skip) {
+      Object.assign(q, { status: "不要", actualAssigneeId: actor, completedAt: e.at, auto: true, skipReason: e.why, updatedAt: e.at });
+      d.logs.unshift({ id: `auto-${q.id}`, at: stamp, processId: q.id, processName: q.name, fromStatus: from, toStatus: "不要", detail: `不要：${e.why}（${who ?? "NOS"}）`, by: actor });
+    } else {
+      const memo = stampText(stamp, who, `${cust ? `${cust}様の` : ""}${e.why}`);
+      Object.assign(q, { status: "完了", actualAssigneeId: actor, completedAt: e.at, auto: true, problemNote: undefined, updatedAt: e.at, note: q.note ? q.note : memo });
+      d.logs.unshift({ id: `auto-${q.id}`, at: stamp, processId: q.id, processName: q.name, fromStatus: from, toStatus: "完了", detail: `完了：${memo}`, by: actor });
+    }
+    const ns = deriveStatus(q.name, e.skip ? "skip" : "complete");
     if (ns && canMoveStatus(d.status, ns)) {
       if (d.status !== ns) d.logs.unshift({ id: `auto-st-${q.id}`, at: e.at, fromStatus: d.status, toStatus: ns, detail: `「${q.name}」が完了になったため自動更新`, by: SYSTEM_ACTOR });
       d.status = ns;
