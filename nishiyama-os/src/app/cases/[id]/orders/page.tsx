@@ -178,7 +178,9 @@ function Builder({
   const roofOnlyOverhead = s.settings.costDefaults?.roofOnlyOverhead;
   const raw = useMemo(() => buildDrafts(plan, { ...a, roofOnlyOverhead }, subs), [plan, a, subs, roofOnlyOverhead]);
   // 下書きの段階で直した単価・数量（業者ID|行ID → 値）。業者を変えても同じ業者に戻れば残る
-  const [ov, setOv] = useState<Record<string, { qty?: number | null; unitPrice?: number | null }>>({});
+  // lump：「一式」にした行（金額は lumpPrice。未入力なら 数量×単価 の金額）
+  type Ov = { qty?: number | null; unitPrice?: number | null; lump?: boolean; lumpPrice?: number | null };
+  const [ov, setOv] = useState<Record<string, Ov>>({});
   const result = useMemo(
     () => ({
       ...raw,
@@ -187,15 +189,29 @@ function Builder({
         lines: d.lines.map((l) => {
           const o = ov[`${d.vendor.id}|${l.id}`];
           if (!o) return l;
-          const next = { ...l, ...o };
+          const next = { ...l };
+          if (o.qty !== undefined) next.qty = o.qty;
+          if (o.unitPrice !== undefined) next.unitPrice = o.unitPrice;
           if (o.unitPrice !== undefined && o.unitPrice !== null) next.needsCheck = false;
+          if (o.lump) {
+            const amt = subLineAmount(next);
+            const price = o.lumpPrice !== undefined ? o.lumpPrice : amt;
+            return { ...next, lumpFrom: { qty: next.qty, unit: next.unit, unitPrice: next.unitPrice }, qty: 1, unit: "式", unitPrice: price, needsCheck: price === null ? next.needsCheck : false };
+          }
           return next;
         }),
       })),
     }),
     [raw, ov],
   );
-  const setLine = (vid: string, lid: string, patch: { qty?: number | null; unitPrice?: number | null }) => setOv((cur) => ({ ...cur, [`${vid}|${lid}`]: { ...cur[`${vid}|${lid}`], ...patch } }));
+  const setLine = (vid: string, lid: string, patch: Ov) =>
+    setOv((cur) => {
+      const k = `${vid}|${lid}`;
+      const c = cur[k] ?? {};
+      // 一式の行で単価を直したら、一式の金額として持つ
+      const p = c.lump && patch.unitPrice !== undefined && patch.lump === undefined ? { lumpPrice: patch.unitPrice } : patch;
+      return { ...cur, [k]: { ...c, ...p } };
+    });
   // ソラ：つくる前の発注書（案）の数量・単価を声で直す（例：屋根の高圧洗浄の分を足して）
   const hasOrders = s.subOrders.some((o) => o.caseId === caseId && o.planId === plan.id && (o.status === "案" || o.status === "承認待ち"));
   useSoraHandler((text) => {
@@ -398,10 +414,15 @@ function Builder({
                       <tr key={l.id} className={cx((l.needsCheck || l.unitPrice === null) && "bg-warn/10")}>
                         <td className="py-1 pr-2">
                           {l.name}
-                          <div className={cx("text-[11px]", l.unitPrice === null ? "font-semibold text-danger" : "text-muted")}>{l.basis}</div>
+                          <div className={cx("text-[11px]", l.unitPrice === null ? "font-semibold text-danger" : "text-muted")}>
+                            {l.lumpFrom ? `一式（元：${l.lumpFrom.qty ?? "—"}${l.lumpFrom.unit} × ${l.lumpFrom.unitPrice ?? "—"}円）` : l.basis}
+                          </div>
+                          <LumpToggle lump={!!l.lumpFrom} onClick={() => setLine(d.vendor.id, l.id, l.lumpFrom ? { lump: false, lumpPrice: undefined } : { lump: true })} />
                         </td>
                         <td className="w-24 pr-1 text-right">
-                          {l.qty === null || ov[`${d.vendor.id}|${l.id}`]?.qty !== undefined ? (
+                          {l.lumpFrom ? (
+                            <span className="whitespace-nowrap">1式</span>
+                          ) : l.qty === null || ov[`${d.vendor.id}|${l.id}`]?.qty !== undefined ? (
                             <NumberInput aria-label={`${l.name}の数量`} className="h-9 text-right text-sm" value={l.qty} onChange={(v) => setLine(d.vendor.id, l.id, { qty: v })} />
                           ) : (
                             <span className="whitespace-nowrap">
@@ -411,7 +432,7 @@ function Builder({
                           )}
                         </td>
                         <td className="w-28 pr-1">
-                          <NumberInput aria-label={`${l.name}の単価`} className={cx("h-9 text-right text-sm", l.unitPrice === null && "border-danger")} value={l.unitPrice} placeholder="単価" onChange={(v) => setLine(d.vendor.id, l.id, { unitPrice: v })} />
+                          <NumberInput aria-label={`${l.name}の${l.lumpFrom ? "一式の金額" : "単価"}`} className={cx("h-9 text-right text-sm", l.unitPrice === null && "border-danger")} value={l.unitPrice} placeholder={l.lumpFrom ? "一式の金額" : "単価"} onChange={(v) => setLine(d.vendor.id, l.id, { unitPrice: v })} />
                         </td>
                         <td className="w-24 text-right whitespace-nowrap">{subLineAmount(l) === null ? "—" : `¥${yen(subLineAmount(l))}`}</td>
                       </tr>
@@ -575,6 +596,25 @@ function OrderCard({ o, editing, onEdit, onPrint, taxRate, canApprove }: { o: Su
                   <tr key={l.id}>
                     <td className="py-1 pr-1">
                       <Input className="h-9 text-sm" value={l.name} onChange={(e) => set((x) => void ((x.lines[i].name = e.target.value), (x.status = "案")))} />
+                      <LumpToggle
+                        lump={l.unit === "式" && !!l.lumpFrom}
+                        onClick={() =>
+                          set((x) => {
+                            const y = x.lines[i];
+                            if (y.lumpFrom && y.unit === "式") {
+                              Object.assign(y, y.lumpFrom);
+                              delete y.lumpFrom;
+                            } else {
+                              y.lumpFrom = { qty: y.qty, unit: y.unit, unitPrice: y.unitPrice };
+                              const amt = subLineAmount(y);
+                              y.qty = 1;
+                              y.unit = "式";
+                              y.unitPrice = amt;
+                            }
+                            x.status = "案";
+                          })
+                        }
+                      />
                     </td>
                     <td className="pr-1">
                       <NumberInput className="h-9 text-right text-sm" value={l.qty} onChange={(v) => set((x) => void ((x.lines[i].qty = v), (x.status = "案")))} />
@@ -605,5 +645,14 @@ function OrderCard({ o, editing, onEdit, onPrint, taxRate, canApprove }: { o: Su
         </div>
       )}
     </div>
+  );
+}
+
+/** 「数量×単価」と「一式いくら」を切り替える */
+function LumpToggle({ lump, onClick }: { lump: boolean; onClick: () => void }) {
+  return (
+    <button type="button" onClick={onClick} className="mt-0.5 text-[11px] font-semibold text-accent underline">
+      {lump ? "↩ 数量×単価に戻す" : "一式いくらにする"}
+    </button>
   );
 }

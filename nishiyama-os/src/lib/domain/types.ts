@@ -816,6 +816,8 @@ export interface SubOrderLine {
   basis: string;
   /** 単価表にない行（確認が必要） */
   needsCheck?: boolean;
+  /** 「一式」に切り替える前の数量・単位・単価（戻すとき用） */
+  lumpFrom?: { qty: number | null; unit: string; unitPrice: number | null };
 }
 
 export type SubOrderStatus = "案" | "承認待ち" | "承認済" | "発注済" | "取消";
