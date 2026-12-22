@@ -9,6 +9,7 @@ import { useMe } from "@/lib/store/selectors";
 import { ConnectCard } from "@/components/stock/ConnectCard";
 import { applyAndonMatch, applyMqMatch, clearNotices, connectAndon, connectCoatex, disconnectAndon, disconnectCoatex, prepareAndonMatch, prepareMqMatch, runExtSync, stopLink, useLinkStatus, type AndonMatch, type MqMatch } from "@/lib/store/extsync";
 import { useSmartStock } from "@/lib/store/smartstock";
+import { AndonDupCard } from "@/components/link/AndonDupCard";
 import { fyOf } from "@/lib/domain/mq";
 import { Badge, Button, Callout, Card, Field, Input, Modal, PageHeader, Select, cx } from "@/components/ui";
 import { jpDate, jpDateTime, todayIso } from "@/lib/util/id";
@@ -123,6 +124,9 @@ export default function LinkPage() {
         </div>
       )}
 
+      <div className="mt-6 empty:hidden">
+        <AndonDupCard admin={admin} />
+      </div>
       <Card
         className="mt-6"
         title="連携のようす"

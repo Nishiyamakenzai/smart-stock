@@ -12,11 +12,12 @@ import { useSyncExternalStore } from "react";
 import { getState, subscribeState, update as rawUpdate, type AppState } from "./state";
 import { isCloud, sessionReady } from "./cloud";
 import { advanceCaseTo } from "./actions-andon";
+import { deleteCase } from "./actions";
 import { bookOf, canMq } from "./actions-mq";
 import { localConn, onSnapshot, refreshSmartStock, saveSnapshot } from "./smartstock";
 import { BOOK_KEYS, bookValue, coatexWorkType, type BookKey } from "../domain/mq-coatex";
 import type { InvOp, MqOp } from "../domain/ext-apply";
-import { caseStatusOfAndon, enc, flatten, extAndonFlat, extMqFlat, extProcFlat, importFromAndon, nosAndonFlat, nosMqFlat, nosProcFlat, planBook, planMq, planTrack, sameName, type Flat, type ProcPush, type TrackPlan } from "../domain/extsync";
+import { caseStatusOfAndon, enc, flatten, extAndonFlat, linkBases, extMqFlat, extProcFlat, importFromAndon, nosAndonFlat, nosMqFlat, nosProcFlat, planBook, planMq, planTrack, sameName, type Flat, type ProcPush, type TrackPlan } from "../domain/extsync";
 import { newTrack, type AndonStatus, type AndonTrack } from "../domain/andon";
 import type { MqBook, MqProject } from "../domain/mq";
 import type { SsSnapshot } from "../domain/stock";
@@ -41,6 +42,24 @@ export interface LinkStatus {
   lastRun?: string;
   error: string;
   notices: Notice[];
+  /** 同じお客様の案件が2つ以上ある（こちら・ANDONのどちらか） */
+  dups?: AndonDup[];
+}
+export interface AndonDupExt {
+  id: string;
+  name: string;
+  status: string;
+  done: number;
+  total: number;
+  createdAt?: string;
+  /** つながっているこちらの案件 */
+  caseId?: string;
+}
+export interface AndonDup {
+  key: string;
+  label: string;
+  caseIds: string[];
+  exts: AndonDupExt[];
 }
 
 function read<T>(k: string): T | null {
@@ -387,10 +406,176 @@ function applyProcPull(t: AndonTrack, pp: TrackPlan["pullProcs"], now: string) {
   }
 }
 
-async function syncAndonExt(s: AppState) {
+/** こちらの案件とANDONの案件が同じお客様か */
+export function sameAndonCase(s: AppState, caseId: string, x: Obj): boolean {
+  const c = s.cases.find((y) => y.id === caseId);
+  if (!c) return false;
+  const cu = s.customers.find((y) => y.id === c.customerId);
+  const xn = String(x.name ?? "");
+  const xc = String(x.customer_name ?? "");
+  return sameName(xc, cu?.name) || sameName(xn, c.title) || sameName(xn, cu?.name) || sameName(xc, c.title);
+}
+const normAddr = (a: string | undefined | null) => (a ?? "").normalize("NFKC").replace(/[\s　,，、-]/g, "").replace(/^山梨県/, "");
+const ENDED_ANDON = new Set(["完了", "失注", "取消"]);
+
+/**
+ * まだANDONとつながっていない案件（こちらで作った・つながりを外した）に、同じお客様の案件がANDONにあれば、
+ * 新しく作らずにそれとつなぐ（ダブりを作らない）。工程は進んでいる方にそろえる。
+ */
+function autoLinkAndon(s: AppState, data: AndonData): number {
+  const linkedIds = new Set(s.andonTracks.map((t) => t.ext?.id).filter(Boolean) as string[]);
+  const merged = new Set(s.settings.extLink?.andon?.notDup ?? []);
+  const free = data.projects.filter((x) => !linkedIds.has(String(x.id)) && !merged.has(`x:${x.id}`) && !s.cases.some((c) => c.id === `cs-ax-${x.id}`));
+  if (!free.length) return 0;
+  const want = s.andonTracks.filter((t) => !t.ext || !t.ext.id);
+  const byExt = new Map<string, string[]>();
+  const pick = new Map<string, Obj>();
+  for (const t of want) {
+    const c = s.cases.find((x) => x.id === t.caseId);
+    if (!c) continue;
+    const ended = c.status === "完工" || c.status === "失注";
+    let hits = free.filter((x) => sameAndonCase(s, c.id, x) && (ended || !ENDED_ANDON.has(String(x.status))));
+    if (hits.length > 1) {
+      const a = normAddr(s.properties.find((p) => p.id === c.propertyId)?.address);
+      if (a.length >= 6) hits = hits.filter((x) => {
+        const b = normAddr(String(x.address ?? ""));
+        return b.length >= 6 && (a.includes(b.slice(0, 8)) || b.includes(a.slice(0, 8)));
+      });
+    }
+    if (hits.length !== 1) continue;
+    const id = String(hits[0].id);
+    byExt.set(id, [...(byExt.get(id) ?? []), t.caseId]);
+    pick.set(t.caseId, hits[0]);
+  }
+  const pairs = [...pick.entries()].filter(([, x]) => byExt.get(String(x.id))?.length === 1);
+  if (!pairs.length) return 0;
+  const now = nowIso();
+  update((d) => {
+    for (const [caseId, x] of pairs) {
+      const t = d.andonTracks.find((y) => y.caseId === caseId);
+      const c = d.cases.find((y) => y.id === caseId);
+      if (!t || !c) continue;
+      linkTrack(d, t, c, x, now);
+      t.logs.unshift({ id: uid("lg"), at: now, detail: `ANDONにあった同じお客様の案件「${String(x.name)}」とつなぎました（ダブりを作らないため）`, by: "system" });
+    }
+    const ids = new Set(pairs.map(([, x]) => String(x.id)));
+    const a = d.settings.extLink?.andon;
+    if (a?.ignore?.some((i) => ids.has(i))) d.settings.extLink = { ...d.settings.extLink, andon: { ...a, ignore: a.ignore.filter((i) => !ids.has(i)) } };
+  });
+  notify(`ANDONにあった同じお客様の案件${pairs.length}件と、こちらの案件をつなぎました（${pairs.slice(0, 3).map(([, x]) => String(x.name)).join("、")}）。工程は進んでいる方にそろえます`);
+  return pairs.length;
+}
+
+/** 同じお客様の案件が、こちら・ANDONで2つ以上になっているものを探す */
+export function findAndonDups(s: AppState, data: AndonData): AndonDup[] {
+  const notDup = new Set(s.settings.extLink?.andon?.notDup ?? []);
+  const extInfo = (x: Obj): AndonDupExt => {
+    const ps = Array.isArray(x.processes) ? (x.processes as Obj[]) : [];
+    const id = String(x.id);
+    return { id, name: String(x.name ?? ""), status: String(x.status ?? ""), done: ps.filter((p) => p.status === "完了" || p.status === "不要").length, total: ps.length, createdAt: typeof x.created_at === "string" ? x.created_at : undefined, caseId: s.andonTracks.find((t) => t.ext?.id === id)?.caseId };
+  };
+  const byId = new Map(data.projects.map((x) => [String(x.id), x]));
+  const out = new Map<string, AndonDup>();
+  for (const t of s.andonTracks) {
+    const c = s.cases.find((x) => x.id === t.caseId);
+    if (!c) continue;
+    const own = t.ext?.id ? byId.get(t.ext.id) : undefined;
+    // 同じお客様のANDONの案件（終わった昔の案件は、つながっているもの以外は数えない）
+    const xs = data.projects.filter((x) => String(x.id) === t.ext?.id || (!notDup.has(`x:${x.id}`) && sameAndonCase(s, c.id, x) && !(ENDED_ANDON.has(String(x.status)) && own && !ENDED_ANDON.has(String(own.status)))));
+    const caseIds = new Set<string>([c.id]);
+    for (const x of xs) {
+      const other = s.andonTracks.find((y) => y.ext?.id === String(x.id));
+      if (other && s.cases.some((y) => y.id === other.caseId)) caseIds.add(other.caseId);
+    }
+    if (xs.length < 2 && caseIds.size < 2) continue;
+    const exts = xs.map(extInfo).sort((a, b) => a.id.localeCompare(b.id));
+    const key = [...[...caseIds].sort(), ...exts.map((e) => e.id)].join("|");
+    if (notDup.has(key) || [...out.values()].some((g) => g.key === key)) continue;
+    const cu = s.customers.find((x) => x.id === c.customerId);
+    out.set(key, { key, label: cu?.name || c.title, caseIds: [...caseIds], exts });
+  }
+  return [...out.values()];
+}
+function setDups(dups: AndonDup[]) {
+  const before = (status.dups ?? []).map((d) => d.key).join(",");
+  set({ dups });
+  const now = dups.map((d) => d.key).join(",");
+  if (now && now !== before && !dupWarned.has(now)) {
+    dupWarned.add(now);
+    notify(`同じお客様の案件が2つあるため、片方の更新がもう片方に出ていない可能性があります（${dups.slice(0, 3).map((d) => d.label).join("、")}）。「連携」画面の「ダブりをまとめる」から1つにしてください`, "warn");
+  }
+}
+const dupWarned = new Set<string>();
+
+/** ダブりを1つにまとめる */
+export async function mergeAndonDup(g: AndonDup, keepCaseId: string, keepExtId: string, opt: { deleteNos: boolean; deleteAndon: boolean }) {
+  const data = await linkPost<AndonData>({ action: "andon.get" });
+  const x = data.projects.find((p) => String(p.id) === keepExtId);
+  if (!x) throw new Error("ANDONにその案件が見つかりませんでした。読み込み直してください");
+  const extIds = new Set(g.exts.map((e) => e.id));
+  const otherCases = [...new Set([...g.caseIds, ...getState().andonTracks.filter((t) => t.ext?.id && extIds.has(t.ext.id)).map((t) => t.caseId)])].filter((id) => id !== keepCaseId);
+  const otherExts = g.exts.map((e) => e.id).filter((id) => id !== keepExtId);
+  const now = nowIso();
+  update(
+    (d) => {
+      for (const id of otherCases) {
+        const t = d.andonTracks.find((y) => y.caseId === id);
+        if (t) t.ext = { id: "", base: "", procs: {} };
+      }
+      const t = d.andonTracks.find((y) => y.caseId === keepCaseId);
+      const c = d.cases.find((y) => y.id === keepCaseId);
+      if (t && c) {
+        linkTrack(d, t, c, x, now);
+        t.logs.unshift({ id: uid("lg"), at: now, detail: `ダブっていた案件をまとめ、ANDONの「${String(x.name)}」とつなぎ直しました`, by: "system" });
+      }
+      const a = d.settings.extLink?.andon;
+      if (a) {
+        const ig = new Set(a.ignore ?? []);
+        ig.delete(keepExtId);
+        if (!opt.deleteAndon) for (const id of otherExts) ig.add(id);
+        // まとめた（使わない）ANDONの案件は、もうダブりとして出さない・自動でつながない
+        const nd = new Set((a.notDup ?? []).filter((k) => k !== `x:${keepExtId}`));
+        if (!opt.deleteAndon) for (const id of otherExts) nd.add(`x:${id}`);
+        d.settings.extLink = { ...d.settings.extLink, andon: { ...a, ignore: [...ig], notDup: [...nd] } };
+      }
+    },
+    { action: "ANDON連携のダブりをまとめる", entity: "case", entityId: keepCaseId, detail: g.label },
+  );
+  if (opt.deleteAndon && otherExts.length) {
+    wrote = true;
+    await linkPost({ action: "andon.apply", ops: otherExts.map((id) => ({ op: "delete", id })) });
+  }
+  if (opt.deleteNos) for (const id of otherCases) deleteCase(id, { withCustomer: id.startsWith("cs-ax-") });
+  notify(`「${g.label}」のダブりを1つにまとめました`);
+  set({ dups: (status.dups ?? []).filter((d) => d.key !== g.key) });
+  await runExtSync();
+}
+
+/** 「別の案件です」 */
+export function dismissAndonDup(key: string) {
+  update((d) => {
+    const a = d.settings.extLink?.andon;
+    if (a) d.settings.extLink = { ...d.settings.extLink, andon: { ...a, notDup: [...new Set([...(a.notDup ?? []), key])] } };
+  });
+  set({ dups: (status.dups ?? []).filter((d) => d.key !== key) });
+}
+
+/** こちらの案件を、ANDONの案件 x とつなぐ（工程は進んでいる方にそろえる） */
+function linkTrack(d: AppState, t: AndonTrack, c: AppState["cases"][number], x: Obj, now: string) {
+  const cu = d.customers.find((y) => y.id === c.customerId);
+  const pr = d.properties.find((y) => y.id === c.propertyId);
+  const ext = new Map((Array.isArray(x.processes) ? (x.processes as Obj[]) : []).map((e) => [String(e.name), extProcFlat(e)]));
+  const lb = linkBases(nosAndonFlat(t, c, cu, pr), extAndonFlat(x), Object.fromEntries(t.processes.map((q) => [q.name, nosProcFlat(q)])), Object.fromEntries(ext));
+  t.ext = { id: String(x.id), base: enc(lb.base), procs: Object.fromEntries(Object.entries(lb.procs).map(([k, v]) => [k, enc(v)])) };
+  t.updatedAt = now;
+}
+
+async function syncAndonExt(s0: AppState) {
+  let s = s0;
   const link = s.settings.extLink?.andon;
   if (!link?.on) return;
   const data = await linkPost<AndonData>({ action: "andon.get" });
+  if (autoLinkAndon(s, data)) s = getState();
   const now = nowIso();
   const lk = { sources: names(data.sources), lostReasons: names(data.lostReasons) };
   const byId = new Map(data.projects.map((x) => [String(x.id), x]));
@@ -416,7 +601,13 @@ async function syncAndonExt(s: AppState) {
     }
     plans.push(planTrack(t as AndonTrack & { ext: NonNullable<AndonTrack["ext"]> }, c, cu, pr, x, lk));
   }
-  const imports = data.projects.filter((x) => !linked.has(String(x.id)) && !(link.ignore ?? []).includes(String(x.id)) && !s.cases.some((c) => c.id === `cs-ax-${x.id}`));
+  const ignore = s.settings.extLink?.andon?.ignore ?? [];
+  // 進行中のこちらの案件と同じお客様のものは取り込まない（ダブりになる）→「ダブりをまとめる」に出す
+  const activeSame = (x: Obj) => s.andonTracks.some((t) => {
+    const c = s.cases.find((y) => y.id === t.caseId);
+    return !!c && c.status !== "完工" && c.status !== "失注" && sameAndonCase(s, c.id, x);
+  });
+  const imports = data.projects.filter((x) => !linked.has(String(x.id)) && !ignore.includes(String(x.id)) && !s.cases.some((c) => c.id === `cs-ax-${x.id}`) && !activeSame(x));
   const pulls = plans.filter((p) => Object.keys(p.pull).length || Object.keys(p.pullProcs).length || p.addProcs.length || (!Object.keys(p.push).length && !p.pushProcs.length));
   const changed = (p: TrackPlan) => {
     const t = s.andonTracks.find((x) => x.caseId === p.caseId)!;
@@ -445,6 +636,7 @@ async function syncAndonExt(s: AppState) {
       }
     });
   }
+  setDups(findAndonDups(getState(), data));
   for (const id of unlink) notify(`「${s.cases.find((c) => c.id === id)?.title}」はANDONで削除されたため、つながりを外しました（こちらの案件は残しています）`, "warn");
   if (imported.length) notify(`ANDONで登録された案件${imported.length}件をこちらに取り込みました（${imported.slice(0, 3).join("、")}${imported.length > 3 ? " ほか" : ""}）`);
   for (const p of plans) if (p.conflicts.length) notify(`「${s.cases.find((c) => c.id === p.caseId)?.title}」はANDONとこちらの両方で変わっていたため、ANDONの内容にそろえました（${p.conflicts.join("・")}）`, "warn");

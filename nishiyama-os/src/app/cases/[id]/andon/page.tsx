@@ -29,6 +29,8 @@ import type { InquirySource } from "@/lib/domain/types";
 import { todayIso } from "@/lib/util/id";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumberInput, Select, Textarea, cx } from "@/components/ui";
 import { DeleteCaseButton } from "@/components/DeleteCase";
+import { AndonDupCard } from "@/components/link/AndonDupCard";
+import { useLinkStatus } from "@/lib/store/extsync";
 import { ProcIcon, ProcTag, StatusTag, processHref, yenFmt } from "@/components/andon/common";
 import { AndonInfoFields, type EditVals } from "@/components/andon/InfoFields";
 
@@ -38,7 +40,8 @@ const ACTION_LABEL: Record<ProcAction, string> = { complete: "完了", skip: "�
 export default function CaseAndonPage() {
   const { id } = useParams<{ id: string }>();
   const s = useAppState();
-  const { me } = useMe();
+  const { me, can } = useMe();
+  const lst = useLinkStatus();
   const [open, setOpen] = useState<string | null>(null);
   const [multi, setMulti] = useState(false);
   const [sel, setSel] = useState<Set<string>>(new Set());
@@ -95,12 +98,26 @@ export default function CaseAndonPage() {
 
   return (
     <div className="mx-auto max-w-4xl">
+      <div className="mb-3 empty:hidden">
+        <AndonDupCard only={cs.id} admin={can("masters.edit") || can("settings.edit")} />
+      </div>
       {/* ヘッダー */}
       <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="text-xs font-semibold tracking-widest text-brand">🏮 案件進捗</div>
           <h1 className="mt-0.5 text-2xl font-bold tracking-tight">{cs.title}</h1>
           <div className="text-sm text-muted">{customer?.name} 様</div>
+          {s.settings.extLink?.andon?.on && (
+            <div className="mt-1 text-xs">
+              {t.ext?.id ? (
+                <span className="text-ok">● ANDONとつながっています{lst.lastRun ? `（${new Date(lst.lastRun).toLocaleTimeString("ja-JP", { hour: "2-digit", minute: "2-digit", second: "2-digit" })} に確認）` : ""}</span>
+              ) : t.ext ? (
+                <span className="text-warn">● ANDONとはつながっていません（同じお客様の案件がANDONにあれば自動でつなぎます）</span>
+              ) : (
+                <span className="text-muted">● ANDONに登録しています…</span>
+              )}
+            </div>
+          )}
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StatusTag status={t.status} onClick={() => setStatusOpen(true)} />

@@ -416,11 +416,58 @@ export function importFromAndon(x: Obj): { title: string; customerName: string; 
   return { title: name, customerName, address: String(f.address ?? ""), inquiryDate: f.occurred_at as string | null, source: canPullAndon("source", f.source) ? (f.source as InquirySource) : undefined, flat: f };
 }
 
-/** 名前で同じ案件らしいものを探す（最初の突き合わせ用） */
+/** 名前の比べ方：地名（「都留市　」など）・空白・敬称・工事名を除いた「お名前の部分」 */
+export function nameKey(s: string): string {
+  let t = s.normalize("NFKC").trim();
+  // 先頭の地名＋区切り（例：都留市　山下米平様邸 / 山梨県都留市 山下様）
+  t = t.replace(/^(\S{1,4}[都道府県])?\S{1,6}?[市町村区郡]\s+/, "");
+  return t
+    .replace(/\s/g, "")
+    .replace(/(様邸|邸|様|さん|殿).*$/, "");
+}
+
+/** 名前で同じ案件らしいものを探す（地名の有無・空白・「様邸」の違いは同じとみなす） */
 export function sameName(a: string | null | undefined, b: string | null | undefined): boolean {
-  const key = (s: string) => s.normalize("NFKC").replace(/\s/g, "").replace(/(様邸|邸|様|さん).*$/, "");
   if (!a || !b) return false;
-  const ka = key(a);
-  const kb = key(b);
-  return ka.length >= 2 && kb.length >= 2 && (ka === kb || (ka.length >= 3 && kb.length >= 3 && (ka.startsWith(kb) || kb.startsWith(ka))));
+  const ka = nameKey(a);
+  const kb = nameKey(b);
+  if (ka.length < 2 || kb.length < 2) return false;
+  if (ka === kb) return true;
+  if (ka.length < 3 || kb.length < 3) return false;
+  // 片方に地名や工事名がくっついているとき（区切りなし）
+  // 後ろが同じときは、前についているのが地名（2文字以上で「市・町・村・区・郡・県」で終わる）のときだけ
+  const place = (long: string, short: string) => long.endsWith(short) && /^\S{2,}[都道府県市町村区郡]$/.test(long.slice(0, long.length - short.length));
+  return ka.startsWith(kb) || kb.startsWith(ka) || place(ka, kb) || place(kb, ka);
+}
+
+const RESOLVED = new Set(["完了", "不要"]);
+/**
+ * あとから同じ案件だとわかってつなぐときの「前回の値」。
+ * - 工程：どちらか片方だけ完了/不要なら、進んでいる方にそろえる。それ以外はANDONにそろえる
+ * - 案件の項目：ANDONにそろえる。ただしANDONが空で、こちらに入っているものはANDONへ書く
+ */
+export function linkBases(nos: Flat, ext: Flat, nosProcs: Record<string, Flat>, extProcs: Record<string, Flat>): { base: Flat; procs: Record<string, Flat> } {
+  const pick = (n: Flat, e: Flat) => {
+    const b: Flat = {};
+    for (const k of new Set([...Object.keys(n), ...Object.keys(e)])) {
+      const nv = n[k] ?? null;
+      const ev = e[k] ?? null;
+      b[k] = (ev === null || ev === "") && nv !== null && nv !== "" ? ev : nv;
+    }
+    return b;
+  };
+  const procs: Record<string, Flat> = {};
+  for (const [name, e] of Object.entries(extProcs)) {
+    const n = nosProcs[name];
+    if (!n) continue;
+    const b = pick(n, e);
+    const nr = RESOLVED.has(String(n.status));
+    const er = RESOLVED.has(String(e.status));
+    // こちらだけ進んでいる → base をANDONの値に（＝こちらが変わった扱いでANDONへ書く）
+    if (nr && !er) b.status = e.status;
+    // それ以外（ANDONだけ進んでいる・どちらも同じくらい）→ base をこちらの値に（＝ANDONの内容を写す）
+    else b.status = n.status;
+    procs[name] = b;
+  }
+  return { base: pick(nos, ext), procs };
 }

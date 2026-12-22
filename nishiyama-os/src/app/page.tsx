@@ -11,6 +11,7 @@ import { jpDate, jpDateTime, todayIso } from "@/lib/util/id";
 import { followState, liveContracts, monthKey } from "@/lib/domain/sales";
 import { receivables } from "@/lib/domain/invoice";
 import { MorningBrief } from "@/components/MorningBrief";
+import { AndonDupCard } from "@/components/link/AndonDupCard";
 import { HomeAgenda } from "@/components/HomeAgenda";
 import { approvalQueue } from "@/lib/domain/approvals";
 import { urgentTasks, groupTasks, type Task } from "@/lib/domain/tasks";
@@ -80,6 +81,9 @@ export default function Home() {
 
   return (
     <div className="mx-auto max-w-6xl">
+      <div className="mb-4 empty:hidden">
+        <AndonDupCard admin={can("masters.edit") || can("settings.edit")} />
+      </div>
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>
           <div className="text-sm text-muted">{new Date().toLocaleDateString("ja-JP", { year: "numeric", month: "long", day: "numeric", weekday: "long" })}</div>

@@ -978,6 +978,8 @@ export interface ExtLinkSettings {
     /** 突き合わせで「つながない」にしたANDONの案件ID（こちらの案件は ext.id="" で印をつける） */
     ignore: string[];
     since: string;
+    /** 「別の案件です（ダブりではない）」にした組み合わせ */
+    notDup?: string[];
   };
 }
 

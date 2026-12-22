@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { enc, merge3, nosMqFlat, planBook, planMq, planTrack, extAndonFlat, sameName } from "./extsync";
+import { enc, linkBases, merge3, nosMqFlat, planBook, planMq, planTrack, extAndonFlat, sameName } from "./extsync";
 import { newV, type MqProject } from "./mq";
 import type { AndonTrack } from "./andon";
 import type { Case } from "./types";
@@ -109,5 +109,25 @@ describe("planTrack", () => {
   it("sameName", () => {
     expect(sameName("架空D様邸", "架空D 様")).toBe(true);
     expect(sameName("架空D様邸", "架空E様邸")).toBe(false);
+    // 地名がついている・空白の違い
+    expect(sameName("架空市　山下架空様邸", "山下 架空")).toBe(true);
+    expect(sameName("架空市山下架空様邸", "山下架空様邸 外壁塗装")).toBe(true);
+    expect(sameName("山梨県架空市 山下架空様", "山下架空")).toBe(true);
+    expect(sameName("架空市　山下架空様邸", "山下架太様邸")).toBe(false);
+    // 苗字が「町」で始まる人を地名と間違えない
+    expect(sameName("町田架空様邸", "町田架空")).toBe(true);
+    expect(sameName("町田架空様邸", "田架空")).toBe(false);
+  });
+  it("あとからつなぐときは、工程を進んでいる方にそろえる", () => {
+    const n = { status: "進行中", name: "架空D様邸", address: "架空市1" };
+    const e = { status: "進行中", name: "架空市 架空D様邸", address: null };
+    const r = linkBases(n, e, { 商談: { status: "未完了", due_date: null, note: null }, 現地調査: { status: "完了", due_date: null, note: null } }, { 商談: { status: "完了", due_date: null, note: null }, 現地調査: { status: "未完了", due_date: null, note: null } });
+    const m1 = merge3({ status: "未完了", due_date: null, note: null }, { status: "完了", due_date: null, note: null }, r.procs["商談"]);
+    expect(m1.pull).toEqual({ status: "完了" }); // ANDONで済 → こちらへ
+    const m2 = merge3({ status: "完了", due_date: null, note: null }, { status: "未完了", due_date: null, note: null }, r.procs["現地調査"]);
+    expect(m2.push).toEqual({ status: "完了" }); // こちらで済 → ANDONへ
+    const m3 = merge3(n, e, r.base);
+    expect(m3.pull).toEqual({ name: "架空市 架空D様邸" }); // 名前はANDONにそろえる
+    expect(m3.push).toEqual({ address: "架空市1" }); // ANDONが空の項目はこちらから入れる
   });
 });
