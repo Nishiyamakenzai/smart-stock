@@ -1,6 +1,6 @@
 "use client";
 /**
- * 現場管理マスターシート（A4横）。画面でそのまま書き込め、そのまま印刷・PDF保存できる。
+ * 現場管理マスターシート（A3横で印刷。画面はA4横の大きさで、印刷のときに1.41倍に広げる）。画面でそのまま書き込め、そのまま印刷・PDF保存できる。
  * 自動で入れた欄はうっすら色が付く（印刷には出ない）。
  */
 import type { ReactNode } from "react";
@@ -11,11 +11,26 @@ import { cx } from "@/components/ui";
 const B = "border border-black/70";
 const cell = "bg-transparent outline-none focus:bg-yellow-50 print:focus:bg-transparent print:placeholder:text-transparent w-full";
 
-function T({ v, on, auto, className, placeholder }: { v: string; on: (v: string) => void; auto?: boolean; className?: string; placeholder?: string }) {
-  return <input value={v} placeholder={placeholder} onChange={(e) => on(e.target.value)} className={cx(cell, "h-full px-1", !className?.includes("text-[") && "text-[9px]", auto && "bg-sky-50 print:bg-transparent", className)} />;
+/** 印刷では、入力欄ではなく文字そのものを出す（長くても折り返して全部出る） */
+function P({ v, className }: { v: string; className?: string }) {
+  return <span className={cx("hidden whitespace-pre-wrap break-words px-1 leading-tight print:block", !className?.includes("text-[") && "text-[9px]", className?.replace(/\bh-\S+/g, ""))}>{v}</span>;
 }
+function T({ v, on, auto, className, placeholder }: { v: string; on: (v: string) => void; auto?: boolean; className?: string; placeholder?: string }) {
+  return (
+    <>
+      <input value={v} placeholder={placeholder} onChange={(e) => on(e.target.value)} className={cx(cell, "h-full px-1 print:hidden", !className?.includes("text-[") && "text-[9px]", auto && "bg-sky-50", className)} />
+      <P v={v} className={className} />
+    </>
+  );
+}
+/** 複数行。文字が増えたら欄も広がる（画面でも全部見える） */
 function A({ v, on, auto, rows = 2, className }: { v: string; on: (v: string) => void; auto?: boolean; rows?: number; className?: string }) {
-  return <textarea value={v} rows={rows} onChange={(e) => on(e.target.value)} className={cx(cell, "resize-none px-1 leading-tight", !className?.includes("text-[") && "text-[9px]", auto && "bg-sky-50 print:bg-transparent", className)} />;
+  return (
+    <>
+      <textarea value={v} rows={rows} onChange={(e) => on(e.target.value)} className={cx(cell, "resize-none px-1 leading-tight [field-sizing:content] print:hidden", !className?.includes("text-[") && "text-[9px]", auto && "bg-sky-50", className)} style={{ minHeight: `${rows * 1.25}em` }} />
+      <P v={v} className={className} />
+    </>
+  );
 }
 /** 日付欄：表示は「4/7」の短い形。空欄は印刷で空白のまま（手書き用）。タップでカレンダー */
 function D({ v, on, auto, full }: { v?: string; on: (v: string | undefined) => void; auto?: boolean; full?: boolean }) {
@@ -51,6 +66,9 @@ function H({ children, className }: { children: ReactNode; className?: string })
   return <div className={cx("text-[8.5px] font-bold leading-tight", className)}>{children}</div>;
 }
 
+/** 前の区分名を今の呼び方に */
+const groupLabel = (g: string) => (g === "付帯防水" ? "付帯部" : g);
+
 export function SiteSheetView({ sheet }: { sheet: SiteSheet }) {
   const set = (fn: (s: SiteSheet) => void) => patchSiteSheet(sheet.id, fn);
   const auto = (k: string) => sheet.auto.includes(k);
@@ -61,8 +79,12 @@ export function SiteSheetView({ sheet }: { sheet: SiteSheet }) {
     return (
       <tr key={st.no} className={cx("h-[5mm]", off && "text-black/35")} style={off ? { background: "linear-gradient(to top right, transparent calc(50% - .5px), rgba(0,0,0,.45) 50%, transparent calc(50% + .5px))" } : undefined}>
         <td className={cx(B, "text-center")}>{st.no}</td>
-        <td className={cx(B, "text-center text-[8px]")}>{st.group}</td>
-        <td className={cx(B, "px-0.5")}>{extra ? <T v={st.name} on={(v) => up((x) => void (x.name = v))} placeholder="No.　の後｜" /> : <span className={cx(off && "line-through")}>{st.name}</span>}</td>
+        <td className={B}>
+          <A v={groupLabel(st.group)} on={(v) => up((x) => void (x.group = v))} rows={1} className="text-center text-[8px]" />
+        </td>
+        <td className={cx(B, "px-0.5")}>
+          <A v={st.name} on={(v) => up((x) => void (x.name = v))} rows={1} className={cx("text-[9px]", off && "line-through")} />
+        </td>
         <td className={cx(B, "text-center", auto("excluded") && !extra && "bg-sky-50 print:bg-transparent")}>{!extra && <C v={st.excluded} on={(v) => up((x) => void (x.excluded = v))} />}</td>
         <td className={B}>
           <D v={st.planned} on={(v) => up((x) => void (x.planned = v))} />
@@ -92,9 +114,9 @@ export function SiteSheetView({ sheet }: { sheet: SiteSheet }) {
   };
 
   return (
-    <div className="a4-landscape mx-auto bg-white p-[6mm] text-[9px] leading-tight text-black shadow-lg print:shadow-none" style={{ width: "297mm", minHeight: "209mm", fontFamily: "'Noto Sans JP', 'Hiragino Sans', sans-serif" }}>
+    <div className="a4-landscape site-sheet-a3 mx-auto bg-white p-[6mm] text-[9px] leading-tight text-black shadow-lg print:shadow-none" style={{ width: "297mm", minHeight: "209mm", fontFamily: "'Noto Sans JP', 'Hiragino Sans', sans-serif" }}>
       {/* 1行目 */}
-      <div className="grid grid-cols-[52mm_40mm_1fr_30mm_44mm_26mm] items-stretch">
+      <div className="grid grid-cols-[50mm_38mm_1fr_30mm_80mm_22mm] items-stretch">
         <div className={cx(B, "flex items-center px-2 text-[15px] font-bold")}>現場管理マスターシート</div>
         <div className={cx(B, "flex items-center px-2 text-[10px] font-semibold")}>株式会社西山建材工業</div>
         <div className={cx(B, "flex items-center gap-1 px-1")}>
@@ -107,7 +129,7 @@ export function SiteSheetView({ sheet }: { sheet: SiteSheet }) {
         </div>
         <div className={cx(B, "flex items-center gap-1 px-1")}>
           <span className="whitespace-nowrap">保証年数</span>
-          <T v={sheet.warranty} on={(v) => set((s) => void (s.warranty = v))} auto={auto("warranty")} />
+          <A v={sheet.warranty} on={(v) => set((s) => void (s.warranty = v))} auto={auto("warranty")} rows={1} className="text-[8.5px]" />
         </div>
         <div className={cx(B, "flex items-center justify-center px-1 text-center")}>
           <C v={sheet.pocketDone} on={(v) => set((s) => void (s.pocketDone = v))} label={<span>現場ポケット<br />入力済</span>} />

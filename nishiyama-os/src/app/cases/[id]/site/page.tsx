@@ -53,7 +53,7 @@ export default function SitePage() {
       )}
       <div className="no-print flex flex-wrap items-center gap-2">
         <Button variant="primary" onClick={() => window.print()}>
-          印刷・PDF保存
+          印刷・PDF保存（A3横）
         </Button>
         <Button
           onClick={() => {

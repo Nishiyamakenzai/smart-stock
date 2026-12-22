@@ -148,5 +148,21 @@ body {
   .a4-landscape + .a4-landscape {
     break-before: page;
   }
+  /* 現場管理シートはA3横（A4横の大きさで作って、1.41倍に広げる） */
+  @page sheeta3 {
+    size: A3 landscape;
+    margin: 0;
+  }
+  .site-sheet-a3 {
+    page: sheeta3;
+    zoom: 1.414;
+  }
+  /* シートの外側の幅の制限・余白を外して、用紙の左上から出す */
+  *:has(> * .site-sheet-a3),
+  *:has(> .site-sheet-a3) {
+    max-width: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+  }
 }
 
