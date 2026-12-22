@@ -3,6 +3,8 @@
  * 契約・見積・取り込んだ見積書から「分かる所だけ」自動で埋める。残りは現場で書き足す前提。
  */
 import { SITE_FLAGS, type EstimatePlan, type SitePaintRow, type SiteSheet, type SiteStep } from "./types";
+import { warrantyLabel } from "./doc-import";
+const WARRANTY_ORDER = ["外壁工事", "屋根工事", "付帯部", "防水工事"];
 import { normalizeJa } from "./suborder";
 
 const STEP_DEFS: [string, string][] = [
@@ -102,10 +104,15 @@ export function planFacts(plan: EstimatePlan | undefined) {
     p.product.push(shortPaint(l.name));
     p.cans = Math.round((p.cans + l.qty) * 100) / 100;
   }
+  // 保証は「外壁工事〇年／屋根工事〇年／付帯部〇年」だけ（仮設・足場などや、明細の金額はのせない）
+  const seen = new Set<string>();
   const warranty = (plan?.warranty ?? [])
-    .filter((w) => w.years > 0)
-    .map((w) => `${w.label.replace(/塗装工事|工事/, "").replace("付帯", "付帯部")}${w.years}年`)
-    .join("/");
+    .filter((w) => w.years > 0 && w.years <= 30)
+    .map((w) => ({ label: warrantyLabel(w.label), years: w.years }))
+    .filter((w): w is { label: string; years: number } => !!w.label && !seen.has(w.label) && !!seen.add(w.label))
+    .sort((a, b) => WARRANTY_ORDER.indexOf(a.label) - WARRANTY_ORDER.indexOf(b.label))
+    .map((w) => `${w.label}${w.years}年`)
+    .join("／");
   return { roofPaint, wallPaint, sealing, accessory, waterproof, photocat, scaffold, paints, warranty };
 }
 
@@ -140,6 +147,7 @@ export function autoFillSiteSheet(sheet: SiteSheet, ctx: SiteContext, overwrite 
     // replan = プランを選び直したとき。プランから決まる欄（保証・対象外・塗料）を入れ直す
     const po = overwrite || replan;
     if (po) s.warranty = f.warranty;
+    else if (!f.warranty && auto.has("warranty")) s.warranty = "";
     else put("warranty", f.warranty);
     if (po || auto.has("noRoof") || !s.auto.length) {
       s.noRoof = !f.roofPaint;

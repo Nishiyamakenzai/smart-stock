@@ -313,8 +313,9 @@ export function parseDocument(items: PosItem[]): ImportedDoc {
   for (const r of rows) {
     const yi = r.items.findIndex((i) => /^\d+年/.test(flat(i.str)));
     if (yi <= 0) continue;
-    const label = joinItems(r.items.slice(0, yi)).trim();
-    if (!/工事|外壁|屋根|付帯|防水/.test(label) || label.length > 20) continue;
+    // 同じ行に明細（例「1 仮設 125,728」）がくっついていることがあるので、年数のすぐ前の工事の種類だけを使う
+    const label = warrantyLabel(joinItems(r.items.slice(Math.max(0, yi - 3), yi)));
+    if (!label || doc.warranty.some((w) => w.label === label)) continue;
     doc.warranty.push({ label, years: Number(flat(r.items[yi].str).match(/^(\d+)/)![1]) });
   }
 
@@ -476,4 +477,16 @@ export function parseDocuments(items: PosItem[]): ImportedDoc[] {
     d.unreadable ||= d.customerName.includes(UNREADABLE);
   }
   return docs;
+}
+
+/**
+ * 保証の行の見出しから、工事の種類だけを取り出す（外壁工事・屋根工事・付帯部・防水工事）。
+ * 種類が分からないもの（仮設・足場など）は null。いちばん後ろ（年数に近い方）の種類を使う。
+ */
+export function warrantyLabel(raw: string): string | null {
+  const t = raw.normalize("NFKC").replace(/\s/g, "");
+  const all = [...t.matchAll(/外壁|屋根|付帯|防水/g)];
+  const k = all.at(-1)?.[0];
+  if (!k) return null;
+  return k === "付帯" ? "付帯部" : `${k}工事`;
 }

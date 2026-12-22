@@ -107,7 +107,7 @@ describe("現場シートの自動入力", () => {
     expect(filled.customer).toContain("山田 太郎様");
     expect(filled.siteAddress).toBe("山梨県テスト市1-2-3");
     expect(filled.startDate).toBe("2027-02-01");
-    expect(filled.warranty).toContain("外壁10年");
+    expect(filled.warranty).toContain("外壁工事10年");
     expect(filled.noRoof).toBe(true);
   });
 
