@@ -8,10 +8,12 @@
  * - 段取り（うちの基本）：足場 → 洗浄 → 下地 → シーリング（基本3日）→ 養生（丸1日・他と重ねない）
  *   → 屋根 下塗り・中塗り → 付帯部 下塗り・中塗り → 外壁 下・中・上塗り（1日1工程。4回塗りなら上塗りをもう1日）
  *   → 屋根 上塗り → 付帯部 上塗り → 防水 → 検査・片付け → 足場解体
- * - 契約の工期に収まらないときは、屋根の下塗り・中塗りをシーリングの日に並行させて詰める
+ * - 契約の工期に収まらないときは、別の場所の作業を同じ日に重ねて、収まるまで段階的に詰める（PACK_LABELS）
+ *   同じ場所の塗り重ね（下→中→上）は乾燥が要るので、自動では同じ日にしない
  * 天気予報は気象庁の予報（出典：気象庁ホームページ）を使う。予報が無い先の日は天気を考えない。
  */
-import type { Quantities, SiteStep } from "./types";
+import { normalizeJa } from "./suborder";
+import type { EstimateLine, Quantities, SiteStep } from "./types";
 
 export type WeatherKind = "paint" | "outdoor" | "none";
 
@@ -135,9 +137,17 @@ export interface PlanOptions {
   /** 外壁・屋根の塗り回数（3回が基本。4回なら上塗りをもう1日） */
   wallCoats?: number;
   roofCoats?: number;
-  /** 屋根の下塗り・中塗りをシーリングの日に並行する（工期を詰めるとき） */
-  roofWithSealing?: boolean;
+  /** 工期を詰める段階（0=詰めない。1〜4は PACK_LABELS の順に、上の段階も含む） */
+  pack?: number;
 }
+
+/** 工期に収めるために重ねる作業（上から順に試す） */
+export const PACK_LABELS = [
+  "屋根の下塗り・中塗りをシーリングの日に並行",
+  "付帯部を外壁を塗る日に並行",
+  "屋根の上塗り・防水を外壁を塗る日に並行",
+  "養生撤去・立会い検査・最終清掃を、直前の工程と同じ日に",
+];
 
 export interface PlannedStep {
   no: string;
@@ -178,7 +188,30 @@ export function planSteps(steps: Pick<SiteStep, "no" | "name" | "excluded" | "do
     return x;
   };
   day = nextWork(day);
-  const list = orderSteps(steps.filter((s) => !s.excluded && s.name.trim()));
+  const pack = o.pack ?? 0;
+  let list = orderSteps(steps.filter((s) => !s.excluded && s.name.trim()));
+  // 付帯部を外壁の日に重ねるときは、外壁の日を先に決める
+  const isLowTrim = (n: string) => /付帯/.test(n) && !/上塗/.test(n);
+  if (pack >= 2 && list.some((s) => /外壁.*塗/.test(s.name))) {
+    const low = list.filter((s) => isLowTrim(s.name));
+    const rest = list.filter((s) => !isLowTrim(s.name));
+    const at = rest.reduce((m, s, i) => (/外壁.*塗/.test(s.name) ? i : m), -1);
+    list = [...rest.slice(0, at + 1), ...low, ...rest.slice(at + 1)];
+  }
+  const wallDays: string[] = []; // 外壁を塗る日
+  const lastOf = (re: RegExp) => out.filter((x) => re.test(x.name)).map((x) => x.endDate).sort().at(-1) ?? "";
+  /** 詰めるとき、ほかの作業と同じ日に重ねる日（重ねられなければ undefined） */
+  const sharedDay = (name: string, kind: WeatherKind): string | undefined => {
+    const ok = (d: string) => !badDay(kind, o.weather?.get(d));
+    if (pack >= 2 && /付帯/.test(name)) {
+      const c = wallDays.filter((d) => ok(d) && d > lastOf(/付帯/));
+      return /上塗/.test(name) ? c.at(-1) : c[0];
+    }
+    if (pack >= 3 && /屋根.*上塗/.test(name)) return wallDays.find((d) => ok(d) && d > lastOf(/屋根.*塗/));
+    if (pack >= 3 && /防水/.test(name)) return wallDays.filter(ok).at(-1);
+    if (pack >= 4 && /養生撤去|立会|清掃|完工写真/.test(name)) return lastOf(/./) || undefined;
+    return undefined;
+  };
   const sealingDays: string[] = []; // 並行に使えるシーリングの日
   for (const s of list) {
     const r = ruleOf(s.name);
@@ -199,13 +232,18 @@ export function planSteps(steps: Pick<SiteStep, "no" | "name" | "excluded" | "do
       continue;
     }
     // 屋根の下塗り・中塗りをシーリングの2日目以降に並行（工期を詰めるとき）
-    if (o.roofWithSealing && /屋根.*(下|中)塗/.test(s.name) && !/上塗/.test(s.name)) {
+    if (pack >= 1 && /屋根.*(下|中)塗/.test(s.name) && !/上塗/.test(s.name)) {
       const i = sealingDays.findIndex((d) => !badDay(r.kind, o.weather?.get(d)));
       if (i >= 0) {
         const d = sealingDays.splice(0, i + 1)[i];
         out.push({ no: s.no, name: s.name, date: d, endDate: d, days, kind: r.kind });
         continue;
       }
+    }
+    const shared = days <= 1 ? sharedDay(s.name, r.kind) : undefined;
+    if (shared) {
+      out.push({ no: s.no, name: s.name, date: shared, endDate: shared, days, kind: r.kind });
+      continue;
     }
     if (used > 0 && (used + days > 1 || r.exclusive)) {
       day = nextWork(addDaysIso(day, 1));
@@ -237,6 +275,7 @@ export function planSteps(steps: Pick<SiteStep, "no" | "name" | "excluded" | "do
       }
     }
     if (/シーリング|コーキング/.test(s.name)) sealingDays.push(...span.slice(1));
+    if (/外壁.*塗/.test(s.name)) wallDays.push(...span);
     out.push({ no: s.no, name: s.name, date: start, endDate: end, days, kind: r.kind, moved });
   }
   return out;
@@ -296,7 +335,7 @@ export interface AutoPlan {
   compressed: string[];
 }
 
-/** 契約の工期（endBy）に収まるように組む。はみ出すときは屋根をシーリングと並行させて詰める */
+/** 契約の工期（endBy）に収まるように組む。はみ出すときは、収まるまで段階的に作業を重ねて詰める */
 export function autoPlan(steps: Pick<SiteStep, "no" | "name" | "excluded" | "done" | "days">[], q: Q, o: PlanOptions & { endBy?: string }): AutoPlan {
   const lastEnd = (p: PlannedStep[]) => p.map((x) => x.endDate).sort().at(-1);
   const measure = (p: PlannedStep[]) => {
@@ -308,10 +347,20 @@ export function autoPlan(steps: Pick<SiteStep, "no" | "name" | "excluded" | "don
   const base = planSteps(steps, q, o);
   const m = measure(base);
   if (!m.overBy) return { steps: base, ...m, endBy: o.endBy, compressed: [] };
-  const tight = planSteps(steps, q, { ...o, roofWithSealing: true });
-  const m2 = measure(tight);
-  if (m2.end && m.end && m2.end < m.end) return { steps: tight, ...m2, endBy: o.endBy, compressed: ["屋根の下塗り・中塗りをシーリングの日に並行"] };
-  return { steps: base, ...m, endBy: o.endBy, compressed: [] };
+  // 収まった段階で止める。最後まで収まらなければ、いちばん早く終わる案を出す
+  const key = (p: PlannedStep[]) => p.map((x) => `${x.no}:${x.date}`).sort().join();
+  let best: AutoPlan = { steps: base, ...m, endBy: o.endBy, compressed: [] };
+  let prev = key(base);
+  const used: string[] = [];
+  for (let pack = 1; pack <= PACK_LABELS.length; pack++) {
+    const p = planSteps(steps, q, { ...o, pack });
+    if (key(p) !== prev) used.push(PACK_LABELS[pack - 1]);
+    prev = key(p);
+    const mp = measure(p);
+    if (mp.end && best.end && mp.end < best.end) best = { steps: p, ...mp, endBy: o.endBy, compressed: [...used] };
+    if (!mp.overBy) break;
+  }
+  return best;
 }
 
 /** 現場シートの工程を、いまの段取りに合わせる（付帯部を「下塗り・中塗り」と「上塗り」に分ける） */
@@ -395,4 +444,85 @@ export function parseJma(json: unknown, areaName = "東部・富士五湖", temp
     }
   }
   return [...days.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+/** 見積から読んだ塗り回数 */
+export interface CoatsRead {
+  total: number;
+  /** 下塗りの回数（塗料の行から。分からなければ undefined） */
+  under?: number;
+  /** 施工費の行に書いてある回数（塗料の行と食い違うときだけ） */
+  laborSays?: number;
+}
+
+/**
+ * 見積の明細から塗り回数を読む。
+ * 塗料の行（下塗り1回・上塗り2回 など）の合計を優先し、無ければ施工費の行（ローラー3回塗り など）、それも無ければ3回。
+ */
+export function readCoats(lines: Pick<EstimateLine, "category" | "name" | "spec" | "unit">[], category: string): CoatsRead {
+  const text = (l: (typeof lines)[number]) => normalizeJa(`${l.name} ${l.spec.join(" ")}`).replace(/一回/g, "1回").replace(/二回/g, "2回").replace(/三回/g, "3回").replace(/四回/g, "4回");
+  const mine = lines.filter((l) => l.category === category);
+  const num = (t: string, re: RegExp) => Number(t.match(re)?.[1] ?? 0);
+  let under = 0;
+  let top = 0;
+  for (const t of mine.filter((l) => l.unit === "缶").map(text)) {
+    const u = num(t, /下塗り?\s*(\d)\s*回/);
+    const m = num(t, /中塗り?\s*(\d)\s*回/);
+    const up = num(t, /上塗り?\s*(\d)\s*回/);
+    // 同じ場所に塗料が2種類あっても（色分けなど）足さない
+    under = Math.max(under, u || (!up && /下塗|シーラー|プライマー|フィラー|サーフェーサー/.test(t) ? 1 : 0));
+    top = Math.max(top, m + up);
+  }
+  const labor = mine
+    .filter((l) => l.unit !== "缶")
+    .map(text)
+    .filter((t) => /塗|施工費/.test(t))
+    .map((t) => num(t, /(\d)\s*回\s*塗/))
+    .find((n) => n > 0);
+  if (!top) return { total: labor ?? 3 };
+  const total = under + top;
+  return { total, under, laborSays: labor && labor !== total ? labor : undefined };
+}
+
+type CoatPart = "屋根" | "外壁";
+const coatSteps = <T extends Pick<SiteStep, "name">>(steps: T[], part: CoatPart) => (["下塗", "中塗", "上塗"] as const).map((k) => steps.find((x) => new RegExp(`^${part}.*${k}`).test(x.name)));
+
+/** 下・中・上のうち一部だけ不要にしてある（＝人が回数を決めた）ときの回数 */
+export function liveCoats(steps: Pick<SiteStep, "name" | "excluded">[], part: CoatPart): number | undefined {
+  const all = coatSteps(steps, part);
+  const live = all.filter((x) => x && !x.excluded).length;
+  return live > 0 && live < 3 && all.every(Boolean) ? live : undefined;
+}
+
+/**
+ * 塗り回数に合わせて、下・中・上塗りの行の要・不要をそろえる（steps を書きかえる）。
+ * 2回塗り：下塗り材が無ければ 中＋上、あれば 下＋上。その場所を塗らない現場・もう回数が合っている現場は触らない。
+ */
+export function applyCoats(steps: Pick<SiteStep, "name" | "excluded" | "done">[], part: CoatPart, coats: number, under?: number): void {
+  const [lo, mid, top] = coatSteps(steps, part);
+  if (!lo || !mid || !top) return;
+  const live = [lo, mid, top].filter((x) => !x.excluded).length;
+  if (!live || live === Math.min(3, coats)) return;
+  const drop = coats >= 3 ? [] : coats === 1 ? [lo, mid] : [under === 0 ? lo : mid];
+  for (const x of [lo, mid, top]) if (!x.done) x.excluded = drop.includes(x);
+}
+
+/** 工程表の行の並び。手で決めた並びがあればそれ、無ければ日付順。並びに無い行（あとで足した工程）は日付の合う所へ */
+export function sortRows<T extends { no: string; date?: string }>(rows: T[], order?: string[]): T[] {
+  const byDate = [...rows].sort((a, z) => (a.date ?? "9").localeCompare(z.date ?? "9"));
+  if (!order?.length) return byDate;
+  const at = new Map(order.map((no, i) => [no, i]));
+  const out = byDate.filter((x) => at.has(x.no)).sort((a, z) => at.get(a.no)! - at.get(z.no)!);
+  for (const x of byDate.filter((y) => !at.has(y.no))) {
+    const i = out.findIndex((y) => (y.date ?? "9") > (x.date ?? "9"));
+    out.splice(i < 0 ? out.length : i, 0, x);
+  }
+  return out;
+}
+
+/** 行を上下に動かしたあとの並び（to は動かす先の行番号） */
+export function moveRow(order: string[], no: string, to: number): string[] {
+  const rest = order.filter((x) => x !== no);
+  rest.splice(Math.max(0, Math.min(rest.length, to)), 0, no);
+  return rest;
 }

@@ -91,3 +91,66 @@ describe("日曜は休み（手で直すとき）", () => {
     expect(nextWorkDay("2026-12-20", o)).toBe("2026-12-21");
   });
 });
+
+import { applyCoats, liveCoats, moveRow, readCoats, sortRows } from "./schedule";
+import { blankSiteSheet } from "./site-sheet";
+describe("塗り回数と工期（小さい現場）", () => {
+  const line = (category: string, name: string, spec: string[], unit: string) => ({ category, name, spec, unit }) as never;
+  const lines = [
+    line("外壁工事", "エポパワーシーラー", ["下塗り1回"], "缶"),
+    line("外壁工事", "プラチナリファイン", ["上塗り2回", "21〜26年耐久"], "缶"),
+    line("外壁工事", "施工費", ["ローラー3回塗り"], "㎡"),
+    line("屋根工事", "シャネツトップワンSi-JY", ["上塗り2回"], "缶"),
+    line("屋根工事", "施工費", ["ローラー3回塗り"], "㎡"),
+  ];
+  it("塗料の行を優先して読み、施工費との食い違いを知らせる", () => {
+    expect(readCoats(lines, "外壁工事")).toEqual({ total: 3, under: 1, laborSays: undefined });
+    expect(readCoats(lines, "屋根工事")).toEqual({ total: 2, under: 0, laborSays: 3 });
+    expect(readCoats([line("屋根工事", "施工費", ["ローラー4回塗り"], "㎡")], "屋根工事")).toEqual({ total: 4 });
+    expect(readCoats([], "屋根工事")).toEqual({ total: 3 });
+  });
+  it("2回塗りは行を1つ減らし、3回に戻すと戻る。塗らない現場は触らない", () => {
+    const sh = blankSiteSheet("a", "b", "2027-01-01", "x");
+    const live = (p: string) => sh.steps.filter((x) => x.name.startsWith(p) && !x.excluded).map((x) => x.name);
+    applyCoats(sh.steps, "屋根", 2, 0);
+    expect(live("屋根")).toEqual(["屋根 中塗り", "屋根 上塗り"]);
+    expect(liveCoats(sh.steps, "屋根")).toBe(2);
+    applyCoats(sh.steps, "屋根", 3, 0);
+    expect(live("屋根")).toHaveLength(3);
+    applyCoats(sh.steps, "屋根", 2, 1);
+    expect(live("屋根")).toEqual(["屋根 下塗り", "屋根 上塗り"]);
+    for (const x of sh.steps) if (x.name.startsWith("屋根")) x.excluded = true;
+    applyCoats(sh.steps, "屋根", 3);
+    expect(live("屋根")).toHaveLength(0);
+  });
+  const site = () => {
+    const sh = blankSiteSheet("a", "b", "2027-01-01", "x");
+    for (const x of sh.steps) if (["15", "18"].includes(x.no)) x.excluded = true;
+    applyCoats(sh.steps, "屋根", 2, 0);
+    return sh.steps;
+  };
+  it("3/15〜3/30 の工期に収まり、同じ場所の塗り重ねは別の日のまま", () => {
+    const a = autoPlan(site(), { wall: 51, roof: 79 }, { start: "2027-03-15", offDays: [0], endBy: "2027-03-30" });
+    expect(a.overBy).toBe(0);
+    expect(a.end! <= "2027-03-30").toBe(true);
+    const at = (n: string) => a.steps.find((x) => x.name.startsWith(n))!.date;
+    expect(at("屋根 中塗り") < at("屋根 上塗り")).toBe(true);
+    expect(at("外壁 下塗り") < at("外壁 中塗り") && at("外壁 中塗り") < at("外壁 上塗り")).toBe(true);
+    expect(at("付帯部 下塗り") < at("付帯部 上塗り")).toBe(true);
+    expect(at("足場解体") > at("自社完了検査")).toBe(true);
+    const n = a.steps.filter((x) => x.date === at("養生") && x.name !== "養生");
+    expect(n).toHaveLength(0);
+  });
+  it("どうしても無理な工期は、はみ出しを正直に出す", () => {
+    const a = autoPlan(site(), { wall: 51, roof: 79 }, { start: "2027-03-15", offDays: [0], endBy: "2027-03-20" });
+    expect(a.overBy).toBeGreaterThan(0);
+  });
+  it("行の並び：手で決めた並びを守り、足した工程は日付の所へ入る", () => {
+    const rows = [{ no: "1", date: "2027-03-01" }, { no: "2", date: "2027-03-02" }, { no: "3", date: "2027-03-05" }];
+    const o = moveRow(["1", "2", "3"], "3", 0);
+    expect(o).toEqual(["3", "1", "2"]);
+    expect(sortRows([...rows, { no: "A", date: "2027-03-01" }], ["1", "2", "3"]).map((x) => x.no)).toEqual(["1", "A", "2", "3"]);
+    expect(sortRows(rows, o).map((x) => x.no)).toEqual(o);
+    expect(moveRow(["1", "2", "3"], "1", 1)).toEqual(["2", "1", "3"]);
+  });
+});

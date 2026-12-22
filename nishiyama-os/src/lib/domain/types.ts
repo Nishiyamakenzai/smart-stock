@@ -1007,6 +1007,10 @@ export interface SiteSheet {
   /** 工程表：日曜も作業する（基本は休み）・土曜も休み */
   workSunday?: boolean;
   offSaturday?: boolean;
+  /** 工程表の行の並び（手で上下を入れ替えたとき。無ければ日付順） */
+  scheduleOrder?: string[];
+  /** 工程表で決めた塗り回数（無ければ見積から読む） */
+  coats?: { wall?: number; roof?: number };
   flags: Record<SiteFlag, boolean>;
   notes: string;
   changes: { date: string; content: string; by: string; customerOk: boolean }[];

@@ -11,9 +11,8 @@ import { useAppState } from "@/lib/store/state";
 import { useCaseBundle } from "@/lib/store/selectors";
 import { ensureSiteSheet, patchSiteSheet } from "@/lib/store/actions-orders";
 import { patchContract } from "@/lib/store/actions-sales";
-import { addDaysIso, autoPlan, conflicts, isOffDay, nextWorkDay, quantitiesOf, ruleOf, shiftWorkDays, spanEnd, upgradeSteps, weekday, type AutoPlan, type DayWeather, type PlannedStep } from "@/lib/domain/schedule";
+import { addDaysIso, applyCoats, autoPlan, conflicts, isOffDay, liveCoats, moveRow, nextWorkDay, quantitiesOf, readCoats, ruleOf, shiftWorkDays, sortRows, spanEnd, upgradeSteps, weekday, type AutoPlan, type DayWeather, type PlannedStep } from "@/lib/domain/schedule";
 import { emptyStep } from "@/lib/domain/site-sheet";
-import { coatsOf, normalizeJa } from "@/lib/domain/suborder";
 import { Badge, Button, Callout, Card, Field, Input, Modal, NumberInput, Select, Toggle, cx } from "@/components/ui";
 import type { SiteSheet, SiteStep } from "@/lib/domain/types";
 import { jpDate, todayIso } from "@/lib/util/id";
@@ -35,20 +34,21 @@ export default function SchedulePage() {
   const setSat = (v: boolean) => sheet && patchSiteSheet(sheet.id, (sh) => void (sh.offSaturday = v));
   const setSunday = (v: boolean) => sheet && patchSiteSheet(sheet.id, (sh) => void (sh.workSunday = v));
   const [editNo, setEditNo] = useState<string | "new" | null>(null);
-  const [chain, setChain] = useState(true);
+  const [chain, setChain] = useState(false);
+  const [drag, setDrag] = useState<string | null>(null);
+  const [over, setOver] = useState<string | null>(null);
   const [newYear, setNewYear] = useState(true);
   const [plan, setPlan] = useState<AutoPlan | null>(null);
   const preview = plan?.steps ?? null;
   const setPreview = (p: null) => setPlan(p);
-  // 契約したプランから塗り回数を読む（書いていなければ3回）
+  // 契約したプランから塗り回数を読む（塗料の行 → 施工費の行 → 書いていなければ3回）
   const est = ct ? s.estimates.find((e) => e.id === ct.estimateId) : undefined;
   const cplan = est?.plans.find((p) => p.id === ct?.planId);
-  const coatsIn = (cat: string) => {
-    const l = cplan?.lines.find((x) => x.category === cat && /塗|施工費/.test(normalizeJa(x.name)) && x.unit !== "缶");
-    return l ? coatsOf(l) : 3;
-  };
-  const [wallCoats, setWallCoats] = useState(() => coatsIn("外壁工事"));
-  const [roofCoats, setRoofCoats] = useState(() => coatsIn("屋根工事"));
+  const wallRead = readCoats(cplan?.lines ?? [], "外壁工事");
+  const roofRead = readCoats(cplan?.lines ?? [], "屋根工事");
+  // 優先順：この画面で選んだ回数 → 現場シートで一部を不要にした回数 → 見積
+  const wallCoats = sheet?.coats?.wall ?? liveCoats(sheet?.steps ?? [], "外壁") ?? wallRead.total;
+  const roofCoats = sheet?.coats?.roof ?? liveCoats(sheet?.steps ?? [], "屋根") ?? roofRead.total;
   const [sealingDays, setSealingDays] = useState(3);
   const [endBy, setEndBy] = useState(ct?.endDate ?? sheet?.endDate ?? "");
   const q = quantitiesOf(b.property.quantities);
@@ -68,6 +68,14 @@ export default function SchedulePage() {
   // 付帯部を「下塗り・中塗り」と「上塗り」に分けた工程で組む（古い現場シートもここで分ける）
   const allSteps = [...upgradeSteps(sheet.steps, (no, name, excluded) => ({ ...emptyStep(no, "", name), excluded })), ...sheet.extraSteps.filter((x) => x.name.trim())];
   const steps = allSteps.filter((x) => !x.excluded);
+  /** 塗り回数を選んだら、下・中・上塗りの行もすぐそろえる（ほかの工程の日付は動かさない） */
+  const setCoats = (key: "wall" | "roof", n: number) =>
+    patchSiteSheet(sheet.id, (sh) => {
+      upgrade(sh);
+      sh.coats = { ...sh.coats, [key]: n };
+      applyCoats(sh.steps, key === "wall" ? "外壁" : "屋根", n, (key === "wall" ? wallRead : roofRead).under);
+      fixEnd(sh);
+    });
   const hasPlan = steps.some((x) => x.planned);
   const conf = conflicts(sheet.steps, weather);
   const started = steps.some((x) => x.done);
@@ -89,9 +97,13 @@ export default function SchedulePage() {
     patchSiteSheet(sheet.id, (sh) => {
       upgrade(sh);
       const st = [...sh.steps, ...sh.extraSteps].find((x) => x.no === no);
+      // 手で直しはじめたら、行の並びをいまの見た目で固定する（日付を動かすたびに行が飛ばないように）
+      sh.scheduleOrder ??= rowNos;
       if (st) fn(st, sh);
       fixEnd(sh);
     });
+  /** 行を上下に動かす（並びだけ。日付は変えない） */
+  const moveRowTo = (no: string, to: number) => patchSiteSheet(sheet.id, (sh) => void (sh.scheduleOrder = moveRow(rowNos, no, to)));
   /** 稼働日で n 日ずらす（「後ろもいっしょに」なら、その日以降の未完了の工程もずらす） */
   const shift = (no: string, n: number) =>
     editStep(no, (st, sh) => {
@@ -123,13 +135,23 @@ export default function SchedulePage() {
       }, "工程表に合わせて工期を変更");
   };
 
-  const make = (fromToday: boolean) => setPlan(autoPlan(allSteps, q, { ...opts, notBefore: fromToday ? today : undefined, endBy: endBy || undefined }));
+  /** 塗り回数に合わせて、下・中・上塗りの要・不要をそろえた工程 */
+  const withCoats = () => {
+    const list = structuredClone(allSteps);
+    applyCoats(list, "外壁", wallCoats, wallRead.under);
+    applyCoats(list, "屋根", roofCoats, roofRead.under);
+    return list;
+  };
+  const make = (fromToday: boolean) => setPlan(autoPlan(withCoats(), q, { ...opts, notBefore: fromToday ? today : undefined, endBy: endBy || undefined }));
   const apply = (p: PlannedStep[]) => {
     const byNo = new Map(p.map((x) => [x.no, x]));
     const first = p.filter((x) => x.days > 0).map((x) => x.date).sort()[0];
     const last = p.map((x) => x.endDate).sort().at(-1);
     patchSiteSheet(sheet.id, (sh) => {
       upgrade(sh);
+      applyCoats(sh.steps, "外壁", wallCoats, wallRead.under);
+      applyCoats(sh.steps, "屋根", roofCoats, roofRead.under);
+      sh.scheduleOrder = undefined; // 作り直したら日付順に戻す
       for (const st of [...sh.steps, ...sh.extraSteps]) {
         const x = byNo.get(st.no);
         if (x && !st.done) st.planned = x.date;
@@ -148,18 +170,24 @@ export default function SchedulePage() {
   // 表示する予定（プレビューがあればそれ）
   const shown: { no: string; name: string; date?: string; endDate?: string; done?: string; moved?: string }[] = preview
     ? [...preview].sort((a, z) => a.date.localeCompare(z.date)).map((p) => ({ ...p, done: sheet.steps.find((x) => x.no === p.no)?.done }))
-    : steps
-        .map((x) => {
-          const d = daysOf(x);
-          const end = x.planned ? spanEnd(x.planned, d, opts) : undefined;
-          return { no: x.no, name: x.name, date: x.done ?? x.planned, endDate: x.done ?? end, done: x.done, days: d };
-        })
-        .sort((a, z) => (a.date ?? "9").localeCompare(z.date ?? "9"));
+    : sortRows(
+        steps.map((x) => {
+          const end = x.planned ? spanEnd(x.planned, daysOf(x), opts) : undefined;
+          return { no: x.no, name: x.name, date: x.done ?? x.planned, endDate: x.done ?? end, done: x.done };
+        }),
+        sheet.scheduleOrder,
+      );
+  const rowNos = shown.map((x) => x.no);
   const dates = shown.flatMap((x) => [x.date, x.endDate]).filter((x): x is string => !!x).sort();
   const from = dates[0];
   const to = dates.at(-1);
   const cols: string[] = [];
   if (from && to) for (let d = from, i = 0; d <= to && i < 60; d = addDaysIso(d, 1), i++) cols.push(d);
+  // 前後に動かせるように、画面だけ少し余分に日を出す（印刷には出さない）
+  const pad = new Set<string>();
+  if (from && to && !preview)
+    for (const d of [addDaysIso(from, -1)].concat([1, 2, 3, 4, 5].map((n) => addDaysIso(to, n)))) pad.add(d);
+  const allCols = [...cols, ...pad].sort();
 
   return (
     <div className="mb-24 space-y-4">
@@ -182,8 +210,8 @@ export default function SchedulePage() {
               </Select>
             </Field>
             <Field label="外壁の塗り回数">
-              <Select value={wallCoats} onChange={(e) => setWallCoats(Number(e.target.value))} className="w-28">
-                {[2, 3, 4].map((n) => (
+              <Select value={wallCoats} onChange={(e) => setCoats("wall", Number(e.target.value))} className="w-28">
+                {[1, 2, 3, 4].map((n) => (
                   <option key={n} value={n}>
                     {n}回
                   </option>
@@ -191,8 +219,8 @@ export default function SchedulePage() {
               </Select>
             </Field>
             <Field label="屋根の塗り回数">
-              <Select value={roofCoats} onChange={(e) => setRoofCoats(Number(e.target.value))} className="w-28">
-                {[2, 3, 4].map((n) => (
+              <Select value={roofCoats} onChange={(e) => setCoats("roof", Number(e.target.value))} className="w-28">
+                {[1, 2, 3, 4].map((n) => (
                   <option key={n} value={n}>
                     {n}回
                   </option>
@@ -213,9 +241,17 @@ export default function SchedulePage() {
             </Button>
             {hasPlan && <Button onClick={() => make(true)}>今日から組み直す（雨を避ける）</Button>}
           </div>
+          {([["外壁", wallRead, wallCoats], ["屋根", roofRead, roofCoats]] as const).map(
+            ([part, read, now]) =>
+              read.laborSays && (
+                <p key={part} className="mt-2 text-sm text-warn">
+                  ⚠ 見積の{part}は、塗料の行では{read.total}回（{read.under ? `下塗り${read.under}回＋` : "下塗りなし・"}上塗り{read.total - (read.under ?? 0)}回）、施工費の行では{read.laborSays}回塗りになっています。工程表は{now}回で組みます。
+                </p>
+              ),
+          )}
           <p className="mt-2 text-xs text-muted">
-            段取り：足場 → 洗浄 → 下地 → シーリング → 養生（丸1日・他と重ねない）→ 屋根 下塗り・中塗り → 付帯部 下塗り・中塗り → 外壁 下・中・上塗り（1日1工程）→ 屋根 上塗り → 付帯部 上塗り → 防水 → 検査・片付け → 足場解体。契約の工期に収まらないときは、屋根の下塗り・中塗りをシーリングの日に並行させて詰めます。
-            日曜は休み。塗る工程は降水確率50%以上・最高気温5℃以下の日を避け、足場・洗浄は降水確率80%以上の日を避けます。外壁{q.wall || "—"}㎡・屋根{q.roof || "—"}㎡ から日数を見積もっています。できた工程表は、下の表で ◀ ▶（1日ずらす）・マスを押す（その日に動かす）・✎（日数・名前・不要・完了）で直せます。
+            段取り：足場 → 洗浄 → 下地 → シーリング → 養生（丸1日・他と重ねない）→ 屋根 下塗り・中塗り → 付帯部 下塗り・中塗り → 外壁 下・中・上塗り（1日1工程）→ 屋根 上塗り → 付帯部 上塗り → 防水 → 検査・片付け → 足場解体。契約の工期に収まらないときは、屋根・付帯部など別の場所の作業を同じ日に重ねて、収まるまで詰めます（同じ場所の塗り重ねは1日1工程のまま）。
+            日曜は休み。塗る工程は降水確率50%以上・最高気温5℃以下の日を避け、足場・洗浄は降水確率80%以上の日を避けます。外壁{q.wall || "—"}㎡・屋根{q.roof || "—"}㎡ から日数を見積もっています。できた工程表は、下の表で ▲ ▼（行の並びを上下に）・◀ ▶（その工程だけ1日ずらす）・マスを押す（その日に動かす）・✎（日数・名前・不要・完了）で直せます。
           </p>
           {preview && (
             <div className="mt-3 rounded-xl border border-accent/40 bg-accent/5 p-3">
@@ -238,7 +274,7 @@ export default function SchedulePage() {
                 )}
                 {plan?.endBy && plan.overBy > 0 && (
                   <li className="font-semibold text-danger">
-                    ⚠ 契約の工期（{jpDate(plan.endBy)}まで）から {plan.overBy}日 はみ出します。着工日を早める・シーリングの日数を減らす・土曜も作業する、などを検討してください。
+                    ⚠ 契約の工期（{jpDate(plan.endBy)}まで）から {plan.overBy}日 はみ出します。重ねられる作業はすべて重ねた案です。着工日・シーリングの日数・休みを見直すか、反映したあと下の表で1つずつ動かしてください。
                   </li>
                 )}
                 {plan?.compressed.map((c) => (
@@ -313,7 +349,12 @@ export default function SchedulePage() {
       >
         {!preview && cols.length > 0 && (
           <div className="no-print mb-2 flex flex-wrap items-center gap-3 text-sm">
-            <Toggle checked={chain} onChange={setChain} label="ずらすときは後ろの工程もいっしょに" />
+            <Toggle checked={chain} onChange={setChain} label="後ろの工程もまとめてずらす（オフ＝1つずつ動く）" />
+            {sheet.scheduleOrder && (
+              <Button size="sm" onClick={() => patchSiteSheet(sheet.id, (sh) => void (sh.scheduleOrder = undefined))}>
+                日付順に並べ直す
+              </Button>
+            )}
             {ct && sheet.endDate && ct.endDate !== sheet.endDate && (
               <Button size="sm" onClick={syncContractEnd}>
                 契約の完工予定日（{jpDate(ct.endDate)}）を工程表の{jpDate(sheet.endDate)}に合わせる
@@ -331,11 +372,11 @@ export default function SchedulePage() {
             <table className="w-max border-collapse text-xs">
               <thead>
                 <tr>
-                  <th className="sticky left-0 z-10 min-w-[11rem] bg-surface px-2 py-1 text-left font-normal text-muted">工程</th>
-                  {cols.map((d) => {
+                  <th className="sticky left-0 z-10 min-w-[9rem] bg-surface md:min-w-[11rem] px-2 py-1 text-left font-normal text-muted">工程</th>
+                  {allCols.map((d) => {
                     const w = weather.get(d);
                     return (
-                      <th key={d} className={cx("w-9 border-l border-line px-0.5 py-1 text-center font-normal", weekday(d) === 0 && "bg-danger/10 text-danger", weekday(d) === 6 && "text-info", d === today && "bg-accent/15")}>
+                      <th key={d} className={cx(pad.has(d) && "no-print", "w-9 border-l border-line px-0.5 py-1 text-center font-normal", weekday(d) === 0 && "bg-danger/10 text-danger", weekday(d) === 6 && "text-info", d === today && "bg-accent/15")}>
                         <div>{d.slice(8)}</div>
                         <div>{WD[weekday(d)]}</div>
                         <div className="h-4">{icon(w)}</div>
@@ -345,11 +386,52 @@ export default function SchedulePage() {
                 </tr>
               </thead>
               <tbody>
-                {shown.map((x) => (
-                  <tr key={x.no} className="border-t border-line">
+                {shown.map((x, i) => (
+                  <tr
+                    key={x.no}
+                    className={cx("border-t border-line", drag === x.no && "opacity-40", drag && over === x.no && drag !== x.no && "outline outline-2 outline-accent")}
+                    onDragOver={(e) => {
+                      if (!drag) return;
+                      e.preventDefault();
+                      if (over !== x.no) setOver(x.no);
+                    }}
+                    onDrop={(e) => {
+                      if (!drag) return;
+                      e.preventDefault();
+                      if (drag !== x.no) moveRowTo(drag, i);
+                      setDrag(null);
+                      setOver(null);
+                    }}
+                  >
                     <td className="sticky left-0 z-10 bg-surface px-2 py-1">
-                      <div className="flex items-center gap-1">
-                        <span className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1 max-md:w-36 max-md:flex-wrap">
+                        {!preview && (
+                          <span className="no-print flex shrink-0 items-center gap-0.5">
+                            <span
+                              draggable
+                              title="つかんで上下に動かす"
+                              className="hidden cursor-grab select-none px-0.5 text-muted md:inline"
+                              onDragStart={(e) => {
+                                e.dataTransfer.effectAllowed = "move";
+                                e.dataTransfer.setData("text/plain", x.no);
+                                setDrag(x.no);
+                              }}
+                              onDragEnd={() => {
+                                setDrag(null);
+                                setOver(null);
+                              }}
+                            >
+                              ⠿
+                            </span>
+                            <button type="button" disabled={i === 0} className="h-6 w-6 rounded border border-line hover:bg-black/5 disabled:opacity-30" aria-label={`${x.name}を上へ`} onClick={() => moveRowTo(x.no, i - 1)}>
+                              ▲
+                            </button>
+                            <button type="button" disabled={i === shown.length - 1} className="h-6 w-6 rounded border border-line hover:bg-black/5 disabled:opacity-30" aria-label={`${x.name}を下へ`} onClick={() => moveRowTo(x.no, i + 1)}>
+                              ▼
+                            </button>
+                          </span>
+                        )}
+                        <span className="min-w-0 flex-1 max-md:order-first max-md:basis-full">
                           {x.name}
                           {x.moved && <span className="ml-1 text-warn">☂</span>}
                           {x.done && <span className="ml-1 text-ok">✓</span>}
@@ -373,13 +455,13 @@ export default function SchedulePage() {
                         )}
                       </div>
                     </td>
-                    {cols.map((d) => {
+                    {allCols.map((d) => {
                       const off = isOffDay(d, opts);
                       const on = x.date && x.endDate && d >= x.date && d <= x.endDate && (!off || x.date === d);
                       return (
                         <td
                           key={d}
-                          className={cx("h-6 border-l border-line", off && "bg-danger/5", !preview && !x.done && "cursor-pointer hover:bg-accent/10")}
+                          className={cx(pad.has(d) && "no-print", "h-6 border-l border-line", off && "bg-danger/5", !preview && !x.done && "cursor-pointer hover:bg-accent/10")}
                           title={!preview && !x.done ? `${x.name}を ${d.slice(5).replace("-", "/")} からにする` : undefined}
                           onClick={!preview && !x.done ? () => moveTo(x.no, d) : undefined}
                         >
@@ -412,11 +494,16 @@ export default function SchedulePage() {
                 fixEnd(sh);
               });
             } else
-              editStep(editNo, (st) => {
+              editStep(editNo, (st, sh) => {
                 st.name = v.name;
                 st.planned = v.planned ? (v.planned === st.planned ? v.planned : nextWorkDay(v.planned, opts)) : undefined;
                 st.days = v.days;
                 st.done = v.done || undefined;
+                // 塗りの工程を手で要・不要にしたら、回数もその行に合わせる
+                if (st.excluded !== v.excluded && sh.coats) {
+                  if (/^外壁.*塗/.test(st.name)) sh.coats.wall = undefined;
+                  if (/^屋根.*塗/.test(st.name)) sh.coats.roof = undefined;
+                }
                 st.excluded = v.excluded;
               });
             setEditNo(null);
