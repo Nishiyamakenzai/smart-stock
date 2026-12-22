@@ -6,7 +6,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
-import { cloudEnabled } from "@/lib/server/db";
+import { cloudEnabled, OWNER_STORE } from "@/lib/server/db";
 import { httpError, requireMember } from "@/lib/server/auth";
 import { can } from "@/lib/domain/permissions";
 
@@ -17,6 +17,8 @@ export async function GET() {
     if (!cloudEnabled()) return NextResponse.json({});
     const m = await requireMember();
     if (!can(m.role, "settings.edit")) return NextResponse.json({});
+    // 西山建材工業のロゴ・代表印は、ほかの会社には渡さない
+    if (m.store_id !== OWNER_STORE) return NextResponse.json({});
     const raw = await readFile(path.join(process.cwd(), "private-assets", "company-seed.json"), "utf8").catch(() => null);
     if (!raw) return NextResponse.json({});
     const j = JSON.parse(raw) as { kind?: string; version?: number; logoDataUrl?: string; repSealDataUrl?: string; costDefaults?: Record<string, number> };

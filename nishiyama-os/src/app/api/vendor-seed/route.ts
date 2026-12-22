@@ -5,7 +5,7 @@
  */
 import { gunzipSync } from "node:zlib";
 import { NextResponse } from "next/server";
-import { cloudEnabled } from "@/lib/server/db";
+import { cloudEnabled, OWNER_STORE } from "@/lib/server/db";
 import { httpError, requireMember } from "@/lib/server/auth";
 import { can } from "@/lib/domain/permissions";
 
@@ -19,6 +19,8 @@ export async function GET() {
     const orders = can(m.role, "order.view");
     const costs = can(m.role, "estimate.viewProfit");
     if (!orders && !costs) return NextResponse.json({ vendors: [] });
+    // 西山建材工業の協力業者・仕入価格は、ほかの会社には渡さない
+    if (m.store_id !== OWNER_STORE) return NextResponse.json({ vendors: [] });
     const j = JSON.parse(gunzipSync(Buffer.from(raw, "base64")).toString("utf8")) as { kind?: string; version?: number; vendors?: unknown[]; changes?: unknown[]; paintCosts?: { fetchedAt?: string; rows?: unknown[] }; costDefaults?: unknown };
     if (j.kind !== "nishiyama-os/vendors" || !Array.isArray(j.vendors)) return NextResponse.json({ vendors: [] });
     // 塗料の仕入価格（AP ONLINE）は原価を見られる人だけ

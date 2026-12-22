@@ -5,7 +5,13 @@ import "server-only";
  * - スキーマは初回アクセス時に自動作成（冪等）
  * - NOS_DB_SCHEMA でテスト用スキーマに切り替えられる（本番データと混ざらない）
  */
-import { neon, type NeonQueryFunction } from "@neondatabase/serverless";
+import { neon, neonConfig, type NeonQueryFunction } from "@neondatabase/serverless";
+
+// テスト専用：ローカルのPostgresにつなぐときの中継先（本番では設定しない）
+if (process.env.NOS_TEST_SQL_ENDPOINT && /@localhost[:/]/.test(process.env.DATABASE_URL ?? "")) neonConfig.fetchEndpoint = process.env.NOS_TEST_SQL_ENDPOINT;
+
+/** 以前から使っている会社（西山建材工業）。ロゴ・代表印・協力業者の単価はこの会社だけが受け取れる */
+export const OWNER_STORE = "st-fujiyoshida";
 
 export function cloudEnabled(): boolean {
   return !!process.env.DATABASE_URL;
@@ -74,6 +80,60 @@ export function ensureSchema(): Promise<void> {
         updated_at timestamptz not null default now(),
         primary key (store_id, key)
       )`,
+      // ───── 会社ごとのアカウント（複数の会社で使う） ─────
+      `create table if not exists ${S}.companies (
+        id text primary key,
+        code text not null unique,
+        name text not null,
+        plan text not null default 'trial',
+        status text not null default 'active',
+        created_by text,
+        created_at timestamptz not null default now()
+      )`,
+      // 以前からの会社（西山建材工業）を1社目として登録
+      `insert into ${S}.companies (id, code, name, plan) select '${OWNER_STORE}', 'nishiyama', '株式会社西山建材工業', 'owner'
+        where exists (select 1 from ${S}.members where store_id = '${OWNER_STORE}') on conflict (id) do nothing`,
+      `alter table ${S}.members add column if not exists login_id text`,
+      `alter table ${S}.members alter column email drop not null`,
+      `alter table ${S}.members add column if not exists last_login_at timestamptz`,
+      `update ${S}.members set login_id = email where login_id is null`,
+      `create unique index if not exists members_store_login on ${S}.members (store_id, lower(login_id))`,
+      // データの主キーに会社を含める（会社が違えば同じIDでも別のデータ）
+      `do $m$ begin
+        if (select count(*) from information_schema.key_column_usage where table_schema = '${S}' and table_name = 'records' and constraint_name = 'records_pkey') = 2 then
+          alter table ${S}.records drop constraint records_pkey;
+          alter table ${S}.records add primary key (store_id, kind, id);
+        end if;
+      end $m$`,
+      // ───── バックアップ ─────
+      // 変更履歴：上書き・削除される前の内容をすべて残す
+      `create table if not exists ${S}.records_history (
+        hid bigserial primary key,
+        store_id text not null,
+        kind text not null,
+        id text not null,
+        data jsonb not null,
+        deleted boolean not null,
+        rev bigint not null,
+        updated_at timestamptz not null,
+        updated_by text,
+        replaced_at timestamptz not null default now(),
+        replaced_by text
+      )`,
+      `create index if not exists records_history_item on ${S}.records_history (store_id, kind, id, hid)`,
+      `create index if not exists records_history_at on ${S}.records_history (store_id, replaced_at)`,
+      // 毎日の丸ごとバックアップ（中身はファイル置き場に保存し、ここには一覧だけ）
+      `create table if not exists ${S}.backups (
+        id text primary key,
+        store_id text not null,
+        at timestamptz not null default now(),
+        reason text not null,
+        path text not null,
+        records int not null,
+        bytes int not null,
+        by_user text
+      )`,
+      `create index if not exists backups_store_at on ${S}.backups (store_id, at desc)`,
     ];
     for (const s of stmts) await sql().query(s);
   })().catch((e) => {

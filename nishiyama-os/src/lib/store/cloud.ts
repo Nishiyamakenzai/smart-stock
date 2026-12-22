@@ -18,11 +18,19 @@ import type { Role, User } from "../domain/types";
 
 export interface Member {
   user_id: string;
-  email: string;
+  email: string | null;
+  login_id?: string;
   name: string;
   role: Role;
   store_id: string;
   approved: boolean;
+  company_code?: string;
+  company_name?: string;
+}
+
+/** この端末で前回使った会社ID（ログイン画面に入れておく） */
+export function lastCompanyCode(): string {
+  return safeGet("nos-company-code") ?? "";
 }
 
 export type Session = { mode: "loading" } | { mode: "local" } | { mode: "cloud"; member: Member | null } | { mode: "error"; message: string };
@@ -120,19 +128,32 @@ function safeSet(k: string, v: string | null) {
   } catch {}
 }
 
-export async function signIn(kind: "login" | "signup", body: { email: string; password: string; name?: string }) {
-  const r = await api<{ member: Member }>(`/api/auth/${kind}`, { method: "POST", body: JSON.stringify(body) });
+export type SignInBody =
+  | { kind: "login"; companyCode: string; loginId: string; password: string }
+  | { kind: "company"; companyName: string; companyCode: string; name: string; loginId: string; email?: string; password: string }
+  | { kind: "join"; companyCode: string; name: string; loginId: string; email?: string; password: string };
+
+export async function signIn(b: SignInBody) {
+  const { kind, ...body } = b;
+  const r = await api<{ member: Member }>(kind === "login" ? "/api/auth/login" : "/api/auth/signup", { method: "POST", body: JSON.stringify(kind === "login" ? body : { mode: kind, ...body }) });
+  if (r.member.company_code) safeSet("nos-company-code", r.member.company_code);
   if (r.member.approved) await startCloud(r.member);
   else setSession({ mode: "cloud", member: r.member });
 }
 
-export async function signOut() {
+/** ログアウト（all：ほかの端末も含めてすべて） */
+export async function signOut(all = false) {
+  // まだ送っていない変更があれば、先に送る（ログアウトでデータが消えないように）
+  try {
+    if (engine && navigator.onLine) await engine.run();
+  } catch {}
   engine?.stop();
   engine = null;
-  await resetMemory();
   safeSet("nos-last-member", null);
-  await api("/api/auth/logout", { method: "POST" }).catch(() => {});
+  await api(`/api/auth/logout${all ? "?all=1" : ""}`, { method: "POST" }).catch(() => {});
+  // 先にログイン画面に切り替えてから、手元のデータを片付ける（画面が空のデータを読まないように）
   setSession({ mode: "cloud", member: null });
+  await resetMemory();
 }
 
 export async function refreshMe() {
@@ -155,7 +176,20 @@ export async function reloadMembers() {
   return r.members;
 }
 
+/** 以前から使っている会社（西山建材工業）。ほかの会社は会社名だけ入れて始める */
+const OWNER_STORE = "st-fujiyoshida";
+
 function emptyCloudState(member: Member): AppState {
+  const own = member.store_id === OWNER_STORE;
+  const s = ownerEmptyState(member);
+  if (!own) {
+    s.company = { companyName: member.company_name ?? "", brandName: "", postalCode: "", address: "", tel: "", fax: "", invoiceNumber: "", reportFooterNote: s.company.reportFooterNote, estimateNote: s.company.estimateNote };
+    s.stores = [{ id: member.store_id, name: member.company_name ?? "本店" }];
+  }
+  return s;
+}
+
+function ownerEmptyState(member: Member): AppState {
   return {
     schemaVersion: SCHEMA_VERSION,
     env: "production",
@@ -338,10 +372,15 @@ class SyncEngine {
     }
     for (let i = 0; i < changes.length; i += 300) {
       const chunk = changes.slice(i, i + 300);
-      await api<{ accepted: number; rejected: { kind: string; id: string; reason: string }[] }>("/api/sync", {
+      const r = await api<{ accepted: number; rejected: { kind: string; id: string; reason: string }[] }>("/api/sync", {
         method: "POST",
         body: JSON.stringify({ changes: chunk.map(({ kind, id, data }) => ({ kind, id, data })) }),
       });
+      // 消すのを止められたもの（大量削除の防止）は、クラウドから取り直して端末に戻す
+      if (r.rejected?.some((x) => chunk.some((c) => c.kind === x.kind && c.id === x.id && c.data === null))) {
+        this.meta.cursor = 0;
+        setSync({ error: "一度にたくさんのデータを消そうとしたため、消さずに残しました" });
+      }
       // 権限がなく保存できなかったものも、繰り返し送らないよう同期済みにする
       for (const c of chunk) {
         if (c.h === null) delete this.meta.hashes[c.key];

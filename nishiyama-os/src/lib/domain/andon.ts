@@ -169,11 +169,12 @@ export function isFullyCompleted(ps: AndonProcess[]): boolean {
 }
 
 export function latestActivityAt(t: AndonTrack): string {
-  return [t.updatedAt, ...t.processes.map((p) => p.completedAt ?? p.updatedAt)].filter(Boolean).reduce((a, b) => (b > a ? b : a));
+  return [t.updatedAt, ...t.processes.map((p) => p.completedAt ?? p.updatedAt)].filter(Boolean).reduce((a, b) => (b > a ? b : a), "");
 }
 
 export function stagnationDays(t: AndonTrack, now = Date.now()): number {
-  return Math.max(0, Math.floor((now - new Date(latestActivityAt(t)).getTime()) / 86400000));
+  const at = Date.parse(latestActivityAt(t));
+  return Number.isNaN(at) ? 0 : Math.max(0, Math.floor((now - at) / 86400000));
 }
 
 /** 工程パート（そのパートの最後の工程が完了・不要になるまでは、そのパートに居る） */

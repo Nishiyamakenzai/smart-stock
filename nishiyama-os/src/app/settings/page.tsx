@@ -11,13 +11,17 @@ import { Badge, Button, Callout, Card, Field, Input, PageHeader, Select, Tabs, T
 import { jpDateTime } from "@/lib/util/id";
 import { useSession } from "@/lib/store/cloud";
 import { MembersPanel } from "@/components/MembersPanel";
+import { BackupPanel } from "@/components/BackupPanel";
 
 type Tab = "company" | "users" | "ai" | "integrations" | "audit" | "data";
 
 export default function SettingsPage() {
   const s = useAppState()!;
   const { can } = useMe();
-  const [tab, setTab] = useState<Tab>("company");
+  const [tab, setTab] = useState<Tab>(() => {
+    const t = typeof location !== "undefined" ? new URLSearchParams(location.search).get("tab") : null;
+    return (["company", "users", "ai", "integrations", "audit", "data"] as const).find((x) => x === t) ?? "company";
+  });
   const cloud = useSession().mode === "cloud";
   const [ai, setAi] = useState<{ mode: string; model: string | null; env: string } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -69,7 +73,7 @@ export default function SettingsPage() {
           { value: "ai", label: "AI利用状況" },
           { value: "integrations", label: "外部連携" },
           { value: "audit", label: "監査ログ" },
-          { value: "data", label: "データ管理" },
+          { value: "data", label: cloud ? "バックアップ" : "データ管理" },
         ]}
       />
 
@@ -251,9 +255,10 @@ export default function SettingsPage() {
         </Card>
       )}
 
+      {tab === "data" && cloud && can("settings.edit") && <BackupPanel />}
       {tab === "data" && (
         <div className="space-y-4">
-          <Card title="バックアップ">
+          <Card title={cloud ? "この端末のデータを書き出す" : "バックアップ"}>
             <p className="mb-3 text-sm text-muted">
               {cloud
                 ? "データはクラウドのデータベースに保存され、社員の間で共有されています。念のため、この端末にあるデータを書き出しておくこともできます。"

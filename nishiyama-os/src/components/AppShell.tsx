@@ -154,7 +154,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-surface/80 backdrop-blur-xl lg:flex">
         <div className="px-5 pt-6 pb-4">
           <div className="text-[11px] font-semibold tracking-[.2em] text-brand">NISHIYAMA OS</div>
-          <div className="mt-0.5 text-sm font-semibold">{state?.company.brandName ?? "プロタイムズ富士吉田店"}</div>
+          <div className="mt-0.5 text-sm font-semibold">{state?.company.brandName || state?.company.companyName || ""}</div>
         </div>
         <nav className="flex-1 overflow-y-auto px-3 pb-3">
           {GROUPS.map((g) => {
@@ -181,8 +181,10 @@ export function AppShell({ children }: { children: ReactNode }) {
         <div className="space-y-3 border-t border-line p-4">
           {state && cloud && (
             <div className="text-sm">
-              <div className="font-semibold">{user?.name}</div>
-              <div className="text-xs text-muted">{user && ROLE_LABEL[user.role]}</div>
+              <Link href="/account" className="block rounded-lg px-1 py-0.5 hover:bg-surface-2">
+                <div className="font-semibold">{user?.name}</div>
+                <div className="text-xs text-muted">{user && ROLE_LABEL[user.role]}・アカウント ›</div>
+              </Link>
               <button onClick={() => void signOut()} className="mt-2 h-9 w-full rounded-lg border border-line text-sm text-muted hover:text-fg">
                 ログアウト
               </button>
@@ -269,9 +271,14 @@ export function AppShell({ children }: { children: ReactNode }) {
             </label>
           )}
           {cloud && (
-            <button onClick={() => void signOut()} className="h-11 w-full rounded-xl border border-line text-sm text-muted">
-              ログアウト（{user?.name}）
-            </button>
+            <div className="grid grid-cols-2 gap-2">
+              <Link href="/account" className="flex h-11 items-center justify-center rounded-xl border border-line text-sm">
+                👤 アカウント
+              </Link>
+              <button onClick={() => void signOut()} className="h-11 w-full rounded-xl border border-line text-sm text-muted">
+                ログアウト
+              </button>
+            </div>
           )}
         </div>
       )}

@@ -4,7 +4,7 @@
  */
 import { z } from "zod";
 import { cloudEnabled } from "@/lib/server/db";
-import { assertSameOrigin, changePassword, currentMember, httpError, requireMember } from "@/lib/server/auth";
+import { assertSameOrigin, changePassword, currentMember, httpError, requireMember, updateProfile } from "@/lib/server/auth";
 
 export async function GET() {
   if (!cloudEnabled()) return Response.json({ mode: "local" });
@@ -16,17 +16,25 @@ export async function GET() {
   }
 }
 
-const Pw = z.object({ current: z.string().min(1), next: z.string().min(8).max(200) });
+const Patch = z.object({
+  current: z.string().max(200).optional(),
+  next: z.string().min(8, "新しいパスワードは8文字以上にしてください").max(200).optional(),
+  name: z.string().trim().min(1).max(50).optional(),
+  loginId: z.string().trim().max(60).optional(),
+  email: z.string().trim().email("メールアドレスの形が正しくありません").max(200).nullable().optional().or(z.literal("")),
+});
 
-/** パスワード変更 */
+/** 自分のアカウント：パスワード変更・名前・ログインID・メールアドレス */
 export async function PATCH(req: Request) {
   try {
     assertSameOrigin(req);
     const m = await requireMember();
-    const p = Pw.safeParse(await req.json().catch(() => null));
-    if (!p.success) return Response.json({ error: "新しいパスワードは8文字以上にしてください" }, { status: 400 });
-    await changePassword(m.user_id, p.data.current, p.data.next);
-    return Response.json({ ok: true });
+    const p = Patch.safeParse(await req.json().catch(() => null));
+    if (!p.success) return Response.json({ error: p.error.issues[0]?.message ?? "入力が正しくありません" }, { status: 400 });
+    const v = p.data;
+    if (v.next) await changePassword(m.user_id, v.current ?? "", v.next);
+    if (v.name !== undefined || v.loginId !== undefined || v.email !== undefined) await updateProfile(m, { name: v.name, loginId: v.loginId, email: v.email === undefined ? undefined : v.email || null });
+    return Response.json({ ok: true, member: await currentMember() });
   } catch (e) {
     return httpError(e);
   }

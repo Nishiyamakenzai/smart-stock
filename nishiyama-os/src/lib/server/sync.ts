@@ -15,6 +15,8 @@ import { adminOnly, KINDS, MQ_KINDS, ORDER_KINDS, type Change, type RemoteRow } 
 import type { Contract, Estimate, EstimateSettings, Paint, WorkItem } from "@/lib/domain/types";
 
 const PAGE = 1500;
+/** 1人が10分間に消せる件数 */
+export const DELETE_LIMIT = 300;
 
 type Obj = Record<string, unknown>;
 
@@ -130,15 +132,33 @@ export async function push(m: Member, changes: Change[]) {
     }
     ok.push(c);
   }
+  // 大量削除の防止：1人が10分間に消せるのは DELETE_LIMIT 件まで（それ以上は消さずに残す）
+  const dels = ok.filter((c) => c.data === null);
+  if (dels.length) {
+    const recent = Number((await q<{ n: string }>(`select count(*) as n from {S}.records where store_id = $1 and updated_by = $2 and deleted and updated_at > now() - interval '10 minutes'`, [m.store_id, m.user_id]))[0]?.n ?? 0);
+    const room = Math.max(0, DELETE_LIMIT - recent);
+    for (const c of dels.slice(room)) {
+      ok.splice(ok.indexOf(c), 1);
+      rejected.push({ kind: c.kind, id: c.id, reason: "一度にたくさん消そうとしたため、消さずに残しました" });
+    }
+  }
   if (!can(m.role, "estimate.viewProfit")) await restoreCosts(ok, m.store_id);
   if (ok.length) {
     const payload = ok.map((c) => ({ kind: c.kind, id: c.id, data: c.data ?? {}, deleted: c.data === null }));
-    // 他店舗のデータは上書きしない（where 句）
+    // 上書き・削除の前の内容を変更履歴に残してから保存する（同じ1つの命令で行う）
     await q(
-      `insert into {S}.records (kind, id, store_id, data, deleted, updated_by)
-       select x.kind, x.id, $2, x.data, x.deleted, $3 from jsonb_to_recordset($1::jsonb) as x(kind text, id text, data jsonb, deleted boolean)
-       on conflict (kind, id) do update set data = excluded.data, deleted = excluded.deleted, rev = nextval('{S}.rev_seq'), updated_at = now(), updated_by = excluded.updated_by
-       where {S}.records.store_id = excluded.store_id`,
+      `with x as (select * from jsonb_to_recordset($1::jsonb) as x(kind text, id text, data jsonb, deleted boolean)),
+       h as (
+         insert into {S}.records_history (store_id, kind, id, data, deleted, rev, updated_at, updated_by, replaced_by)
+         select r.store_id, r.kind, r.id, r.data, r.deleted, r.rev, r.updated_at, r.updated_by, $3
+         from {S}.records r join x on r.kind = x.kind and r.id = x.id
+         where r.store_id = $2 and (r.data is distinct from x.data or r.deleted <> x.deleted)
+         returning 1
+       )
+       insert into {S}.records (kind, id, store_id, data, deleted, updated_by)
+       select x.kind, x.id, $2, x.data, x.deleted, $3 from x
+       on conflict (store_id, kind, id) do update set data = excluded.data, deleted = excluded.deleted, rev = nextval('{S}.rev_seq'), updated_at = now(), updated_by = excluded.updated_by
+       where {S}.records.data is distinct from excluded.data or {S}.records.deleted <> excluded.deleted`,
       [JSON.stringify(payload), m.store_id, m.user_id],
     );
   }
