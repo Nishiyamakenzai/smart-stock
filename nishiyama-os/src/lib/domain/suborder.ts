@@ -433,12 +433,21 @@ export const DEFAULT_ORDER_NOTES = [
  * 見積の1行を、この業者に出したときの原価（1単位あたり）。単価表で拾えなければ null。
  * 1式の項目は「金額 ÷ 見積の数量」にして1単位あたりに直す。
  */
-export function vendorUnitCost(vendor: Subcontractor, line: EstimateLine, coats: CoatsChoice = {}): { unitCost: number; item: string } | null {
+export function vendorUnitCost(vendor: Subcontractor, line: EstimateLine, coats: CoatsChoice = {}, allLines?: EstimateLine[]): { unitCost: number; item: string } | null {
+  const first = (l: EstimateLine) => vendor.priceList.find((it) => it.rule !== "always" && matches(it, l, coats));
   for (const item of vendor.priceList) {
     if (item.rule === "always") continue;
     if (!matches(item, line, coats)) continue;
     const q = line.qty ?? 0;
-    if (item.mode === "lump") return q > 0 ? { unitCost: Math.round((item.unitPrice / q) * 100) / 100, item: item.name } : null;
+    if (item.mode === "lump") {
+      if (!(q > 0)) return null;
+      // 1式の項目（例：付帯部一式5万円）は、同じ項目に入る行（軒天・雨樋・破風…）ぜんぶで1回だけ。見積の金額の割合で割り振る
+      const group = (allLines ?? [line]).filter((l) => (l.qty ?? 0) > 0 && first(l) === item);
+      const amt = (l: EstimateLine) => Math.max(0, (l.qty ?? 0) * (l.unitPrice ?? 0));
+      const sum = group.reduce((n, l) => n + amt(l), 0);
+      const share = group.length <= 1 ? 1 : sum > 0 ? amt(line) / sum : 1 / group.length;
+      return { unitCost: Math.round(((item.unitPrice * share) / q) * 100) / 100, item: group.length > 1 ? `${item.name}（${group.length}行で${item.unitPrice.toLocaleString()}円を割り振り）` : item.name };
+    }
     if (!sameUnit(line.unit, item.unit)) return null;
     return { unitCost: item.unitPrice, item: item.name };
   }

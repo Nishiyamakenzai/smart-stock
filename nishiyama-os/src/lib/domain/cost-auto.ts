@@ -128,7 +128,7 @@ export function suggestLineCost(line: EstimateLine, ctx: CostContext): CostSugge
   }
   if (ctx.vendor) {
     const coats = { wall: coatsOf(line) as 2 | 3 | 4, roof: coatsOf(line) as 2 | 3 | 4 };
-    const v = vendorUnitCost(ctx.vendor, line, coats);
+    const v = vendorUnitCost(ctx.vendor, line, coats, ctx.lines);
     if (v) return out(v.unitCost, `外注費（${ctx.vendor.name}：${v.item}）`);
   }
   return out(null, "原価の決め方が分かりません");

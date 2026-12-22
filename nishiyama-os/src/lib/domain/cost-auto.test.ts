@@ -104,3 +104,36 @@ describe("HOME SHIELD", () => {
     expect(suggestLineCost(line, { paints: [], vendors: [], defaults: { iekarte: 6500, scaffoldPerM2: 550 } } as never).unitCost).toBe(0);
   });
 });
+
+describe("付帯部は一式（行ごとに原価をつけない）", () => {
+  const v = {
+    ...vendor,
+    priceList: [
+      { id: "r", name: "雨戸・戸袋", rule: "keywords", keywords: ["雨戸", "戸袋"], unit: "枚", unitPrice: 4000, mode: "sum" },
+      { id: "acc", name: "付帯部一式", rule: "accessory", keywords: [], unit: "式", unitPrice: 50000, mode: "lump" },
+      { id: "f", name: "基礎塗装一式", rule: "foundation", keywords: [], unit: "式", unitPrice: 20000, mode: "lump" },
+    ],
+  } as unknown as Subcontractor;
+  const lines = [
+    L({ name: "軒天塗装", category: "付帯塗装工事", unit: "㎡", qty: 20, unitPrice: 1500 }),
+    L({ name: "雨樋塗装", category: "付帯塗装工事", unit: "m", qty: 40, unitPrice: 1000 }),
+    L({ name: "破風・鼻隠し塗装", category: "付帯塗装工事", unit: "m", qty: 30, unitPrice: 1000 }),
+    L({ name: "水切り塗装", category: "付帯塗装工事", unit: "m", qty: 20, unitPrice: 500 }),
+    L({ name: "雨戸塗装", category: "付帯塗装工事", unit: "枚", qty: 4, unitPrice: 5000 }),
+    L({ name: "基礎塗装", category: "付帯塗装工事", unit: "m", qty: 30, unitPrice: 1000 }),
+  ];
+  it("標準の付帯部（軒天・雨樋・破風・水切）は合わせて5万円、雨戸は枚数×4,000円、基礎は別", () => {
+    const ctx = { paints: [] as Paint[], vendor: v, lines };
+    const cost = (i: number) => lineCost({ ...lines[i], costUnitPrice: suggestLineCost(lines[i], ctx).unitCost }, "floor") ?? 0;
+    const acc = [0, 1, 2, 3].reduce((n: number, i) => n + cost(i), 0);
+    expect(Math.abs(acc - 50000)).toBeLessThan(5);
+    expect(cost(4)).toBe(16000);
+    expect(cost(5)).toBe(20000);
+  });
+  it("発注書でも付帯部は1行・一式5万円", () => {
+    const d = linesForVendor(v, lines);
+    const acc = d.lines.filter((l) => l.name === "付帯部一式");
+    expect(acc).toHaveLength(1);
+    expect(acc[0]).toMatchObject({ qty: 1, unitPrice: 50000 });
+  });
+});

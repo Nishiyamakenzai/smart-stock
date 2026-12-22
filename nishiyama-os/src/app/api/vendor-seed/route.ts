@@ -13,16 +13,16 @@ export const dynamic = "force-dynamic";
 
 export async function GET() {
   try {
-    const raw = process.env.NOS_VENDOR_SEED_V3 || process.env.NOS_VENDOR_SEED_V2 || process.env.NOS_VENDOR_SEED;
+    const raw = process.env.NOS_VENDOR_SEED_V4 || process.env.NOS_VENDOR_SEED_V3 || process.env.NOS_VENDOR_SEED_V2 || process.env.NOS_VENDOR_SEED;
     if (!raw || !cloudEnabled()) return NextResponse.json({ vendors: [] });
     const m = await requireMember();
     const orders = can(m.role, "order.view");
     const costs = can(m.role, "estimate.viewProfit");
     if (!orders && !costs) return NextResponse.json({ vendors: [] });
-    const j = JSON.parse(gunzipSync(Buffer.from(raw, "base64")).toString("utf8")) as { kind?: string; version?: number; vendors?: unknown[]; paintCosts?: { fetchedAt?: string; rows?: unknown[] }; costDefaults?: unknown };
+    const j = JSON.parse(gunzipSync(Buffer.from(raw, "base64")).toString("utf8")) as { kind?: string; version?: number; vendors?: unknown[]; changes?: unknown[]; paintCosts?: { fetchedAt?: string; rows?: unknown[] }; costDefaults?: unknown };
     if (j.kind !== "nishiyama-os/vendors" || !Array.isArray(j.vendors)) return NextResponse.json({ vendors: [] });
     // 塗料の仕入価格（AP ONLINE）は原価を見られる人だけ
-    return NextResponse.json({ vendors: orders ? j.vendors : [], version: j.version ?? 1, paintCosts: costs ? j.paintCosts : undefined, costDefaults: costs ? j.costDefaults : undefined }, { headers: { "cache-control": "no-store" } });
+    return NextResponse.json({ vendors: orders ? j.vendors : [], version: j.version ?? 1, changes: orders ? j.changes : undefined, paintCosts: costs ? j.paintCosts : undefined, costDefaults: costs ? j.costDefaults : undefined }, { headers: { "cache-control": "no-store" } });
   } catch (e) {
     return httpError(e);
   }
