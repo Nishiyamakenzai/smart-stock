@@ -37,4 +37,18 @@ describe("在庫の区分け", () => {
     expect(g[0].total).toBe(3.5);
     expect(g[0].low).toBe(1);
   });
+  it("塗料名の欄がある在庫（新しいスマートストック）は、メモを塗料名にしない", () => {
+    const a = { id: "a", colorCode: "RF-1", colorName: "架空ホワイト", category: "外壁用", stock: 2, unit: "缶", note: "ショールーム2", paintName: "架空プラチナ塗料2000", gloss: "3分艶" };
+    expect(productOf(a)).toEqual({ name: "架空プラチナ塗料2000", gloss: "3分艶" });
+    expect(stockGroupOf(a)).toBe("外壁用上塗材");
+    const b = { ...a, id: "b", colorCode: "RF-2", stock: 1.5, note: "倉庫" };
+    const c = { ...a, id: "c", paintName: "架空ルーフ塗料", colorCode: "R-1", stock: 4, note: "" };
+    const g = groupStock([a, b, c], {}, { products: [{ name: "架空プラチナ塗料2000", category: "外壁用上塗材", image: "https://example.com/a.png" }, { name: "架空ルーフ塗料", category: "屋根用上塗材" }], categories: ["屋根用上塗材", "外壁用上塗材"] });
+    expect(g.map((x) => x.group)).toEqual(["屋根用上塗材", "外壁用上塗材"]);
+    const wall = g[1].products[0];
+    expect(wall.name).toBe("架空プラチナ塗料2000");
+    expect(wall.image).toBe("https://example.com/a.png");
+    expect(wall.total).toBe(3.5);
+    expect(wall.items.map((i) => i.id)).toEqual(["a", "b"]);
+  });
 });

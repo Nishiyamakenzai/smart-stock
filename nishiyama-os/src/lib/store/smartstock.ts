@@ -70,8 +70,9 @@ export function onSnapshot(cb: (s: SsSnapshot) => void) {
   return () => snapListeners.delete(cb);
 }
 /** 書き込みの返事などで受け取った最新の在庫に入れ替える */
-export function saveSnapshot(data: { items: SsSnapshot["items"]; transactions: SsSnapshot["transactions"] }, fetchedAt = new Date().toISOString()) {
-  const snap: SsSnapshot = { items: data.items, transactions: data.transactions, fetchedAt };
+export function saveSnapshot(data: { items: SsSnapshot["items"]; transactions: SsSnapshot["transactions"]; catalog?: SsSnapshot["catalog"] }, fetchedAt = new Date().toISOString()) {
+  // 書き込みの返事には塗料カタログが無いので、前に読んだものを使い続ける
+  const snap: SsSnapshot = { items: data.items, transactions: data.transactions, catalog: data.catalog ?? store.snap?.catalog, fetchedAt };
   write(SNAP_KEY, snap);
   set({ snap, error: "" });
   for (const l of snapListeners) l(snap);

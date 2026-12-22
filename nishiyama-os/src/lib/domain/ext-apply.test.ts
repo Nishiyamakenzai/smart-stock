@@ -56,4 +56,12 @@ describe("applyMqOps", () => {
   it("mergeDeep", () => {
     expect(mergeDeep({ a: { x: 1, y: 2 }, b: 1 }, { a: { x: 9 } })).toEqual({ a: { x: 9, y: 2 }, b: 1 });
   });
+  it("塗料名のある在庫は、塗料名＋色番号＋艶が同じときだけ同じ品目とみなす", () => {
+    const fresh = { items: [{ id: "p1", paintName: "架空塗料A", colorCode: "C-1", colorName: "白", gloss: "艶有", colorHex: "#fff", isCustom: false, category: "外壁用", stock: 1, unit: "缶", minStock: 0, note: "棚1", addedAt: "", updatedAt: "" }], transactions: [] };
+    const a = applyInvOps(fresh, [{ op: "add", item: { id: "n1", paintName: "架空塗料B", gloss: "艶有", colorCode: "C-1", colorName: "白", category: "外壁用", unit: "缶", stock: 2 } }, { op: "add", item: { id: "n2", paintName: "架空塗料A", gloss: "艶有", colorCode: "C-1", colorName: "白", category: "外壁用", unit: "缶" } }], "now");
+    expect(a.results.map((r) => r.status)).toEqual(["applied", "skipped"]);
+    expect(a.data.items.find((i) => i.id === "n1")).toMatchObject({ paintName: "架空塗料B", gloss: "艶有", stock: 2 });
+    const b = applyInvOps(a.data, [{ op: "edit", itemId: "p1", patch: { gloss: "3分艶", note: "ショールーム2" } }], "now");
+    expect(b.data.items[0]).toMatchObject({ paintName: "架空塗料A", gloss: "3分艶", note: "ショールーム2" });
+  });
 });

@@ -19,8 +19,19 @@ export interface SsItem {
   stock: number;
   unit: string;
   minStock?: number;
+  /** メモ（置き場所など。例：ショールーム2） */
   note?: string;
+  /** 塗料名（スマートストックの「塗料」。例：超低汚染プラチナリファイン2000MF-IR） */
+  paintName?: string;
+  /** 艶（艶有・7分艶・5分艶・3分艶・艶消） */
+  gloss?: string;
+  isCustom?: boolean;
   updatedAt?: string;
+}
+/** スマートストックの塗料カタログ（塗料名 → 区分・写真） */
+export interface SsCatalog {
+  products: { name: string; category?: string; image?: string }[];
+  categories: string[];
 }
 export interface SsTransaction {
   id: string;
@@ -36,6 +47,7 @@ export interface SsTransaction {
 export interface SsSnapshot {
   items: SsItem[];
   transactions: SsTransaction[];
+  catalog?: SsCatalog;
   fetchedAt: string;
 }
 
@@ -47,7 +59,7 @@ const norm = (s: string) =>
     .replace(/[\s・\-_/（）()]/g, "");
 
 export function itemLabel(i: SsItem): string {
-  return [i.category, i.colorCode, i.colorName, i.note].filter(Boolean).join(" ");
+  return [i.paintName, i.gloss, i.category, i.colorCode, i.colorName, i.note].filter(Boolean).join(" ");
 }
 
 /** 品目に合いそうな塗料を推測（品目の文字に塗料名が含まれるもの） */

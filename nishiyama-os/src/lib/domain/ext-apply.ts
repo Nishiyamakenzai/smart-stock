@@ -49,9 +49,9 @@ export type InvOp =
   /** 入庫・出庫（txId で二重に当たらない） */
   | { op: "move"; txId: string; itemId: string; type: "in" | "out"; amount: number; reason: string; date: string }
   /** 品目を追加（色番号が同じ品目があれば追加しない＝スマートストックと同じ決まり） */
-  | { op: "add"; item: { id: string; colorCode: string; colorName: string; colorHex?: string; category: string; unit: string; stock?: number; minStock?: number; note?: string } }
+  | { op: "add"; item: { id: string; colorCode: string; colorName: string; colorHex?: string; category: string; unit: string; stock?: number; minStock?: number; note?: string; paintName?: string; gloss?: string } }
   /** 品目の内容を変える（在庫数は move で変える） */
-  | { op: "edit"; itemId: string; patch: { colorName?: string; colorHex?: string; minStock?: number; note?: string; unit?: string; category?: string } }
+  | { op: "edit"; itemId: string; patch: { colorName?: string; colorHex?: string; minStock?: number; note?: string; unit?: string; category?: string; paintName?: string; gloss?: string } }
   | { op: "delete"; itemId: string };
 
 export interface InvApplyResult {
@@ -83,9 +83,26 @@ export function applyInvOps(raw: unknown, ops: InvOp[], now: string): InvApplyRe
       }
     } else if (o.op === "add") {
       const i = o.item;
-      if (data.items.some((x) => x.id === i.id || x.colorCode === i.colorCode)) results.push({ op: o.op, key: i.id, status: "skipped", why: "同じ色番号の品目があります" });
+      // 塗料名のある在庫（新しいスマートストック）は「塗料名＋色番号＋艶」が同じなら同じ品目。古い在庫は色番号だけで見る
+      const same = (x: InvItem) =>
+        i.paintName !== undefined || typeof x.paintName === "string" ? String(x.paintName ?? "") === (i.paintName ?? "") && x.colorCode === i.colorCode && String(x.gloss ?? "") === (i.gloss ?? "") : x.colorCode === i.colorCode;
+      if (data.items.some((x) => x.id === i.id || same(x))) results.push({ op: o.op, key: i.id, status: "skipped", why: "同じ塗料・色番号・艶の品目があります" });
       else {
-        data.items.push({ id: i.id, colorCode: i.colorCode, colorName: i.colorName, colorHex: i.colorHex ?? "#9098A0", isCustom: true, category: i.category || "カスタム", stock: r2(Math.max(0, i.stock ?? 0)), unit: i.unit || "缶", minStock: Math.max(0, i.minStock ?? 0), note: i.note ?? "", addedAt: now, updatedAt: now });
+        data.items.push({
+          id: i.id,
+          ...(i.paintName !== undefined ? { paintName: i.paintName, gloss: i.gloss ?? "艶有" } : {}),
+          colorCode: i.colorCode,
+          colorName: i.colorName,
+          colorHex: i.colorHex ?? "#9098A0",
+          isCustom: true,
+          category: i.category || "カスタム",
+          stock: r2(Math.max(0, i.stock ?? 0)),
+          unit: i.unit || "缶",
+          minStock: Math.max(0, i.minStock ?? 0),
+          note: i.note ?? "",
+          addedAt: now,
+          updatedAt: now,
+        });
         results.push({ op: o.op, key: i.id, status: "applied" });
       }
     } else if (o.op === "edit") {

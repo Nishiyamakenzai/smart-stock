@@ -15,7 +15,7 @@ import { stockItemOps, stockMove } from "@/lib/store/extsync";
 import { ConnectCard } from "@/components/stock/ConnectCard";
 import type { SsItem } from "@/lib/domain/stock";
 import { allocate, guessPaint, itemLabel, orderList, paintLabel } from "@/lib/domain/stock";
-import { STOCK_GROUPS, groupStock, stockGroupOf } from "@/lib/domain/stock-groups";
+import { STOCK_GROUPS, groupStock, modernize, productOf, stockGroupOf } from "@/lib/domain/stock-groups";
 import { StockBrowser } from "@/components/stock/StockBrowser";
 import { Badge, Button, Callout, Card, Empty, Field, Input, Modal, NumberInput, PageHeader, Select, cx } from "@/components/ui";
 import { jpDate, todayIso } from "@/lib/util/id";
@@ -34,6 +34,7 @@ export default function StockPage() {
     if (!s || !ss.snap) return null;
     return allocate({ items: ss.snap.items, links: s.settings.stockLinks, contracts: s.contracts, estimates: s.estimates, cases: s.cases, paints: s.paints });
   }, [s, ss.snap]);
+  const allItems = useMemo(() => modernize(ss.snap?.items ?? []), [ss.snap]);
   if (!s) return null;
 
   const caseName = (id: string) => {
@@ -52,7 +53,7 @@ export default function StockPage() {
     patchSettings({ stockLinks: next });
   };
 
-  const items = (ss.snap?.items ?? []).filter((i) => !q || itemLabel(i).normalize("NFKC").toLowerCase().includes(q.normalize("NFKC").toLowerCase()));
+  const items = allItems.filter((i) => !q || itemLabel(i).normalize("NFKC").toLowerCase().includes(q.normalize("NFKC").toLowerCase()));
   const groupOv = s.settings.stockGroups ?? {};
   const setGroupOv = (itemId: string, g: string) => {
     const next = { ...groupOv };
@@ -60,7 +61,10 @@ export default function StockPage() {
     else delete next[itemId];
     patchSettings({ stockGroups: next });
   };
-  const groupsAll = groupStock(ss.snap?.items ?? [], groupOv);
+  const groupsAll = groupStock(allItems, groupOv, ss.snap?.catalog);
+  // 新しいスマートストック（塗料名・艶の欄がある）かどうか
+  const modern = (ss.snap?.items ?? []).some((i) => i.paintName !== undefined) || !!ss.snap?.catalog;
+  const paintNames = [...new Set([...(ss.snap?.catalog?.products.map((p) => p.name) ?? []), ...(ss.snap?.items ?? []).map((i) => i.paintName ?? "").filter(Boolean)])];
   const live = visibleCases(s)
     .filter((c) => s.contracts.some((x) => x.caseId === c.id && x.status === "締結済") && !["完工", "失注"].includes(c.status))
     .map((c) => c.id);
@@ -138,7 +142,7 @@ export default function StockPage() {
                 </div>
               }
             >
-              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 色番号・色名・塗料名でさがす" className="mb-3" />
+              <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="🔍 塗料名・色名・色番号・メモでさがす" className="mb-3" />
               {!(ss.snap?.items.length) && <p className="text-sm text-muted">品目がありません。</p>}
               <StockBrowser
                 groups={groupsAll}
@@ -191,6 +195,8 @@ export default function StockPage() {
           item={edit === "new" || "preset" in edit ? null : edit}
           preset={edit !== "new" && "preset" in edit ? edit.preset : undefined}
           admin={admin}
+          modern={modern}
+          paintNames={paintNames}
           onClose={() => setEdit(null)}
           onAdded={(it, g) => {
             if (g && stockGroupOf(it) !== g) setGroupOv(it.id, g);
@@ -337,8 +343,57 @@ function MoveModal({ item, type: initial, cases, onClose }: { item: SsItem; type
   );
 }
 
-function ItemModal({ item, preset, admin, onClose, onAdded, extra }: { item: SsItem | null; preset?: { category: string; note: string; group: string }; admin: boolean; onClose: () => void; onAdded?: (it: SsItem, group?: string) => void; extra?: React.ReactNode }) {
-  const [v, setV] = useState({ colorCode: item?.colorCode ?? "", colorName: item?.colorName ?? "", colorHex: item?.colorHex ?? "#9098A0", category: item?.category ?? preset?.category ?? "カスタム", unit: item?.unit ?? "缶", stock: item?.stock ?? 0, minStock: item?.minStock ?? 0, note: item?.note ?? preset?.note ?? "" });
+const GLOSSES = ["艶有", "7分艶", "5分艶", "3分艶", "艶消"];
+const UNITS = ["缶", "本", "個", "袋", "箱"];
+
+function Chips({ value, options, onChange, label }: { value: string; options: string[]; onChange: (v: string) => void; label: string }) {
+  return (
+    <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label={label}>
+      {options.map((o) => (
+        <button key={o} type="button" role="radio" aria-checked={value === o} onClick={() => onChange(o)} className={cx("rounded-full border-[1.5px] px-3.5 py-1.5 text-xs font-bold", value === o ? "border-blue-500 bg-blue-500 text-white" : "border-line bg-surface text-muted")}>
+          {o}
+        </button>
+      ))}
+    </div>
+  );
+}
+
+/** ⚙ 編集（スマートストックの編集と同じ：艶・単位・在庫数・メモ） */
+function ItemModal({
+  item,
+  preset,
+  admin,
+  modern,
+  paintNames,
+  onClose,
+  onAdded,
+  extra,
+}: {
+  item: SsItem | null;
+  preset?: { category: string; note: string; group: string };
+  admin: boolean;
+  modern: boolean;
+  paintNames: string[];
+  onClose: () => void;
+  onAdded?: (it: SsItem, group?: string) => void;
+  extra?: React.ReactNode;
+}) {
+  const pr = item ? productOf(item) : null;
+  // 塗料名の欄がある在庫は、メモはメモ。古い在庫はメモに塗料名が入っている
+  const hasPaintField = item ? item.paintName !== undefined : modern;
+  const [v, setV] = useState({
+    paintName: item?.paintName ?? (hasPaintField ? (preset?.note ?? "") : ""),
+    gloss: item?.gloss ?? pr?.gloss ?? "艶有",
+    colorCode: item?.colorCode ?? "",
+    colorName: item?.colorName ?? "",
+    colorHex: item?.colorHex ?? "#9098A0",
+    category: item?.category ?? preset?.category ?? "カスタム",
+    unit: item?.unit ?? "缶",
+    stock: item?.stock ?? 0,
+    minStock: item?.minStock ?? 0,
+    note: item?.note ?? (hasPaintField ? "" : (preset?.note ?? "")),
+  });
+  const [more, setMore] = useState(!item);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const run = async (fn: () => Promise<void>) => {
@@ -353,75 +408,167 @@ function ItemModal({ item, preset, admin, onClose, onAdded, extra }: { item: SsI
       setBusy(false);
     }
   };
+  const r2 = (n: number) => Math.round(n * 100) / 100;
+  const bump = (d: number) => setV((x) => ({ ...x, stock: Math.max(0, r2(x.stock + d)) }));
   const save = () =>
-    run(() =>
-      item
-        ? stockItemOps([{ op: "edit", itemId: item.id, patch: { colorName: v.colorName, colorHex: v.colorHex, category: v.category, unit: v.unit, minStock: v.minStock, note: v.note } }])
-        : (async () => {
-            const it = { id: `nos${Date.now().toString(36)}`, colorCode: v.colorCode.trim(), colorName: v.colorName.trim(), colorHex: v.colorHex, category: v.category, unit: v.unit, stock: v.stock, minStock: v.minStock, note: v.note };
-            await stockItemOps([{ op: "add", item: it }]);
-            onAdded?.(it, preset?.group);
-          })(),
-    );
+    run(async () => {
+      if (item) {
+        const patch = {
+          colorName: v.colorName,
+          colorHex: v.colorHex,
+          category: v.category,
+          unit: v.unit,
+          minStock: v.minStock,
+          note: v.note,
+          ...(hasPaintField ? { paintName: v.paintName.trim(), gloss: v.gloss } : {}),
+        };
+        await stockItemOps([{ op: "edit", itemId: item.id, patch }]);
+        // 在庫数の変更は、差の分を入出庫として記録する（履歴が残る）
+        const diff = r2(v.stock - item.stock);
+        if (diff) await stockMove(item.id, diff > 0 ? "in" : "out", Math.abs(diff), "編集で在庫数を直した", todayIso());
+      } else {
+        const it = {
+          id: `nos${Date.now().toString(36)}`,
+          colorCode: v.colorCode.trim(),
+          colorName: v.colorName.trim(),
+          colorHex: v.colorHex,
+          category: v.category,
+          unit: v.unit,
+          stock: v.stock,
+          minStock: v.minStock,
+          note: v.note,
+          ...(hasPaintField ? { paintName: v.paintName.trim(), gloss: v.gloss } : {}),
+        };
+        await stockItemOps([{ op: "add", item: it }]);
+        onAdded?.(it, preset?.group);
+      }
+    });
+  const title = item ? "編集" : "塗料（色）を追加";
   return (
     <Modal
       open
       onClose={onClose}
-      title={item ? `直す：${item.colorCode} ${item.colorName}` : preset?.note ? `色を追加：${preset.note}` : "塗料（色）を追加"}
+      title={title}
       footer={
         <>
+          <Button variant="ghost" onClick={onClose}>
+            閉じる
+          </Button>
           {item && admin && (
-            <Button variant="ghost" className="mr-auto text-danger" disabled={busy} onClick={() => confirm(`「${item.colorCode} ${item.colorName}」をスマートストックからも削除します。この品目の入出庫の履歴も消えます。よろしいですか？`) && void run(() => stockItemOps([{ op: "delete", itemId: item.id }]))}>
+            <Button variant="ghost" className="text-danger" disabled={busy} onClick={() => confirm(`「${pr?.name ?? ""} ${item.colorName}」をスマートストックからも削除します。この品目の入出庫の履歴も消えます。よろしいですか？`) && void run(() => stockItemOps([{ op: "delete", itemId: item.id }]))}>
               削除
             </Button>
           )}
-          <Button variant="ghost" onClick={onClose}>
-            やめる
-          </Button>
-          <Button variant="primary" disabled={busy || !v.colorCode.trim() || !v.colorName.trim()} onClick={save}>
-            {busy ? "書き込み中…" : "保存（スマートストックにも入ります）"}
+          <Button variant="primary" disabled={busy || (!item && !v.colorCode.trim() && !v.colorName.trim()) || (hasPaintField && !v.paintName.trim())} onClick={save}>
+            {busy ? "書き込み中…" : "保存する"}
           </Button>
         </>
       }
     >
-      <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="色番号">
-          <Input value={v.colorCode} disabled={!!item} onChange={(e) => setV({ ...v, colorCode: e.target.value })} placeholder="例：9111 / CUST-001" />
-        </Field>
-        <Field label="色名">
-          <Input value={v.colorName} onChange={(e) => setV({ ...v, colorName: e.target.value })} />
-        </Field>
-        <Field label="区分">
-          <Input value={v.category} onChange={(e) => setV({ ...v, category: e.target.value })} list="ss-cats" />
-          <datalist id="ss-cats">
-            {["外壁・屋根用", "屋根専用", "カスタム", "下塗"].map((c) => (
-              <option key={c} value={c} />
-            ))}
-          </datalist>
-        </Field>
-        <Field label="単位">
-          <Select value={v.unit} onChange={(e) => setV({ ...v, unit: e.target.value })}>
-            {["缶", "kg", "L", "セット"].map((u) => (
-              <option key={u}>{u}</option>
-            ))}
-          </Select>
-        </Field>
-        {!item && (
-          <Field label="いまの在庫">
-            <NumberInput value={v.stock} step={0.1} min={0} onChange={(x) => setV({ ...v, stock: x ?? 0 })} />
+      {item && (
+        <div className="mb-4 flex items-center gap-3 rounded-xl bg-surface-2 p-3">
+          <span className="h-11 w-11 shrink-0 rounded-lg border border-black/10" style={{ background: v.colorHex }} />
+          <div className="min-w-0">
+            <div className="truncate font-extrabold">{hasPaintField ? v.paintName || "（塗料名なし）" : pr?.name}</div>
+            <div className="truncate text-sm text-muted">
+              {item.colorName || "色指定なし"}
+              {item.colorCode && <span className="ml-1.5 text-xs">{item.colorCode}</span>}
+            </div>
+          </div>
+        </div>
+      )}
+      <div className="space-y-4">
+        {hasPaintField && (!item || more) && (
+          <Field label="塗料名">
+            <Input value={v.paintName} onChange={(e) => setV({ ...v, paintName: e.target.value })} list="ss-paints" placeholder="例：超低汚染プラチナリファイン2000MF-IR" />
+            <datalist id="ss-paints">
+              {paintNames.map((n) => (
+                <option key={n} value={n} />
+              ))}
+            </datalist>
           </Field>
         )}
-        <Field label="これを下回ったら知らせる">
-          <NumberInput value={v.minStock} step={0.5} min={0} onChange={(x) => setV({ ...v, minStock: x ?? 0 })} />
+        {!item && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="色番号">
+              <Input value={v.colorCode} onChange={(e) => setV({ ...v, colorCode: e.target.value })} placeholder="例：RF-120" />
+            </Field>
+            <Field label="色名">
+              <Input value={v.colorName} onChange={(e) => setV({ ...v, colorName: e.target.value })} />
+            </Field>
+          </div>
+        )}
+        {hasPaintField && (
+          <Field label="艶">
+            <Chips label="艶" value={v.gloss} options={GLOSSES} onChange={(gloss) => setV({ ...v, gloss })} />
+          </Field>
+        )}
+        <Field label="単位">
+          <Chips label="単位" value={v.unit} options={UNITS.includes(v.unit) ? UNITS : [...UNITS, v.unit]} onChange={(unit) => setV({ ...v, unit })} />
         </Field>
-        <Field label="色見本">
-          <Input type="color" value={v.colorHex} onChange={(e) => setV({ ...v, colorHex: e.target.value })} className="h-11 p-1" />
+        <Field label={item ? `在庫数（いま ${item.stock}${item.unit}）` : "在庫数"}>
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={() => bump(-1)} className="grid h-11 w-11 place-items-center rounded-xl border border-line text-xl font-bold" aria-label="1減らす">
+              −
+            </button>
+            <div className="w-28">
+              <NumberInput value={v.stock} step={0.5} min={0} onChange={(x) => setV({ ...v, stock: x ?? 0 })} />
+            </div>
+            <span className="text-sm text-muted">{v.unit}</span>
+            <button type="button" onClick={() => bump(1)} className="grid h-11 w-11 place-items-center rounded-xl border border-line text-xl font-bold" aria-label="1増やす">
+              ＋
+            </button>
+          </div>
+          <div className="mt-2 flex gap-2">
+            <Button size="sm" onClick={() => bump(-0.5)}>
+              −0.5{v.unit}
+            </Button>
+            <Button size="sm" onClick={() => bump(0.5)}>
+              ＋0.5{v.unit}
+            </Button>
+          </div>
+          {item && v.stock !== item.stock && <p className="mt-1 text-xs text-muted">保存すると、差の {r2(v.stock - item.stock)}{v.unit} を入出庫の履歴に残します。</p>}
         </Field>
-        <Field label="塗料名（艶も入れるとわかりやすい）" className="sm:col-span-2">
-          <Input value={v.note} onChange={(e) => setV({ ...v, note: e.target.value })} placeholder="例：プラチナシリコンREVO2000-IR(艶有)" />
+        <Field label={hasPaintField ? "メモ（置き場所など）" : "メモ（塗料名・艶も入れるとわかりやすい）"}>
+          <textarea
+            value={v.note}
+            onChange={(e) => setV({ ...v, note: e.target.value })}
+            rows={2}
+            className="w-full rounded-xl border border-line bg-surface px-3 py-2 text-base"
+            placeholder={hasPaintField ? "例：ショールーム2・倉庫の棚A" : "例：プラチナシリコンREVO2000-IR(艶有)"}
+          />
         </Field>
+        {item && (
+          <button type="button" className="text-sm text-accent underline" onClick={() => setMore((m) => !m)}>
+            {more ? "▲ 詳しい項目を閉じる" : "▼ 塗料名・色名・色見本・お知らせの数も直す"}
+          </button>
+        )}
+        {more && (
+          <div className="grid gap-3 sm:grid-cols-2">
+            {item && (
+              <Field label="色名">
+                <Input value={v.colorName} onChange={(e) => setV({ ...v, colorName: e.target.value })} />
+              </Field>
+            )}
+            <Field label="色見本">
+              <Input type="color" value={v.colorHex} onChange={(e) => setV({ ...v, colorHex: e.target.value })} className="h-11 p-1" />
+            </Field>
+            <Field label="これを下回ったら知らせる">
+              <NumberInput value={v.minStock} step={0.5} min={0} onChange={(x) => setV({ ...v, minStock: x ?? 0 })} />
+            </Field>
+            {!hasPaintField && (
+              <Field label="区分">
+                <Input value={v.category} onChange={(e) => setV({ ...v, category: e.target.value })} list="ss-cats" />
+                <datalist id="ss-cats">
+                  {["外壁・屋根用", "屋根専用", "カスタム", "下塗"].map((c) => (
+                    <option key={c} value={c} />
+                  ))}
+                </datalist>
+              </Field>
+            )}
+          </div>
+        )}
       </div>
-      {item && <p className="mt-2 text-xs text-muted">在庫数は、色のカードの数字を押すと「いまの数に直す」ができます（履歴が残ります）。</p>}
       {extra}
       {err && <p className="mt-2 text-sm text-danger">{err}</p>}
     </Modal>
