@@ -81,6 +81,14 @@ describe("発注書の自動作成", () => {
     expect(t.tax).toBe(Math.floor(t.subtotal * 0.1));
   });
 
+  it("ふだんは塗装の発注書だけ（足場は作らない）。足場も作るときは noOrder から外す", () => {
+    expect(a.noOrder).toContain("足場");
+    expect(r.drafts.every((d) => !d.trades.includes("足場"))).toBe(true);
+    expect(r.excluded.some((x) => x.reason === "足場は発注書を作らない")).toBe(true);
+    const r2 = buildDrafts(plan, { ...a, noOrder: [] }, subs);
+    expect(r2.drafts.some((d) => d.trades.includes("足場"))).toBe(true);
+  });
+
   it("材料と自社分は発注しない", () => {
     expect(r.excluded.map((x) => x.line.name)).toEqual(expect.arrayContaining(["テスト塗料 上塗り", "諸経費"]));
   });

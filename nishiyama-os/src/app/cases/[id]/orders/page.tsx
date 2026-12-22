@@ -9,10 +9,10 @@ import { useEffect, useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle, useMe } from "@/lib/store/selectors";
 import { approveSubOrder, createSubOrders, deleteSubOrder, ensureSiteSheet, patchSubOrder, chooseEstimatePlan } from "@/lib/store/actions-orders";
-import { SPECIAL_WORK, buildDrafts, classifyLine, initialAssignment, normalizeJa, subLineAmount, subOrderTotals, type Assignment } from "@/lib/domain/suborder";
+import { PAINT_ORDER_TRADES, SPECIAL_WORK, buildDrafts, classifyLine, initialAssignment, normalizeJa, subLineAmount, subOrderTotals, type Assignment } from "@/lib/domain/suborder";
 import { lineAmount, yen } from "@/lib/domain/estimate-calc";
 import { TRADES, type SubOrder, type Trade } from "@/lib/domain/types";
-import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, Modal, NumberInput, Select, Textarea, cx } from "@/components/ui";
+import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, Modal, NumberInput, Select, Textarea, Toggle, cx } from "@/components/ui";
 import { VendorSeed } from "@/components/orders/VendorSeed";
 import { SubOrderDocument } from "@/components/orders/SubOrderDocument";
 import { DocSkipBar, FilePick, ImportedFileView } from "@/components/docs/DocImport";
@@ -275,7 +275,8 @@ function Builder({
     const used = new Set(plan.lines.map((l) => lt[l.id]).filter(Boolean) as Trade[]);
     const tv = { ...a.tradeVendor };
     for (const t of used) if (v.trades.includes(t) || used.size === 1) tv[t] = v.id;
-    setA({ ...a, lineTrade: lt, tradeVendor: tv });
+    // 選んだ業者が受け持つ工種は「作らない」から外す（例：足場屋を選んだら足場の発注書をつくる）
+    setA({ ...a, lineTrade: lt, tradeVendor: tv, noOrder: (a.noOrder ?? []).filter((t) => !v.trades.includes(t)) });
   };
   const currentVendor = trades.length && trades.every((t) => a.tradeVendor[t] === a.tradeVendor[trades[0]]) ? (a.tradeVendor[trades[0]] ?? "") : (a.tradeVendor["塗装"] ?? "");
 
@@ -334,11 +335,28 @@ function Builder({
         {subs.length > 0 && !trades.length && (
           <Callout tone="warn">この見積には、外注に出す行（施工費）が見つかりませんでした。上で業者を選ぶと施工の行をその業者に振り分けます。うまくいかないときは下の「見積の行の振り分け」で工種を選んでください。</Callout>
         )}
+        {trades.some((t) => !PAINT_ORDER_TRADES.includes(t)) && (
+          <div className="mb-2 flex flex-wrap items-center gap-2 text-sm">
+            <Toggle
+              checked={trades.filter((t) => !PAINT_ORDER_TRADES.includes(t)).every((t) => a.noOrder?.includes(t))}
+              onChange={(on) => setA({ ...a, noOrder: on ? trades.filter((t) => !PAINT_ORDER_TRADES.includes(t)) : [] })}
+              label="塗装の発注書だけつくる（足場・板金などは作らない）"
+            />
+          </div>
+        )}
         <div className="grid gap-2 sm:grid-cols-2 lg:grid-cols-3">
           {trades.map((t) => (
             <Field key={t} label={`${t}（${plan.lines.filter((l) => a.lineTrade[l.id] === t).length}行）`}>
-              <Select value={a.tradeVendor[t] ?? ""} onChange={(e) => setA({ ...a, tradeVendor: { ...a.tradeVendor, [t]: e.target.value } })}>
-                <option value="">発注しない・未定</option>
+              <Select
+                value={a.noOrder?.includes(t) ? "-" : (a.tradeVendor[t] ?? "")}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  const no = (a.noOrder ?? []).filter((x) => x !== t);
+                  setA({ ...a, noOrder: v === "-" ? [...no, t] : no, tradeVendor: v === "-" ? a.tradeVendor : { ...a.tradeVendor, [t]: v } });
+                }}
+              >
+                <option value="-">発注書を作らない</option>
+                <option value="">未定</option>
                 {subs.map((v) => (
                   <option key={v.id} value={v.id}>
                     {v.name}
@@ -399,7 +417,7 @@ function Builder({
                         value={a.lineTrade[l.id] ?? ""}
                         onChange={(e) => {
                           const t = (e.target.value || null) as Trade | null;
-                          setA({ lineTrade: { ...a.lineTrade, [l.id]: t }, tradeVendor: t && a.tradeVendor[t] === undefined ? { ...a.tradeVendor, [t]: subs.find((v) => v.trades.includes(t))?.id ?? "" } : a.tradeVendor });
+                          setA({ ...a, lineTrade: { ...a.lineTrade, [l.id]: t }, tradeVendor: t && a.tradeVendor[t] === undefined ? { ...a.tradeVendor, [t]: subs.find((v) => v.trades.includes(t))?.id ?? "" } : a.tradeVendor });
                         }}
                       >
                         <option value="">発注しない（自社・材料）</option>

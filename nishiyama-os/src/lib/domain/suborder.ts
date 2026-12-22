@@ -193,6 +193,8 @@ export interface Assignment {
   lineTrade: Record<string, Trade | null>;
   /** 工種 → 業者ID（"" = 未定） */
   tradeVendor: Partial<Record<Trade, string>>;
+  /** 発注書を作らない工種（足場・板金など、塗装以外は作らないことが多い） */
+  noOrder?: Trade[];
   /** 塗り回数（選ばなければ見積どおり） */
   coats?: CoatsChoice;
   /** 屋根塗装だけの現場の外注諸経費（一式）。未指定なら ROOF_ONLY_OVERHEAD */
@@ -218,8 +220,13 @@ export function initialAssignment(plan: EstimatePlan, subs: Subcontractor[]): As
     lineTrade[l.id] = c.material ? null : c.trade;
     if (c.trade && !c.material && tradeVendor[c.trade] === undefined) tradeVendor[c.trade] = defaultVendor(c.trade, subs)?.id ?? "";
   }
-  return { lineTrade, tradeVendor };
+  // ふだんは塗装の発注書だけ（塗装業者が受け持つシーリング・防水は同じ発注書に入れる）。足場・板金などは作らない
+  const noOrder = (Object.keys(tradeVendor) as Trade[]).filter((t) => !PAINT_ORDER_TRADES.includes(t));
+  return { lineTrade, tradeVendor, noOrder };
 }
+
+/** 「塗装だけ発注する」ときに発注書に入れる工種 */
+export const PAINT_ORDER_TRADES: Trade[] = ["塗装", "シーリング", "防水"];
 
 export interface VendorDraft {
   vendor: Subcontractor;
@@ -247,6 +254,10 @@ export function buildDrafts(plan: EstimatePlan, a: Assignment, subs: Subcontract
     const trade = a.lineTrade[l.id] ?? null;
     if (!trade) {
       excluded.push({ line: l, reason: classifyLine(l).reason });
+      continue;
+    }
+    if (a.noOrder?.includes(trade)) {
+      excluded.push({ line: l, reason: `${trade}は発注書を作らない` });
       continue;
     }
     const vid = a.tradeVendor[trade] ?? "";
