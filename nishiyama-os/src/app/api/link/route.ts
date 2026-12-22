@@ -7,6 +7,7 @@
  *   （端末だけで使うモードでは端末が持ち、毎回送ってくる）。
  * - 経営の数字（COATEX）は、経営管理を見られる人（社長・管理者）だけが読み書きできる。
  */
+import { createHash } from "crypto";
 import { z } from "zod";
 import { cloudEnabled, getSecret, setSecret } from "@/lib/server/db";
 import { assertSameOrigin, HttpError, httpError, requireMember, type Member } from "@/lib/server/auth";
@@ -76,6 +77,8 @@ const AndonOpZ = z.discriminatedUnion("op", [
 
 const Body = z.discriminatedUnion("action", [
   z.object({ action: z.literal("status"), conn: Conn }),
+  /** 3つのシステムに変化があったかだけを見る（中身の指紋だけを返す。軽い） */
+  z.object({ action: z.literal("peek"), conn: Conn }),
   z.object({ action: z.literal("andonConnect"), url: z.string().trim().min(1).max(300), id: z.string().min(1).max(200), pw: z.string().min(1).max(500), conn: Conn }),
   z.object({ action: z.literal("andonDisconnect") }),
   z.object({ action: z.literal("coatexConnect"), url: z.string().trim().min(1).max(300), id: z.string().min(1).max(200), pw: z.string().min(1).max(500), conn: Conn }),
@@ -140,6 +143,28 @@ export async function POST(req: Request) {
         main: main && c.base ? { connected: true, url: c.base.origin, expiresAt: main.expiresAt ?? tokenExpiry(main.token) } : { connected: false },
         coatex: coatex && c.coatexBase ? { connected: true, url: c.coatexBase.origin, expiresAt: coatex.expiresAt ?? tokenExpiry(coatex.token), connectedAt: coatex.connectedAt, connectedBy: coatex.connectedBy } : { connected: false },
         andon: andon && c.andonBase ? { connected: true, url: c.andonBase.origin, expiresAt: andon.expiresAt ?? tokenExpiry(andon.token), connectedAt: andon.connectedAt, connectedBy: andon.connectedBy } : { connected: false } }, noStore);
+    }
+
+    if (b.action === "peek") {
+      const fp = (x: unknown) => createHash("sha1").update(JSON.stringify(x ?? null)).digest("base64url").slice(0, 16);
+      const safe = <T,>(f: () => Promise<T>) => f().catch((e) => ({ error: e instanceof Error ? e.message : String(e) }));
+      const andonBase = c.andonBase;
+      const mq = coatex && c.coatexBase ? { base: c.coatexBase, token: coatex.token } : main && c.base ? { base: c.base, token: main.token } : null;
+      const [inv, andonFp, mqFp] = await Promise.all([
+        main && c.base ? safe(async () => fp(await coatexGetJson(c.base!, "/api/inventory", main.token))) : null,
+        andon && andonBase
+          ? safe(async () => {
+              const [pj, so, lr] = await Promise.all([
+                coatexGetWithCookie(andonBase, "/api/projects", andonCookie),
+                coatexGetWithCookie(andonBase, "/api/project-sources", andonCookie).catch(() => []),
+                coatexGetWithCookie(andonBase, "/api/project-lost-reasons", andonCookie).catch(() => []),
+              ]);
+              return fp([pj, so, lr]);
+            })
+          : null,
+        mqOk && mq ? safe(async () => fp(await coatexGetJson(mq.base, "/api/data", mq.token))) : null,
+      ]);
+      return Response.json({ inv, andon: andonFp, mq: mqFp, at: new Date().toISOString() }, noStore);
     }
 
     if (b.action === "andonConnect") {

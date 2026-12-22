@@ -27,7 +27,6 @@ const ANDON_LOCAL = "nos-andon-local";
 const COATEX_LOCAL = "nos-coatex-local";
 const PENDING_KEY = "nos-inv-pending";
 const NOTICE_KEY = "nos-link-notices";
-const INTERVAL = 60_000;
 
 export interface Notice {
   at: string;
@@ -226,6 +225,7 @@ async function syncMq(s: AppState) {
   }
   if (!plan.ops.length && !hasBookPush) return;
   const keys = Object.fromEntries(Object.entries(bp.push).map(([k, v]) => [BOOK_KEYS[k as BookKey], v]));
+  wrote = true;
   const res = await linkPost<{ ids: Record<string, number> }>({ action: "mq.apply", ops: plan.ops satisfies MqOp[], keys });
   update((d) => {
     for (const [id, a] of Object.entries(plan.after)) {
@@ -294,7 +294,7 @@ function importAndon(d: AppState, x: Obj, now: string) {
   const tr: AndonTrack = { ...t, status: v.flat.status as AndonStatus };
   applyTrackPull(d, tr, d.cases[0], v.flat, now);
   const procs: Record<string, string> = {};
-  const extProcs = new Map((Array.isArray(x.processes) ? x.processes : []).map((p: Obj) => [String(p.name), p]));
+  const extProcs = new Map<string, Obj>((Array.isArray(x.processes) ? x.processes : []).map((p: Obj) => [String(p.name), p]));
   for (const p of tr.processes) {
     const e = extProcs.get(p.name);
     if (!e) continue;
@@ -302,6 +302,21 @@ function importAndon(d: AppState, x: Obj, now: string) {
     Object.assign(p, { status: f.status, completedAt: (e.completed_at as string) ?? undefined, dueDate: f.due_date ?? undefined, note: f.note ?? undefined, skipReason: (e.skip_reason as string) ?? undefined, problemNote: (e.problem_note as string) ?? undefined, updatedAt: now });
     procs[p.name] = enc(nosProcFlat(p));
   }
+  // こちらのひな形に無い工程（ANDONで足したもの）も取り込む
+  const mine = new Set(tr.processes.map((p) => p.name));
+  let prev: string | null = null;
+  const adds: Parameters<typeof addProcsFromAndon>[1] = [];
+  for (const e of [...extProcs.values()].sort((a, b) => Number(a.sort_order ?? 0) - Number(b.sort_order ?? 0))) {
+    const name = String(e.name);
+    if (!mine.has(name)) {
+      const f = extProcFlat(e);
+      const sv = (v: unknown) => (v == null || v === "" ? undefined : String(v));
+      adds.push({ name, category: sv(e.category) ?? "ANDON", after: prev, status: f.status as AndonTrack["processes"][number]["status"], completedAt: sv(e.completed_at), dueDate: sv(f.due_date), note: sv(f.note), skipReason: sv(e.skip_reason), problemNote: sv(e.problem_note) });
+      procs[name] = enc(f);
+    }
+    prev = name;
+  }
+  addProcsFromAndon(tr, adds, now);
   tr.logs.unshift({ id: uid("lg"), at: now, detail: "ANDONで登録された案件を取り込み", by: "system" });
   tr.ext = { id, base: enc(nosAndonFlat(tr, d.cases[0], d.customers[0], d.properties[0])), procs };
   d.andonTracks.push(tr);
@@ -339,6 +354,24 @@ function applyTrackPull(d: AppState, t: AndonTrack, c: AppState["cases"][number]
   }
   c.updatedAt = now;
   t.updatedAt = now;
+}
+
+/** ANDONで追加された工程を、ANDONと同じ並びの位置に足す */
+function addProcsFromAndon(t: AndonTrack, adds: TrackPlan["addProcs"], now: string) {
+  for (const a of adds) {
+    if (t.processes.some((x) => x.name === a.name)) continue;
+    const sorted = [...t.processes].sort((x, y) => x.sortOrder - y.sortOrder);
+    const at = a.after ? sorted.findIndex((x) => x.name === a.after) : -1;
+    const before = at >= 0 ? sorted[at] : null;
+    const next = sorted[at + 1];
+    const lo = before?.sortOrder ?? (next ? next.sortOrder - 1 : 0);
+    const hi = next?.sortOrder ?? lo + 2;
+    // こちらに同じ分類があればそれ、無ければ前の工程と同じ分類に入れる（見出しが増えないように）
+    const cats = new Set(t.processes.map((x) => x.category));
+    const category = cats.has(a.category) ? a.category : (before?.category ?? next?.category ?? a.category);
+    t.processes.push({ id: uid(`${t.caseId}-ax`), name: a.name, category, sortOrder: (lo + hi) / 2, status: a.status, completedAt: a.completedAt, dueDate: a.dueDate, note: a.note, skipReason: a.skipReason, problemNote: a.problemNote, updatedAt: now });
+    t.logs.unshift({ id: uid("lg"), at: now, processName: a.name, detail: `ANDONで工程「${a.name}」が追加されたため反映`, by: "system" });
+  }
 }
 
 function applyProcPull(t: AndonTrack, pp: TrackPlan["pullProcs"], now: string) {
@@ -384,10 +417,10 @@ async function syncAndonExt(s: AppState) {
     plans.push(planTrack(t as AndonTrack & { ext: NonNullable<AndonTrack["ext"]> }, c, cu, pr, x, lk));
   }
   const imports = data.projects.filter((x) => !linked.has(String(x.id)) && !(link.ignore ?? []).includes(String(x.id)) && !s.cases.some((c) => c.id === `cs-ax-${x.id}`));
-  const pulls = plans.filter((p) => Object.keys(p.pull).length || Object.keys(p.pullProcs).length || (!Object.keys(p.push).length && !p.pushProcs.length));
+  const pulls = plans.filter((p) => Object.keys(p.pull).length || Object.keys(p.pullProcs).length || p.addProcs.length || (!Object.keys(p.push).length && !p.pushProcs.length));
   const changed = (p: TrackPlan) => {
     const t = s.andonTracks.find((x) => x.caseId === p.caseId)!;
-    return Object.keys(p.pull).length || Object.keys(p.pullProcs).length || JSON.stringify(p.ext) !== JSON.stringify(t.ext);
+    return Object.keys(p.pull).length || Object.keys(p.pullProcs).length || p.addProcs.length || JSON.stringify(p.ext) !== JSON.stringify(t.ext);
   };
   const imported: string[] = [];
   if (pulls.some(changed) || unlink.length || imports.length) {
@@ -398,6 +431,7 @@ async function syncAndonExt(s: AppState) {
         if (!t || !c) continue;
         if (Object.keys(p.pull).length) applyTrackPull(d, t, c, p.pull, now);
         applyProcPull(t, p.pullProcs, now);
+        addProcsFromAndon(t, p.addProcs, now);
         // あちらへ書く項目が無いものは、ここで base を新しくする（書く項目があるものは書けてから）
         if (!Object.keys(p.push).length && !p.pushProcs.length) t.ext = p.ext;
       }
@@ -437,6 +471,7 @@ async function syncAndonExt(s: AppState) {
       owner.push(p.caseId);
     }
   }
+  wrote = true;
   const res = await linkPost<{ results: { ok: boolean; id?: string; error?: string }[]; projects: Obj[] }>({ action: "andon.apply", ops: ops.slice(0, 300) });
   const ok = new Map<string, boolean>();
   res.results.forEach((r, i) => ok.set(owner[i], (ok.get(owner[i]) ?? true) && r.ok));
@@ -624,15 +659,93 @@ export function runExtSync(): Promise<void> {
   return inflight;
 }
 
+// ───────── すぐ反映（あちらの変化を見張る） ─────────
+/** さわっている間は5秒ごと、見ているだけなら15秒ごとに「変わったか」だけを確かめる。閉じている間は見ない */
+const FAST_MS = 5_000;
+const IDLE_MS = 15_000;
+const ACTIVE_MS = 120_000;
+/** 念のため、変化が無くても2分に1回はしっかり突き合わせる */
+const FULL_MS = 120_000;
+type Fp = string | { error: string } | null;
+const fps: { inv?: string; andon?: string; mq?: string } = {};
+let lastFull = 0;
+let watching = false;
+/** 突き合わせの中で、こちらからあちらへ書いたか */
+let wrote = false;
+let peekFails = 0;
+
+/** あちらの指紋が変わったかどうか（初回・読めなかったときは false） */
+function changed(k: keyof typeof fps, v: Fp) {
+  if (typeof v !== "string") return false;
+  const was = fps[k];
+  fps[k] = v;
+  return was !== v;
+}
+
+async function watchOnce(force = false) {
+  if (watching || typeof document === "undefined" || document.visibilityState !== "visible") return;
+  watching = true;
+  try {
+    const r = await linkPost<{ inv: Fp; andon: Fp; mq: Fp }>({ action: "peek" });
+    peekFails = 0;
+    const l = getState().settings.extLink;
+    const first = !lastFull;
+    const invCh = changed("inv", r.inv);
+    const andonCh = changed("andon", r.andon);
+    const mqCh = changed("mq", r.mq);
+    if (invCh && !first) void refreshSmartStock();
+    const due = Date.now() - lastFull > FULL_MS;
+    if ((l?.andon?.on && andonCh) || (l?.mq?.on && mqCh) || due || force || first) {
+      lastFull = Date.now();
+      wrote = false;
+      await runExtSync();
+      // こちらから書いた分で指紋が変わるので、書いた直後の指紋を覚え直す（同じ変化で二度動かない）
+      if (wrote) {
+        const again = await linkPost<{ inv: Fp; andon: Fp; mq: Fp }>({ action: "peek" }).catch(() => null);
+        if (again) {
+          changed("andon", again.andon);
+          changed("mq", again.mq);
+        }
+      }
+    }
+  } catch {
+    peekFails++;
+  } finally {
+    watching = false;
+  }
+}
+
 let started = false;
 /** アプリ全体で1回だけ呼ぶ（AppShell） */
 export function startExtSync() {
   if (started || typeof window === "undefined") return () => {};
   started = true;
   boot();
-  const tick = () => document.visibilityState === "visible" && void runExtSync();
-  const t = setInterval(tick, INTERVAL);
-  document.addEventListener("visibilitychange", tick);
+  let lastInput = Date.now();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const loop = () => {
+    clearTimeout(timer);
+    // つながらないときは少しずつ間をあける（最大1分）
+    const base = Date.now() - lastInput < ACTIVE_MS ? FAST_MS : IDLE_MS;
+    const wait = Math.min(60_000, base * 2 ** Math.min(peekFails, 3));
+    timer = setTimeout(() => void watchOnce().finally(loop), wait);
+  };
+  const wake = () => {
+    if (document.visibilityState !== "visible") return;
+    lastInput = Date.now();
+    void watchOnce().finally(loop);
+  };
+  const input = () => {
+    const was = lastInput;
+    lastInput = Date.now();
+    // しばらく離れていた後に操作を始めたら、すぐに確かめる
+    if (Date.now() - was > IDLE_MS) wake();
+  };
+  document.addEventListener("visibilitychange", wake);
+  window.addEventListener("focus", wake);
+  window.addEventListener("online", wake);
+  window.addEventListener("pageshow", wake);
+  for (const ev of ["pointerdown", "keydown"] as const) window.addEventListener(ev, input, { passive: true });
   let debounce: ReturnType<typeof setTimeout> | undefined;
   const unsub = subscribeState(() => {
     if (selfWriting) return;
@@ -642,17 +755,22 @@ export function startExtSync() {
       dirty = true;
       return;
     }
+    // こちらで変えたものは、すぐにあちらへ
     clearTimeout(debounce);
-    debounce = setTimeout(tick, 3000);
+    debounce = setTimeout(() => void runExtSync(), 1500);
   });
   const unsnap = onSnapshot((snap) => void verifyInventory(snap));
-  setTimeout(tick, 1500);
+  setTimeout(() => void watchOnce(true).finally(loop), 1500);
   void loadLinkStatus();
   return () => {
     started = false;
-    clearInterval(t);
+    clearTimeout(timer);
     clearTimeout(debounce);
-    document.removeEventListener("visibilitychange", tick);
+    document.removeEventListener("visibilitychange", wake);
+    window.removeEventListener("focus", wake);
+    window.removeEventListener("online", wake);
+    window.removeEventListener("pageshow", wake);
+    for (const ev of ["pointerdown", "keydown"] as const) window.removeEventListener(ev, input);
     unsub();
     unsnap();
   };

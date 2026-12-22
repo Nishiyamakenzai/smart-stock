@@ -86,6 +86,26 @@ describe("planTrack", () => {
     expect(r.pushProcs).toEqual([{ processId: "e1", name: "近隣挨拶", action: "complete", reason: undefined }]);
     expect(r.pullProcs["足場手配"].status).toBe("完了");
   });
+  it("ANDONで追加された工程はこちらにも足す・不要の理由だけ直してもこちらに写す（古い記録でも大丈夫）", () => {
+    const x = { id: "u1", name: "架空D様邸", customer_name: "架空 D", occurred_at: "2026-11-01", status: "成約", processes: [
+      { id: "e1", name: "近隣挨拶", status: "不要", skip_reason: "架空の理由（直した）", sort_order: 1 },
+      { id: "e3", name: "架空の追加工程", status: "未完了", sort_order: 2, category: "施工" },
+      { id: "e2", name: "足場手配", status: "未完了", sort_order: 3 },
+    ] };
+    const t = { id: "t", caseId: "c1", status: "成約", processes: [{ ...proc("近隣挨拶", "完了"), status: "不要", skipReason: "架空の理由" }, proc("足場手配", "未完了")], logs: [], createdAt: now, updatedAt: now } as unknown as AndonTrack;
+    // 古い形の記録（理由の欄が無い）
+    const tt = { ...t, ext: { id: "u1", base: enc(extAndonFlat(x)), procs: { 近隣挨拶: enc({ status: "不要", due_date: null, note: null }), 足場手配: enc({ status: "未完了", due_date: null, note: null }) } } };
+    const r1 = planTrack(tt, c, { id: "cu", name: "架空 D" } as never, undefined, x, { sources: new Set(), lostReasons: new Set() });
+    expect(r1.pushProcs).toEqual([]);
+    expect(r1.pullProcs["近隣挨拶"]).toMatchObject({ status: "不要", skipReason: "架空の理由（直した）" });
+    expect(r1.addProcs.map((a) => [a.name, a.after, a.category])).toEqual([["架空の追加工程", "近隣挨拶", "施工"]]);
+    // 次からは理由の欄も覚えているので、ANDONで理由を直すとこちらに写る
+    const t2 = { ...tt, ext: r1.ext };
+    const x2 = { ...x, processes: x.processes.map((p) => (p.id === "e1" ? { ...p, skip_reason: "架空の理由（再度）" } : p)) };
+    const r2 = planTrack(t2, c, { id: "cu", name: "架空 D" } as never, undefined, x2, { sources: new Set(), lostReasons: new Set() });
+    expect(r2.pullProcs["近隣挨拶"]).toMatchObject({ status: "不要", skipReason: "架空の理由（再度）" });
+    expect(r2.pushProcs).toEqual([]);
+  });
   it("sameName", () => {
     expect(sameName("架空D様邸", "架空D 様")).toBe(true);
     expect(sameName("架空D様邸", "架空E様邸")).toBe(false);

@@ -250,7 +250,7 @@ class SyncEngine {
   async start(offline: boolean) {
     this.meta = (await idb.getState<Meta>(this.metaKey)) ?? this.meta;
     this.unsub = subscribeState(() => this.schedule());
-    this.interval = setInterval(() => void this.run(), 15_000);
+    this.interval = setInterval(() => void this.run(), 10_000);
     window.addEventListener("online", this.onWake);
     document.addEventListener("visibilitychange", this.onWake);
     if (!offline) await this.run(true);

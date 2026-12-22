@@ -304,11 +304,13 @@ export function extAndonFlat(x: Obj): Flat {
 
 const normProc = (s: unknown): ProcStatus => (s === "進行中" || typeof s !== "string" ? "未完了" : (s as ProcStatus));
 export function nosProcFlat(p: AndonProcess): Flat {
-  return { status: normProc(p.status), due_date: date10(p.dueDate), note: str(p.note) };
+  return { status: normProc(p.status), due_date: date10(p.dueDate), note: str(p.note), skip_reason: str(p.skipReason), problem_note: str(p.problemNote) };
 }
 export function extProcFlat(x: Obj): Flat {
-  return { status: normProc(x.status), due_date: date10(x.due_date), note: str(x.note) };
+  return { status: normProc(x.status), due_date: date10(x.due_date), note: str(x.note), skip_reason: str(x.skip_reason), problem_note: str(x.problem_note) };
 }
+/** 理由・問題の内容は、状態を書くときに一緒に送る。ここ単独ではあちらへ書かない（ANDONで直したらこちらに写す） */
+const procCanPush = (k: string) => k !== "skip_reason" && k !== "problem_note";
 
 export interface ProcPush {
   processId: string;
@@ -327,6 +329,8 @@ export interface TrackPlan {
   /** あちらに書く（案件の項目） */
   push: Flat;
   pushProcs: ProcPush[];
+  /** ANDONで追加された工程（こちらに無いもの）。after＝ANDONでその前にある工程名 */
+  addProcs: { name: string; category: string; after: string | null; status: ProcStatus; completedAt?: string; dueDate?: string; note?: string; skipReason?: string; problemNote?: string }[];
   ext: NonNullable<AndonTrack["ext"]>;
   conflicts: string[];
 }
@@ -358,12 +362,16 @@ function canPushAndon(lk: AndonLookups) {
 /** つながっている1件の突き合わせ */
 export function planTrack(t: AndonTrack & { ext: NonNullable<AndonTrack["ext"]> }, c: Case, cu: Customer | undefined, pr: Property | undefined, x: Obj, lk: AndonLookups): TrackPlan {
   const m = merge3(nosAndonFlat(t, c, cu, pr), extAndonFlat(x), dec(t.ext.base), { canPull: canPullAndon, canPush: canPushAndon(lk) });
-  const plan: TrackPlan = { caseId: c.id, pull: m.pull, push: m.push, pullProcs: {}, pushProcs: [], ext: { ...t.ext, base: enc(m.base), procs: { ...t.ext.procs } }, conflicts: m.conflicts.length ? ["案件"] : [] };
+  const plan: TrackPlan = { caseId: c.id, pull: m.pull, push: m.push, pullProcs: {}, pushProcs: [], addProcs: [], ext: { ...t.ext, base: enc(m.base), procs: { ...t.ext.procs } }, conflicts: m.conflicts.length ? ["案件"] : [] };
   const extProcs = new Map((Array.isArray(x.processes) ? x.processes : []).filter(isObj).map((p) => [String(p.name), p]));
   for (const p of t.processes) {
     const e = extProcs.get(p.name);
     if (!e) continue;
-    const pm = merge3(nosProcFlat(p), extProcFlat(e), dec(t.ext.procs[p.name]));
+    const nf = nosProcFlat(p);
+    const pb = dec(t.ext.procs[p.name]);
+    // 前の記録に理由の欄が無ければ（古い記録）、こちらの値を前回とみなす → 違えばANDONの内容を写す
+    if (pb) for (const k of ["skip_reason", "problem_note"]) if (!(k in pb)) pb[k] = nf[k];
+    const pm = merge3(nf, extProcFlat(e), pb, { canPush: procCanPush });
     plan.ext.procs[p.name] = enc(pm.base);
     if (pm.conflicts.length) plan.conflicts.push(p.name);
     if (Object.keys(pm.pull).length) {
@@ -379,6 +387,18 @@ export function planTrack(t: AndonTrack & { ext: NonNullable<AndonTrack["ext"]> 
       }
       if ("note" in pm.push || "due_date" in pm.push) plan.pushProcs.push({ processId: pid, name: p.name, action: "update", note: str(p.note), due_date: date10(p.dueDate) });
     }
+  }
+  // ANDONで追加された工程は、こちらにも同じ並びで足す
+  const mine = new Set(t.processes.map((p) => p.name));
+  const ordered = [...extProcs.values()].sort((a, b) => normNum(a.sort_order) - normNum(b.sort_order));
+  let prev: string | null = null;
+  for (const e of ordered) {
+    const name = String(e.name);
+    if (!mine.has(name)) {
+      plan.addProcs.push({ name, category: str(e.category) ?? "ANDON", after: prev, status: normProc(e.status), completedAt: str(e.completed_at) ?? undefined, dueDate: date10(e.due_date) ?? undefined, note: str(e.note) ?? undefined, skipReason: str(e.skip_reason) ?? undefined, problemNote: str(e.problem_note) ?? undefined });
+      plan.ext.procs[name] = enc(extProcFlat(e));
+    }
+    prev = name;
   }
   return plan;
 }
