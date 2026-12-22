@@ -617,7 +617,7 @@ function ContractCompleteModal({ users, meId, caseId, onClose, onDone }: { users
     >
       <div className="space-y-3">
         <p className="rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted">
-          契約書をNISHIYAMA OSで作って締結すると、成約日・金額・工期は自動で入ります。
+          契約書をこのシステムで作って締結すると、成約日・金額・工期は自動で入ります。
           <Link href={`/cases/${caseId}/contract`} className="ml-1 text-accent">
             契約書を作る ›
           </Link>

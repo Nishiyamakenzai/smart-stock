@@ -43,11 +43,11 @@ export default function LinkPage() {
 
   return (
     <div className="mb-24 max-w-4xl">
-      <PageHeader title="連携（スマートストック・COATEX・ANDON）" subtitle="どちらで入れても・直しても、両方が同じ内容になるようにつなぎます。1分ごと・画面に戻ったとき・こちらで変更したときに自動で突き合わせます。" />
+      <PageHeader title="連携（スマートストック・旧COATEX・ANDON）" subtitle="どちらで入れても・直しても、両方が同じ内容になるようにつなぎます。1分ごと・画面に戻ったとき・こちらで変更したときに自動で突き合わせます。" />
       {s.env === "demo" && (
         <div className="mb-3">
           <Callout tone="warn" title="いまはデモ環境（架空データ）です">
-            このまま連携すると、架空の案件がCOATEX・ANDONに書き込まれるおそれがあります。最初の突き合わせでは、こちらにだけある案件を「あちらに追加しない」にしてください（初めから外してあります）。
+            このまま連携すると、架空の案件が旧COATEX・ANDONに書き込まれるおそれがあります。最初の突き合わせでは、こちらにだけある案件を「あちらに追加しない」にしてください（初めから外してあります）。
           </Callout>
         </div>
       )}
@@ -55,7 +55,7 @@ export default function LinkPage() {
       <h2 className="mt-2 mb-2 font-semibold">① スマートストック（在庫）にログイン</h2>
       <ConnectCard admin={admin} />
 
-      <h2 className="mt-6 mb-2 font-semibold">② COATEX（経営管理）にログイン</h2>
+      <h2 className="mt-6 mb-2 font-semibold">② 旧COATEX（経営管理）にログイン</h2>
       {mqOk ? <AppConnect kind="coatex" admin={admin} /> : <Card><p className="text-sm text-muted">社長・管理者だけが使えます。</p></Card>}
 
       <h2 className="mt-6 mb-2 font-semibold">③ ANDON（案件進捗）にログイン</h2>
@@ -67,9 +67,9 @@ export default function LinkPage() {
           {mainOk ? <Badge tone="ok">● 連携中{ss.snap ? `（全${ss.snap.items.length}品目）` : ""}</Badge> : <Badge tone="neutral">未接続（①でログインすると全品目が自動でつながります）</Badge>}
           <p className="mt-2 text-sm text-muted">在庫画面での入庫・出庫・品目の追加/変更はスマートストックにも入り、スマートストックで変えたものは1分以内にこちらに出ます。</p>
         </Card>
-        <Card title="経営管理（COATEX）">
-          {link?.mq?.on ? <Badge tone="ok">● 連携中（COATEXの今期＝{link.mq.fy}年11月期）</Badge> : <Badge tone="neutral">オフ</Badge>}
-          {!st.coatex?.connected && <p className="mt-2 text-xs text-warn">先に②でCOATEXにログインしてください。</p>}
+        <Card title="経営管理（旧COATEX）">
+          {link?.mq?.on ? <Badge tone="ok">● 連携中（旧COATEXの今期＝{link.mq.fy}年11月期）</Badge> : <Badge tone="neutral">オフ</Badge>}
+          {!st.coatex?.connected && <p className="mt-2 text-xs text-warn">先に②で旧COATEXにログインしてください。</p>}
           <p className="mt-2 text-sm text-muted">案件（売上・原価・状況）と、固定費・目標・B/S・前期実績・販促計画をつなぎます。</p>
           {!mqOk ? (
             <p className="mt-2 text-xs text-muted">社長・管理者だけが使えます。</p>
@@ -77,7 +77,7 @@ export default function LinkPage() {
             admin && (
               <div className="mt-3 space-y-2">
                 {!link?.mq?.on && (
-                  <Field label="COATEXの「今期」は">
+                  <Field label="旧COATEXの「今期」は">
                     <Select value={fy} onChange={(e) => setFy(Number(e.target.value))}>
                       {[fy - 1, fy, fy + 1].map((y) => (
                         <option key={y} value={y}>
@@ -166,8 +166,8 @@ export default function LinkPage() {
 
       <Card className="mt-4" title="知っておいてほしいこと">
         <ul className="list-disc space-y-1 pl-5 text-sm text-muted">
-          <li>COATEX・スマートストックは「開いたときに読み込み、保存のときに全部まとめて上書き」する作りです。COATEX・スマートストックの画面を長く開きっぱなしにして入力すると、その間にこちらで変えた分が上書きされることがあります。入力の前に、あちらの画面を読み込み直してください（在庫の入出庫は、消えたことに気づいたら自動で書き直します）。</li>
-          <li>両方で同じ項目を同じころに変えたときは、あちら（COATEX・ANDON）の内容にそろえ、お知らせに出します。</li>
+          <li>旧COATEX・スマートストックは「開いたときに読み込み、保存のときに全部まとめて上書き」する作りです。旧COATEX・スマートストックの画面を長く開きっぱなしにして入力すると、その間にこちらで変えた分が上書きされることがあります。入力の前に、あちらの画面を読み込み直してください（在庫の入出庫は、消えたことに気づいたら自動で書き直します）。</li>
+          <li>両方で同じ項目を同じころに変えたときは、あちら（旧COATEX・ANDON）の内容にそろえ、お知らせに出します。</li>
           <li>あちらで消した案件は、経営管理ではこちらでも消し、案件進捗ではつながりだけを外します（こちらの案件・写真・見積は残します）。</li>
           <li>ANDONの発生源・失注理由にない選択肢は、ANDONには書きません（あちらのマスターを勝手に増やしません）。</li>
           <li>パスワードは保存しません。ログインの有効期限（約30日）が切れたら、もう一度ログインしてください。</li>
@@ -188,7 +188,7 @@ export default function LinkPage() {
 }
 
 const APPS = {
-  coatex: { name: "COATEX（経営管理）", hint: "COATEXをブラウザで開いたときのアドレス（https://〜）。スマートストックとは別のアドレスです", note: "COATEXのアドレスと、ログインに使う ID・パスワードを入れてください。つなぐ前に、そのアドレスにCOATEXの経営データがあるかを確かめます。パスワードは保存しません。", unit: "COATEXの案件" },
+  coatex: { name: "旧COATEX（経営管理）", hint: "旧COATEXをブラウザで開いたときのアドレス（https://〜）。スマートストックとは別のアドレスです", note: "旧COATEXのアドレスと、ログインに使う ID・パスワードを入れてください。つなぐ前に、そのアドレスに旧COATEXの経営データがあるかを確かめます。パスワードは保存しません。", unit: "旧COATEXの案件" },
   andon: { name: "ANDON", hint: "ANDONをブラウザで開いたときのアドレス（https://〜）", note: "ANDON（案件進捗）のアドレスと、ログインに使う ID・パスワードを入れてください。ANDONは①（スマートストック）とは別のアプリなので、アドレスも別です。パスワードは保存しません。", unit: "ANDONの案件" },
 } as const;
 
@@ -286,7 +286,7 @@ function MqMatchModal({ m, demo, names, onClose }: { m: MqMatch; demo: boolean; 
       open
       wide
       onClose={onClose}
-      title="COATEXと突き合わせる"
+      title="旧COATEXと突き合わせる"
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>
@@ -305,11 +305,11 @@ function MqMatchModal({ m, demo, names, onClose }: { m: MqMatch; demo: boolean; 
         </>
       }
     >
-      <p className="mb-3 text-sm text-muted">COATEXの「今期」＝こちらの {m.fy}年11月期（来期施工のものは {m.fy + 1}年11月期）としてつなぎます。</p>
+      <p className="mb-3 text-sm text-muted">旧COATEXの「今期」＝こちらの {m.fy}年11月期（来期施工のものは {m.fy + 1}年11月期）としてつなぎます。</p>
       <Field label={`同じ案件として見つかったもの（${m.pairs.length}件）の内容は`}>
         <Select value={prefer} onChange={(e) => setPrefer(e.target.value as "coatex" | "nos")}>
-          <option value="coatex">COATEXの内容にそろえる（おすすめ）</option>
-          <option value="nos">こちらの内容をCOATEXに書く</option>
+          <option value="coatex">旧COATEXの内容にそろえる（おすすめ）</option>
+          <option value="nos">こちらの内容を旧COATEXに書く</option>
         </Select>
       </Field>
       <ul className="mt-1 max-h-40 overflow-y-auto text-xs text-muted">
@@ -321,13 +321,13 @@ function MqMatchModal({ m, demo, names, onClose }: { m: MqMatch; demo: boolean; 
       </ul>
       <Field label="固定費・目標・B/S・前期実績・販促計画は" className="mt-3">
         <Select value={bookPrefer} onChange={(e) => setBookPrefer(e.target.value as "coatex" | "nos")}>
-          <option value="coatex">COATEXの内容にそろえる（おすすめ）</option>
-          <option value="nos">こちらの内容をCOATEXに書く</option>
+          <option value="coatex">旧COATEXの内容にそろえる（おすすめ）</option>
+          <option value="nos">こちらの内容を旧COATEXに書く</option>
         </Select>
       </Field>
       {m.extOnly.length > 0 && (
         <div className="mt-3">
-          <div className="text-sm font-semibold">COATEXにだけある案件（チェックしたものをこちらに取り込む）</div>
+          <div className="text-sm font-semibold">旧COATEXにだけある案件（チェックしたものをこちらに取り込む）</div>
           <div className="max-h-48 overflow-y-auto">
             {m.extOnly.map((id) => (
               <Check key={id} checked={importExt.includes(id)} onChange={(v) => setImportExt(toggle(importExt, id, v))}>
@@ -339,7 +339,7 @@ function MqMatchModal({ m, demo, names, onClose }: { m: MqMatch; demo: boolean; 
       )}
       {m.nosOnly.length > 0 && (
         <div className="mt-3">
-          <div className="text-sm font-semibold">こちらにだけある案件（チェックしたものをCOATEXに追加する）</div>
+          <div className="text-sm font-semibold">こちらにだけある案件（チェックしたものを旧COATEXに追加する）</div>
           {demo && <p className="text-xs text-warn">デモ環境の架空データなので、初めは外してあります。</p>}
           <div className="max-h-48 overflow-y-auto">
             {m.nosOnly.map((id) => (

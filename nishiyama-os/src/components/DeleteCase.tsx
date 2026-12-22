@@ -93,7 +93,7 @@ export function DeleteCaseButton({ caseId, size = "sm", className, after = "/and
               <input value={typed} onChange={(e) => setTyped(e.target.value)} className="mt-2 h-10 w-full rounded-lg border border-danger/40 bg-surface px-3 text-fg" placeholder="削除" aria-label="確認の入力" />
             </div>
           )}
-          <p className="text-xs text-muted">削除すると元に戻せません。経営管理に手入力・COATEXから写した案件は消えません。</p>
+          <p className="text-xs text-muted">削除すると元に戻せません。経営管理に手入力・旧COATEXから写した案件は消えません。</p>
         </div>
       </Modal>
     </>

@@ -3,14 +3,14 @@
 import { useState } from "react";
 import { lastCompanyCode, refreshMe, signIn, signOut, type Member } from "@/lib/store/cloud";
 import { Button, Callout, Field, Input } from "./ui";
+import { CoatexLogo } from "./brand/CoatexLogo";
 
 function Frame({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex min-h-dvh items-center justify-center bg-bg px-4 py-10">
       <div className="w-full max-w-md">
         <div className="mb-6 text-center">
-          <div className="text-[12px] font-semibold tracking-[.25em] text-brand">NISHIYAMA OS</div>
-          <div className="mt-1 text-sm text-muted">外装リフォーム会社の業務システム</div>
+          <CoatexLogo />
         </div>
         <div className="rounded-3xl border border-line bg-surface p-6 shadow-sm">{children}</div>
       </div>

@@ -163,10 +163,10 @@ export function planMq(input: { fy: number; nos: MqProject[]; ext: unknown[]; ig
           const f = nosMqFlat(p, fy);
           plan.ops.push({ op: "upsert", id: p.ext.id, nosId: p.id, project: flatToCoatex(f) });
           plan.after[p.id] = { id: p.ext.id, base: enc(f), pushed: true };
-          plan.notices.push(`「${p.name}」がCOATEXで見つからなかったため、もう一度書き込みました（COATEXの古い画面からの保存で消えた可能性があります）`);
+          plan.notices.push(`「${p.name}」が旧COATEXで見つからなかったため、もう一度書き込みました（旧COATEXの古い画面からの保存で消えた可能性があります）`);
         } else {
           plan.del.push(p.id);
-          plan.notices.push(`「${p.name}」はCOATEXで削除されたため、こちらでも削除しました`);
+          plan.notices.push(`「${p.name}」は旧COATEXで削除されたため、こちらでも削除しました`);
         }
         continue;
       }
@@ -176,7 +176,7 @@ export function planMq(input: { fy: number; nos: MqProject[]; ext: unknown[]; ig
         plan.ops.push({ op: "upsert", id: p.ext.id, nosId: p.id, project: flatToCoatex({ ...extMqFlat(x), ...m.push }) });
         plan.after[p.id] = { id: p.ext.id, base: enc(m.base), pushed: true };
       } else if (!Object.keys(m.pull).length && enc(m.base) !== p.ext.base) plan.after[p.id] = { id: p.ext.id, base: enc(m.base), pushed: false };
-      if (m.conflicts.length) plan.notices.push(`「${p.name}」はCOATEXとこちらの両方で変わっていたため、COATEXの内容にそろえました`);
+      if (m.conflicts.length) plan.notices.push(`「${p.name}」は旧COATEXとこちらの両方で変わっていたため、旧COATEXの内容にそろえました`);
       continue;
     }
     if (!inScope) continue;

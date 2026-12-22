@@ -297,7 +297,7 @@ function GcalModal({ cals, counts, errors, fetchedAt, onAdd, onUpdate, onRemove,
       {err && <p className="mt-2 text-sm text-danger">{err}</p>}
       {done && <p className="mt-2 rounded-xl bg-ok/10 px-3 py-2 text-sm">{done}</p>}
       <p className="mt-3 text-xs text-muted">
-        このURLを知っている人は予定を見られるので、人に教えないでください。NOSではサーバーにだけ保存し、画面には出しません。予定は読むだけで、Googleカレンダーを書き換えることはありません。もし漏れたときは、同じ設定画面の「リセット」で無効にできます。
+        このURLを知っている人は予定を見られるので、人に教えないでください。このシステムではサーバーにだけ保存し、画面には出しません。予定は読むだけで、Googleカレンダーを書き換えることはありません。もし漏れたときは、同じ設定画面の「リセット」で無効にできます。
       </p>
     </Modal>
   );

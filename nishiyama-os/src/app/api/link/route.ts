@@ -101,7 +101,7 @@ async function connOf(b: BodyT, m: Member | null) {
   return { base, main, andon, andonBase, coatex, coatexBase: coatex ? coatexBase(coatex.url) : null };
 }
 const NO_MAIN = "スマートストックとまだつながっていません（管理者が「連携」画面の①でつなぎます）";
-const NO_COATEX = "COATEX（経営管理）とまだつながっていません（管理者が「連携」画面の②でCOATEXのアドレスを入れてつなぎます）";
+const NO_COATEX = "旧COATEX（経営管理）とまだつながっていません（管理者が「連携」画面の②で旧COATEXのアドレスを入れてつなぎます）";
 function needs<T>(x: T | null | undefined, msg: string): T {
   if (!x) throw new HttpError(409, msg);
   return x;
@@ -184,9 +184,9 @@ export async function POST(req: Request) {
       const cb = coatexBase(b.url);
       const token = await coatexLogin(cb, b.id, b.pw);
       const data = await coatexGetJson(cb, "/api/data", token).catch((e) => {
-        throw new HttpError(502, `ログインはできましたが、COATEXの経営データが見つかりませんでした（${e instanceof Error ? e.message : e}）。COATEXのアドレスか確かめてください`);
+        throw new HttpError(502, `ログインはできましたが、旧COATEXの経営データが見つかりませんでした（${e instanceof Error ? e.message : e}）。旧COATEXのアドレスか確かめてください`);
       });
-      if (!isObj(data) || !Array.isArray(data["mq-projects"])) throw new HttpError(502, "COATEXの経営データとして読めませんでした。COATEXのアドレスか確かめてください");
+      if (!isObj(data) || !Array.isArray(data["mq-projects"])) throw new HttpError(502, "旧COATEXの経営データとして読めませんでした。旧COATEXのアドレスか確かめてください");
       const saved: CoatexSaved = { url: cb.origin, token, expiresAt: tokenExpiry(token), connectedAt: new Date().toISOString(), connectedBy: m?.name ?? "この端末" };
       if (m) await setSecret(m.store_id, "coatex", saved);
       return Response.json({ coatex: { connected: true, url: saved.url, expiresAt: saved.expiresAt, connectedAt: saved.connectedAt, connectedBy: saved.connectedBy }, token: m ? undefined : token, count: (data["mq-projects"] as unknown[]).length }, noStore);
@@ -207,10 +207,10 @@ export async function POST(req: Request) {
       const base = mq.base;
       const mqCookie = `mq-token=${mq.token}`;
       const fresh = (await coatexGetJson(base, "/api/data", mq.token).catch((e) => {
-        if (e instanceof HttpError && /（404）/.test(e.message)) throw new HttpError(502, `${e.message}。COATEXのアドレスが違うようです。「連携」画面の②でCOATEXのアドレスを入れてつないでください`);
+        if (e instanceof HttpError && /（404）/.test(e.message)) throw new HttpError(502, `${e.message}。旧COATEXのアドレスが違うようです。「連携」画面の②で旧COATEXのアドレスを入れてつないでください`);
         throw e;
       })) as Record<string, unknown>;
-      if (!isObj(fresh) || !Array.isArray(fresh["mq-projects"])) throw new HttpError(502, "COATEXのデータとして読めませんでした");
+      if (!isObj(fresh) || !Array.isArray(fresh["mq-projects"])) throw new HttpError(502, "旧COATEXのデータとして読めませんでした");
       if (b.action === "mq.get") return Response.json({ data: fresh }, noStore);
       let ids: Record<string, number> = {};
       if (b.ops.length) {

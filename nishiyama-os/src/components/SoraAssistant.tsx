@@ -128,7 +128,7 @@ export function SoraAssistant() {
           if (h.kind === "nos") ex.push({ kind: "open", href: `/cases/${h.caseId}`, label: `すでにある案件を使う：${h.label}（${h.fromAndon ? "ANDONから取込済み" : "このシステム"}）` });
           else if (h.kind === "andon") ex.push({ kind: "useAndon", extId: h.extId, label: `ANDONにある案件を使う：${h.label}` });
         }
-        notes.push(`${a.customerName}様と同じ案件が すでにあります（${[...new Set(hits.map((h) => (h.kind === "coatex" ? "COATEX" : h.kind === "andon" || (h.kind === "nos" && h.fromAndon) ? "ANDON" : "このシステム")))].join("・")}）。新しく登録すると ANDON・COATEX でダブります。同じ案件なら下の「すでにある案件を使う」を、それでも登録するなら「新規問合せを登録」にチェックを入れて実行してください。${hits.some((h) => h.kind === "coatex") ? "COATEXの案件とつなげたいときは「案件登録」の画面から登録してください。" : ""}`);
+        notes.push(`${a.customerName}様と同じ案件が すでにあります（${[...new Set(hits.map((h) => (h.kind === "coatex" ? "旧COATEX" : h.kind === "andon" || (h.kind === "nos" && h.fromAndon) ? "ANDON" : "このシステム")))].join("・")}）。新しく登録すると ANDON・旧COATEX でダブります。同じ案件なら下の「すでにある案件を使う」を、それでも登録するなら「新規問合せを登録」にチェックを入れて実行してください。${hits.some((h) => h.kind === "coatex") ? "旧COATEXの案件とつなげたいときは「案件登録」の画面から登録してください。" : ""}`);
       }
       setResult({ ...r.data.result, actions, notes, mode: r.mode });
       // 画面の操作があるときは、追客の記録などはチェックを外しておく（必要なら人が入れる）

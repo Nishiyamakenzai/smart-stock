@@ -55,7 +55,7 @@ export function findDuplicates(input: DupInput, ctx: Ctx): DupHit[] {
   // COATEX（経営管理）にあって、まだ契約とつながっていない案件
   for (const p of ctx.mqProjects) {
     if (p.contractId || p.caseId || !sameName(p.name, name)) continue;
-    out.push({ kind: "coatex", mqProjectId: p.id, label: p.name, detail: `COATEX（経営管理）の案件・${p.fy}年度 ${p.month}月・${p.p}万円${p.ext?.id ? "" : "（COATEXに未登録）"}` });
+    out.push({ kind: "coatex", mqProjectId: p.id, label: p.name, detail: `旧COATEX（経営管理）の案件・${p.fy}年度 ${p.month}月・${p.p}万円${p.ext?.id ? "" : "（旧COATEXに未登録）"}` });
   }
   return out;
 }

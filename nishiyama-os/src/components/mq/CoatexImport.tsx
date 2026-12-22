@@ -104,7 +104,7 @@ export function CoatexImport({ onClose, onDone }: { onClose: () => void; onDone:
       open
       wide
       onClose={onClose}
-      title="COATEXから写す"
+      title="旧COATEXから写す"
       footer={
         <>
           <Button onClick={onClose}>やめる</Button>
@@ -125,36 +125,36 @@ export function CoatexImport({ onClose, onDone }: { onClose: () => void; onDone:
       <div className="space-y-4 text-sm">
         {!plan && (
           <div className="space-y-3 rounded-2xl border border-accent/30 bg-accent/5 p-4">
-            <div className="font-semibold">COATEXのログイン情報で読み込む</div>
-            <Field label="COATEXのアドレス">
-              <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="例 https://〇〇〇.vercel.app" inputMode="url" autoCapitalize="none" autoCorrect="off" aria-label="COATEXのアドレス" />
+            <div className="font-semibold">旧COATEXのログイン情報で読み込む</div>
+            <Field label="旧COATEXのアドレス">
+              <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="例 https://〇〇〇.vercel.app" inputMode="url" autoCapitalize="none" autoCorrect="off" aria-label="旧COATEXのアドレス" />
             </Field>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="COATEXのID">
-                <Input value={cid} onChange={(e) => setCid(e.target.value)} autoCapitalize="none" autoCorrect="off" autoComplete="off" aria-label="COATEXのID" />
+              <Field label="旧COATEXのID">
+                <Input value={cid} onChange={(e) => setCid(e.target.value)} autoCapitalize="none" autoCorrect="off" autoComplete="off" aria-label="旧COATEXのID" />
               </Field>
-              <Field label="COATEXのパスワード">
-                <Input type="password" value={cpw} onChange={(e) => setCpw(e.target.value)} autoComplete="off" aria-label="COATEXのパスワード" />
+              <Field label="旧COATEXのパスワード">
+                <Input type="password" value={cpw} onChange={(e) => setCpw(e.target.value)} autoComplete="off" aria-label="旧COATEXのパスワード" />
               </Field>
             </div>
             <Button variant="primary" className="w-full" disabled={busy || !url.trim() || !cid || !cpw} onClick={fetchCoatex}>
-              {busy ? "COATEXから読んでいます…" : "COATEXから読み込む"}
+              {busy ? "旧COATEXから読んでいます…" : "旧COATEXから読み込む"}
             </Button>
             {fetchErr && <div className="rounded-xl border border-danger/30 bg-danger/10 px-3 py-2 text-danger">{fetchErr}</div>}
-            <p className="text-xs text-muted">COATEXには何も書き込みません（読むだけ）。パスワードは保存しません。アドレスはこの端末に覚えておきます。</p>
+            <p className="text-xs text-muted">旧COATEXには何も書き込みません（読むだけ）。パスワードは保存しません。アドレスはこの端末に覚えておきます。</p>
           </div>
         )}
         <details className="rounded-2xl border border-line px-4 py-2" open={!!text && !plan}>
-          <summary className="cursor-pointer py-1 text-sm text-muted">うまくいかないとき：COATEXのデータを貼り付けて読む</summary>
+          <summary className="cursor-pointer py-1 text-sm text-muted">うまくいかないとき：旧COATEXのデータを貼り付けて読む</summary>
           <div className="space-y-3 pt-2">
         <ol className="list-decimal space-y-1 rounded-2xl bg-surface-2 py-3 pr-3 pl-8 text-[13px]">
-          <li>いつものようにCOATEXを開いて、ログインします。</li>
+          <li>いつものように旧COATEXを開いて、ログインします。</li>
           <li>
-            アドレスの最後を <code className="rounded bg-surface px-1">/api/data</code> に変えて開きます（例：<span className="text-muted">https://（COATEXのアドレス）/api/data</span>）。
+            アドレスの最後を <code className="rounded bg-surface px-1">/api/data</code> に変えて開きます（例：<span className="text-muted">https://（旧COATEXのアドレス）/api/data</span>）。
           </li>
           <li>文字がたくさん出るので、全部選んで（⌘A / Ctrl+A）コピーし、下に貼り付けます。</li>
         </ol>
-        <Textarea value={text} onChange={(e) => (setText(e.target.value), setExcluded(null), setFy(null))} rows={5} placeholder="ここに貼り付け" className="font-mono text-xs" aria-label="COATEXのデータ" />
+        <Textarea value={text} onChange={(e) => (setText(e.target.value), setExcluded(null), setFy(null))} rows={5} placeholder="ここに貼り付け" className="font-mono text-xs" aria-label="旧COATEXのデータ" />
         <div className="flex flex-wrap gap-2">
           <Button size="sm" variant="ghost" onClick={() => fileRef.current?.click()}>
             ファイルから読む（.json）
@@ -181,9 +181,9 @@ export function CoatexImport({ onClose, onDone }: { onClose: () => void; onDone:
 
         {plan && after && own && (
           <>
-            <div className="rounded-xl bg-ok/10 px-3 py-2 text-ok">✓ COATEXのデータを読みました。中身を確かめて、下の「取り込む」を押してください。</div>
+            <div className="rounded-xl bg-ok/10 px-3 py-2 text-ok">✓ 旧COATEXのデータを読みました。中身を確かめて、下の「取り込む」を押してください。</div>
             <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-accent/30 bg-accent/5 p-3">
-              <span>COATEXの「今期」を</span>
+              <span>旧COATEXの「今期」を</span>
               <Select value={targetFy} onChange={(e) => (setFy(Number(e.target.value)), setExcluded(null))} className="h-10 w-auto" aria-label="取り込む期">
                 {[curFy - 2, curFy - 1, curFy, curFy + 1].map((y) => (
                   <option key={y} value={y}>
@@ -211,7 +211,7 @@ export function CoatexImport({ onClose, onDone }: { onClose: () => void; onDone:
               ))}
             </div>
             <p className="text-xs text-muted">
-              ↑ COATEXから写す分の数字です（COATEXの画面の今期の数字と同じになるはずです）。
+              ↑ 旧COATEXから写す分の数字です（旧COATEXの画面の今期の数字と同じになるはずです）。
               {after.totalQ !== own.totalQ && ` 取り込んだ後の${fyLabel(targetFy)}全体は、ほかの案件も含めて ${after.totalQ}件・PQ ${fmt1(after.totalPQ)}万・G ${fmt1(after.totalG)}万 になります。`}
               {plan.nextYear > 0 && ` 「来期施工」の${plan.nextYear}件は${fyLabel(targetFy + 1)}に入ります。`}
             </p>
@@ -291,12 +291,12 @@ export function CoatexImport({ onClose, onDone }: { onClose: () => void; onDone:
               <label className="flex items-start gap-2 rounded-xl border border-warn/30 bg-warn/10 px-3 py-2 text-warn">
                 <input type="checkbox" className="mt-1" checked={removeOther} onChange={(e) => setRemoveOther(e.target.checked)} />
                 <span>
-                  {fyLabel(targetFy)}にすでに手入力の案件が{otherManual.length}件あります。消してからCOATEXの内容に置き換える
+                  {fyLabel(targetFy)}にすでに手入力の案件が{otherManual.length}件あります。消してから旧COATEXの内容に置き換える
                   <span className="block text-xs opacity-80">（契約から自動で入った案件は消しません）</span>
                 </span>
               </label>
             )}
-            <p className="text-xs text-muted">もう一度取り込むと、前に取り込んだCOATEXの案件は新しい内容に置き換わります（二重にはなりません）。金額・原価・ロイヤリティはCOATEXの値のまま写します。</p>
+            <p className="text-xs text-muted">もう一度取り込むと、前に取り込んだ旧COATEXの案件は新しい内容に置き換わります（二重にはなりません）。金額・原価・ロイヤリティは旧COATEXの値のまま写します。</p>
           </>
         )}
       </div>

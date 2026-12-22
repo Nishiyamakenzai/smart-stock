@@ -70,7 +70,7 @@ export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, 
           ))}
         </div>
         <div className="ml-auto flex flex-wrap gap-2">
-          <Button onClick={() => setCoatex(true)}>COATEXから写す</Button>
+          <Button onClick={() => setCoatex(true)}>旧COATEXから写す</Button>
           <Button onClick={() => setBulk(true)}>⇪ まとめて入力（Excel貼り付け）</Button>
           <Button variant="primary" onClick={newDraft}>
             ＋ 手入力で案件を追加
@@ -78,7 +78,7 @@ export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, 
         </div>
       </div>
       <p className="text-xs text-muted">
-        NISHIYAMA OSで契約（締結済）になった案件は自動で入ります。それ以外の工事（他のシステムで見積した案件、過去の案件、紹介・下請けの工事など）は「手入力で案件を追加」か「まとめて入力」で入れてください。金額は万円・税抜。
+        このシステム（旧COATEX）で契約（締結済）になった案件は自動で入ります。それ以外の工事（他のシステムで見積した案件、過去の案件、紹介・下請けの工事など）は「手入力で案件を追加」か「まとめて入力」で入れてください。金額は万円・税抜。
       </p>
 
       {byMonth.map((ps, i) =>
@@ -101,7 +101,7 @@ export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, 
                       <div className="min-w-0 flex-1">
                         <div className="flex flex-wrap items-center gap-1.5">
                           <span className="truncate font-medium">{p.name || "（名前なし）"}</span>
-                          {p.contractId ? <Badge tone="info">契約から自動</Badge> : p.id.startsWith("coatex-") ? <Badge tone="brand">COATEX</Badge> : <Badge>手入力</Badge>}
+                          {p.contractId ? <Badge tone="info">契約から自動</Badge> : p.id.startsWith("coatex-") ? <Badge tone="brand">旧COATEX</Badge> : <Badge>手入力</Badge>}
                           {p.provisional && <Badge tone="warn">仮計上</Badge>}
                         </div>
                         <div className="text-xs text-muted">
@@ -126,7 +126,7 @@ export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, 
       {list.length === 0 && <p className="rounded-2xl border border-dashed border-line py-10 text-center text-sm text-muted">該当する案件がありません</p>}
       {editing && <ProjectEditor key={editing.id} p={editing} targets={targets} rules={rules} onClose={() => setEditId(null)} />}
       {draft && <ProjectEditor key="new" p={{ ...draft, id: "", createdAt: "", updatedAt: "" }} isNew targets={targets} rules={rules} onClose={() => setDraft(null)} />}
-      {coatex && <CoatexImport onClose={() => setCoatex(false)} onDone={(f, n) => (setCoatex(false), alert(`${f}年11月期にCOATEXの案件${n}件と固定費などを写しました。${f !== fy ? "上の期の切り替えで見られます。" : ""}`))} />}
+      {coatex && <CoatexImport onClose={() => setCoatex(false)} onDone={(f, n) => (setCoatex(false), alert(`${f}年11月期に旧COATEXの案件${n}件と固定費などを写しました。${f !== fy ? "上の期の切り替えで見られます。" : ""}`))} />}
       {bulk && <BulkInput fy={fy} rules={rules} onClose={() => setBulk(false)} />}
     </div>
   );
@@ -238,7 +238,7 @@ function ProjectEditor({ p, targets, rules, onClose, isNew }: { p: MqProject; ta
       )}
       {isNew && (
         <div className="mb-4 rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted">
-          NISHIYAMA OSの見積・契約に無い工事も入れられます。変動ロイヤリティと手数料は、売価と工事種別から自動で計算します（手で直すこともできます）。
+          このシステムの見積・契約に無い工事も入れられます。変動ロイヤリティと手数料は、売価と工事種別から自動で計算します（手で直すこともできます）。
         </div>
       )}
       <div className="grid gap-3 sm:grid-cols-2">

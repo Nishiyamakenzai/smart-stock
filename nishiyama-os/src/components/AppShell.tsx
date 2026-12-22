@@ -1,5 +1,6 @@
 "use client";
 import Link from "next/link";
+import { CoatexLogoInline } from "./brand/CoatexLogo";
 import { usePathname } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { update, useAppState, useSaveStatus } from "@/lib/store/state";
@@ -153,8 +154,8 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* サイドバー（iPad横・PC） */}
       <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-surface/80 backdrop-blur-xl lg:flex">
         <div className="px-5 pt-6 pb-4">
-          <div className="text-[11px] font-semibold tracking-[.2em] text-brand">NISHIYAMA OS</div>
-          <div className="mt-0.5 text-sm font-semibold">{state?.company.brandName || state?.company.companyName || ""}</div>
+          <CoatexLogoInline size={34} />
+          <div className="mt-2.5 text-sm font-semibold">{state?.company.brandName || state?.company.companyName || ""}</div>
         </div>
         <nav className="flex-1 overflow-y-auto px-3 pb-3">
           {GROUPS.map((g) => {
@@ -216,7 +217,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <header className="no-print sticky top-0 z-20 border-b border-line bg-bg/80 backdrop-blur-xl lg:pl-60">
         <div className="flex h-14 items-center justify-between gap-3 px-4 md:px-8">
           <div className="flex items-center gap-2 lg:hidden">
-            <span className="text-[11px] font-semibold tracking-[.2em] text-brand">NISHIYAMA OS</span>
+            <CoatexLogoInline size={28} tagline={false} />
           </div>
           <div className="hidden lg:block">
             {state?.env === "demo" && <span className="rounded-full bg-brand/15 px-2.5 py-1 text-xs font-medium text-brand">デモ環境（架空データ）</span>}

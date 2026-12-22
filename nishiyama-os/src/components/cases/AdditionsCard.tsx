@@ -96,7 +96,7 @@ export function AdditionsCard({ caseId }: { caseId: string }) {
         <div className="mb-1 text-xs font-semibold text-muted">＋ 追加見積</div>
         <div className="grid grid-cols-2 gap-2">
           <Button size="sm" variant="primary" onClick={() => run(() => router.push(`/cases/${caseId}/estimates/${createAdditionEstimate(caseId)}`))}>
-            NOSで作る
+            ここで作る
           </Button>
           <LinkButton size="sm" href={`/import?caseId=${caseId}&addition=1`}>
             PDFを取り込む

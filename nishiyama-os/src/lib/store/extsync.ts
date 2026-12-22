@@ -260,7 +260,7 @@ async function syncMq(s: AppState) {
     }
   });
   const n = plan.ops.length + Object.keys(keys).length;
-  if (n) notify(`COATEXへ${plan.ops.length ? `案件${plan.ops.length}件` : ""}${plan.ops.length && Object.keys(keys).length ? "と" : ""}${Object.keys(keys).length ? `固定費・目標など${Object.keys(keys).length}項目` : ""}を書き込みました`);
+  if (n) notify(`旧COATEXへ${plan.ops.length ? `案件${plan.ops.length}件` : ""}${plan.ops.length && Object.keys(keys).length ? "と" : ""}${Object.keys(keys).length ? `固定費・目標など${Object.keys(keys).length}項目` : ""}を書き込みました`);
   for (const t of plan.notices) notify(t, "warn");
 }
 
@@ -270,9 +270,9 @@ export async function deleteMqExt(p: MqProject) {
   if (!s.settings.extLink?.mq?.on || !p.ext?.id) return;
   try {
     await linkPost({ action: "mq.apply", ops: [{ op: "delete", id: p.ext.id }] });
-    notify(`「${p.name}」をCOATEXからも削除しました`);
+    notify(`「${p.name}」を旧COATEXからも削除しました`);
   } catch (e) {
-    notify(`「${p.name}」をCOATEXから削除できませんでした（${e instanceof Error ? e.message : e}）。COATEXで消してください`, "warn");
+    notify(`「${p.name}」を旧COATEXから削除できませんでした（${e instanceof Error ? e.message : e}）。旧COATEXで消してください`, "warn");
   }
 }
 
@@ -851,7 +851,7 @@ export function runExtSync(): Promise<void> {
     const errs: string[] = [];
     dirty = false;
     try {
-      await syncMq(getState()).catch((e) => errs.push(`COATEX：${e instanceof Error ? e.message : e}`));
+      await syncMq(getState()).catch((e) => errs.push(`旧COATEX：${e instanceof Error ? e.message : e}`));
       await syncAndonExt(getState()).catch((e) => errs.push(`ANDON：${e instanceof Error ? e.message : e}`));
     } finally {
       set({ running: false, lastRun: nowIso(), error: errs.join(" ／ ") });

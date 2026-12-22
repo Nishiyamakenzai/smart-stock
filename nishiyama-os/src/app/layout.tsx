@@ -3,10 +3,10 @@ import "./globals.css";
 import { AppShell } from "@/components/AppShell";
 
 export const metadata: Metadata = {
-  title: "NISHIYAMA OS｜西山建材工業 統合業務システム",
-  description: "現地調査・AI建物診断・診断報告書・AI見積作成",
+  title: "COATEX｜経営を、塗り替えろ。",
+  description: "外装リフォーム・塗装会社の統合業務システム（案件・見積・工程・在庫・経営管理）",
   manifest: "/manifest.webmanifest",
-  appleWebApp: { capable: true, title: "NISHIYAMA OS", statusBarStyle: "default" },
+  appleWebApp: { capable: true, title: "COATEX", statusBarStyle: "default" },
 };
 
 export const viewport: Viewport = {

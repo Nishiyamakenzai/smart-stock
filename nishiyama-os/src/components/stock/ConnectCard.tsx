@@ -61,7 +61,7 @@ export function ConnectCard({ admin }: { admin: boolean }) {
       )}
       {open && admin && (
         <div className="mt-3 rounded-xl border border-line p-3">
-          <p className="mb-2 text-sm text-muted">スマートストックのアドレスと ID・パスワードを入れてください（COATEX・ANDON とは別のアドレスです）。パスワードは保存しません（ログインで受け取る約30日有効の合言葉だけをサーバーに保存し、期限が来たらもう一度つなぎます）。</p>
+          <p className="mb-2 text-sm text-muted">スマートストックのアドレスと ID・パスワードを入れてください（旧COATEX・ANDON とは別のアドレスです）。パスワードは保存しません（ログインで受け取る約30日有効の合言葉だけをサーバーに保存し、期限が来たらもう一度つなぎます）。</p>
           <div className="grid gap-2 sm:grid-cols-3">
             <Field label="アドレス">
               <Input value={url} onChange={(e) => setUrl(e.target.value)} placeholder="https://〜" />

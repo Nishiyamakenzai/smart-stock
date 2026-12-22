@@ -32,11 +32,11 @@ export function MqSettings({ book, onExcel, onFy }: { book: MqBook; onExcel: () 
   const upd = (fn: (b: MqBook) => void) => updateBook(book.fy, fn);
   return (
     <div className="grid grid-cols-1 gap-4 lg:grid-cols-2 [&>*]:min-w-0">
-      <Section title="COATEXから写す" className="border-accent/40 lg:col-span-2">
+      <Section title="旧COATEXから写す" className="border-accent/40 lg:col-span-2">
         <div className="flex flex-wrap items-center gap-3">
-          <p className="min-w-60 flex-1 text-sm text-muted">COATEXに入っている今期の案件・固定費・目標・B/S・前期実績・販促計画を、そのままこちらに写します。COATEXには何もしません（読むだけ）。</p>
+          <p className="min-w-60 flex-1 text-sm text-muted">旧COATEXに入っている今期の案件・固定費・目標・B/S・前期実績・販促計画を、そのままこちらに写します。旧COATEXには何もしません（読むだけ）。</p>
           <Button variant="primary" onClick={() => setCoatex(true)}>
-            COATEXから写す
+            旧COATEXから写す
           </Button>
         </div>
         {done && <div className="mt-3 rounded-xl bg-ok/10 px-3 py-2 text-sm text-ok">{done}</div>}
@@ -45,7 +45,7 @@ export function MqSettings({ book, onExcel, onFy }: { book: MqBook; onExcel: () 
             onClose={() => setCoatex(false)}
             onDone={(fy, n) => {
               setCoatex(false);
-              setDone(`✓ ${fy}年11月期に、COATEXの案件${n}件と固定費などを写しました。`);
+              setDone(`✓ ${fy}年11月期に、旧COATEXの案件${n}件と固定費などを写しました。`);
               onFy?.(fy);
             }}
           />

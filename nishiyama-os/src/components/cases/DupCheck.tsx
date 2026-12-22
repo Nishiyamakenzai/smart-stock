@@ -19,7 +19,7 @@ export async function checkDuplicates(input: DupInput): Promise<DupHit[]> {
 const TAG: Record<DupHit["kind"], { label: string; tone: "info" | "warn" | "ok" }> = {
   nos: { label: "このシステム", tone: "info" },
   andon: { label: "ANDON", tone: "warn" },
-  coatex: { label: "COATEX", tone: "ok" },
+  coatex: { label: "旧COATEX", tone: "ok" },
 };
 
 /** 見つかったダブりを見せて、どうするか選んでもらう */
@@ -59,7 +59,7 @@ export function DupModal({ name, hits, onRegister, onClose }: { name: string; hi
       }
     >
       <p className="mb-3 text-sm">
-        「<b>{name}</b>」と同じお客様の案件が見つかりました。新しく登録すると、ANDON・COATEX にも同じ案件が<b>2つ</b>できてしまいます。
+        「<b>{name}</b>」と同じお客様の案件が見つかりました。新しく登録すると、ANDON・旧COATEX にも同じ案件が<b>2つ</b>できてしまいます。
         <br />
         同じ案件なら「<b>これを使う</b>」を押してください（新しくは作りません）。
       </p>
@@ -72,14 +72,14 @@ export function DupModal({ name, hits, onRegister, onClose }: { name: string; hi
               <div className="text-xs text-muted">{h.detail}</div>
             </div>
             <Button size="sm" variant="primary" disabled={busy} onClick={() => void use(h)}>
-              {h.kind === "coatex" ? "COATEXのこの案件とつなげて登録" : "これを使う"}
+              {h.kind === "coatex" ? "旧COATEXのこの案件とつなげて登録" : "これを使う"}
             </Button>
           </li>
         ))}
       </ul>
       {hits.some((h) => h.kind === "coatex") && (
         <p className="mt-3 text-xs text-muted">
-          「COATEXのこの案件とつなげて登録」は、お客様・案件はこのシステムに登録し、契約したときに経営管理（COATEX）には新しく作らず、すでにある案件の売上・原価を更新します。
+          「旧COATEXのこの案件とつなげて登録」は、お客様・案件はこのシステムに登録し、契約したときに経営管理（旧COATEX）には新しく作らず、すでにある案件の売上・原価を更新します。
           {andonOrNos.length > 0 && " ANDON・このシステムの案件も同じなら、先にそちらの「これを使う」を押してください。"}
         </p>
       )}

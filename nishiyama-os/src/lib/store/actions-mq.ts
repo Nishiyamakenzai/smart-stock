@@ -324,7 +324,7 @@ export function applyCoatexImport(
       if (opts.parts.favorites && src.favorites?.length) b.favorites = src.favorites;
       b.updatedAt = nowIso();
     },
-    { action: "COATEXのデータを経営管理に取り込み", entity: "mqBook", entityId: `fy-${fy}`, detail: `案件${pick.length}件` },
+    { action: "旧COATEXのデータを経営管理に取り込み", entity: "mqBook", entityId: `fy-${fy}`, detail: `案件${pick.length}件` },
   );
   return pick.length;
 }

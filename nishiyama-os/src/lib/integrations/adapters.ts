@@ -51,12 +51,12 @@ export const INTEGRATIONS: IntegrationDescriptor[] = [
   },
   {
     key: "coatex",
-    name: "COATEX",
+    name: "旧COATEX",
     owner: "自社",
     purpose: "（機能範囲を確認のうえ統合）",
     status: "未確認",
     candidateMethods: ["公式API", "CSV"],
-    openQuestions: ["COATEXの主な機能とデータ構造", "顧客・案件IDの持ち方"],
+    openQuestions: ["旧COATEXの主な機能とデータ構造", "顧客・案件IDの持ち方"],
   },
   {
     key: "andon",

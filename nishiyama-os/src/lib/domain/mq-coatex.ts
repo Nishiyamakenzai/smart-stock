@@ -68,7 +68,7 @@ export function readCoatex(json: unknown): CoatexData {
     };
   }
   if (Array.isArray(x) && x.every((p) => isObj(p) && "name" in p && "month" in p && "p" in p)) return { projects: x as Obj[] };
-  throw new Error("COATEXのデータとして読めませんでした。COATEXにログインした状態で開いた「/api/data」の中身をそのまま貼り付けてください。");
+  throw new Error("旧COATEXのデータとして読めませんでした。旧COATEXにログインした状態で開いた「/api/data」の中身をそのまま貼り付けてください。");
 }
 const arr = (x: unknown): Obj[] => (Array.isArray(x) ? x.filter(isObj) : []);
 

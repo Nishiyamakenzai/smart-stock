@@ -94,7 +94,7 @@ export function createAdditionEstimate(caseId: string, title = ""): string {
   update(
     (d) => {
       d.estimates.push(est);
-      andonRecord(d, caseId, stampText(t, who, `${customerName(d, caseId) ?? ""}様の追加見積${no}を作成（NOSで作成中）`), s.currentUserId, t);
+      andonRecord(d, caseId, stampText(t, who, `${customerName(d, caseId) ?? ""}様の追加見積${no}を作成（COATEXで作成中）`), s.currentUserId, t);
     },
     { action: "追加見積を作成", entity: "estimate", entityId: id, detail: `追加${no}` },
   );
