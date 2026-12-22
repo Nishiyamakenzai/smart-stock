@@ -570,6 +570,32 @@ function OrderCard({ o, editing, onEdit, onPrint, taxRate, canApprove }: { o: Su
           </Button>
         )}
         {!locked && <Button size="sm" onClick={onEdit}>{editing ? "編集を閉じる" : "内容を直す"}</Button>}
+        {locked && !o.imported && (
+          <Button
+            size="sm"
+            onClick={() => {
+              if (!confirm(`この発注書を「案」に戻して、内容を直せるようにしますか？\n（${o.status === "発注済" ? "直したあと、もう一度承認して渡し直してください。" : "取り消した発注書を、もう一度使えるようにします。"}発注書の番号はそのままです）`)) return;
+              patchSubOrder(
+                o.id,
+                (x) => {
+                  x.status = "案";
+                  x.approvedBy = undefined;
+                  x.approvedAt = undefined;
+                  x.orderedAt = undefined;
+                },
+                `${o.status}の発注書をやり直し（案に戻す）`,
+              );
+              if (!editing) onEdit();
+            }}
+          >
+            やり直す（内容を直す）
+          </Button>
+        )}
+        {o.imported && o.status === "取消" && (
+          <Button size="sm" variant="ghost" onClick={() => confirm("取り消した、取り込みの発注書を元に戻しますか？") && patchSubOrder(o.id, (x) => void (x.status = "発注済"), "取り込んだ発注書の取消を戻す")}>
+            取消を戻す
+          </Button>
+        )}
         {o.status === "案" && <Button size="sm" onClick={() => patchSubOrder(o.id, (x) => void (x.status = "承認待ち"), "外注発注の承認を依頼")}>承認を依頼</Button>}
         {(o.status === "案" || o.status === "承認待ち") && canApprove && (
           <Button size="sm" variant="primary" disabled={t.unresolved > 0} onClick={() => approveSubOrder(o.id)}>
