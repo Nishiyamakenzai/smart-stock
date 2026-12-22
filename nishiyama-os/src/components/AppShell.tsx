@@ -155,7 +155,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <aside className="no-print fixed inset-y-0 left-0 z-30 hidden w-60 flex-col border-r border-line bg-surface/80 backdrop-blur-xl lg:flex">
         <div className="px-5 pt-6 pb-4">
           <CoatexLogoInline size={34} />
-          <div className="mt-2.5 text-sm font-semibold">{state?.company.brandName || state?.company.companyName || ""}</div>
+          <div className="mt-2.5 text-sm font-semibold">{(session.mode === "cloud" && session.member?.company_name) || state?.company.companyName || state?.company.brandName || ""}</div>
         </div>
         <nav className="flex-1 overflow-y-auto px-3 pb-3">
           {GROUPS.map((g) => {
