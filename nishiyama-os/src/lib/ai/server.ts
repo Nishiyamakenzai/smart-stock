@@ -77,3 +77,30 @@ export function errorResponse(e: unknown) {
   if (e instanceof Anthropic.APIError) return Response.json({ error: `AI APIエラー (${e.status})` }, { status: 502 });
   return Response.json({ error: e instanceof Error ? e.message : "不明なエラー" }, { status: 500 });
 }
+
+/**
+ * ソラ（エージェント）の1手：会話と道具の定義を渡し、AIの返事（文章・道具の呼び出し）をそのまま返す。
+ * 道具はブラウザで実行され、その結果を次の呼び出しで送ってくる。
+ */
+export async function callAgentStep(opts: {
+  system: string;
+  context: string;
+  tools: { name: string; description: string; input_schema: Record<string, unknown> }[];
+  messages: Anthropic.Beta.BetaMessageParam[];
+}): Promise<{ content: Anthropic.Beta.BetaContentBlock[]; stopReason: string | null; usage: Usage }> {
+  const res = await getClient().beta.messages.create({
+    model: AI_MODEL,
+    max_tokens: 8000,
+    betas: ["server-side-fallback-2026-07-01"],
+    fallbacks: "default",
+    // 決まった部分（道具・説明）は使い回して速く・安くする。その時々の状況は後ろに付ける
+    system: [
+      { type: "text", text: opts.system, cache_control: { type: "ephemeral" } },
+      { type: "text", text: opts.context },
+    ],
+    tools: opts.tools.map((t) => ({ name: t.name, description: t.description, input_schema: t.input_schema as Anthropic.Beta.BetaTool.InputSchema })),
+    output_config: { effort: "low" },
+    messages: opts.messages,
+  });
+  return { content: res.content, stopReason: res.stop_reason, usage: usageOf(res.model ?? AI_MODEL, res.usage) };
+}

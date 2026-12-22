@@ -6,7 +6,7 @@
  * 解析結果は「提案」として表示し、人が「実行」を押すまでデータは変わらない。
  */
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { visibleCases } from "@/lib/store/selectors";
 import { runAssistantAction } from "@/lib/store/actions-sales";
@@ -23,6 +23,8 @@ import { getState } from "@/lib/store/state";
 import { pageProposals, type PageProposal } from "@/lib/sora/page-handlers";
 import { checkDuplicates } from "./cases/DupCheck";
 import { importAndonCase } from "@/lib/store/extsync";
+import { aiStatus } from "@/lib/ai/client";
+import { SoraChat } from "./sora/SoraChat";
 
 /** ソラが画面側で読み取る追加の操作（日報・在庫・画面を開く） */
 type Extra =
@@ -73,12 +75,21 @@ export function SoraAssistant() {
   const [extras, setExtras] = useState<Extra[]>([]);
   const [pickedX, setPickedX] = useState<boolean[]>([]);
   const [openKey, setOpenKey] = useState(0);
+  /** AIのキーがあるときは、考えて実行する会話型のソラを使う */
+  const [agent, setAgent] = useState(false);
+  const [chat, setChat] = useState({ open: false, voice: false, key: 0 });
+  useEffect(() => {
+    void aiStatus().then((r) => setAgent(r.mode === "claude"));
+  }, []);
 
+  const agentRef = useRef(false);
+  agentRef.current = agent;
   useEffect(() => {
     const h = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "k") {
         e.preventDefault();
-        setOpen(true);
+        if (agentRef.current) setChat((c) => ({ open: true, voice: false, key: c.key + 1 }));
+        else setOpen(true);
       }
     };
     window.addEventListener("keydown", h);
@@ -212,6 +223,7 @@ export function SoraAssistant() {
       <div className="no-print fixed right-4 bottom-[calc(5rem+env(safe-area-inset-bottom))] z-40 flex items-center gap-2 lg:right-8 lg:bottom-8">
         <button
           onClick={() => {
+            if (agent) return setChat((c) => ({ open: true, voice: true, key: c.key + 1 }));
             reset();
             setText("");
             setListen(true);
@@ -226,6 +238,7 @@ export function SoraAssistant() {
         </button>
         <button
           onClick={() => {
+            if (agent) return setChat((c) => ({ open: !c.open, voice: false, key: c.key + 1 }));
             setListen(false);
             setOpenKey((k) => k + 1);
             setOpen(true);
@@ -237,6 +250,7 @@ export function SoraAssistant() {
           <span className="font-semibold">ソラ</span>
         </button>
       </div>
+      <SoraChat open={chat.open} startVoice={chat.voice} voiceKey={chat.key} onClose={() => setChat((c) => ({ ...c, open: false }))} />
       <Modal
         open={open}
         onClose={() => {
