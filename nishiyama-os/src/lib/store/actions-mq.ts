@@ -355,3 +355,41 @@ export function dismissMqDup(mineId: string, otherId: string) {
     d.settings.mqNotDup = [...new Set([...(d.settings.mqNotDup ?? []), k])];
   });
 }
+
+// ───── 経営管理の案件と、案件（お客様・見積・契約）のつながり ─────
+/** 経営管理の案件につながっている案件（無ければ undefined） */
+export function caseOfMq(s: AppState, p: { id: string; caseId?: string }) {
+  return s.cases.find((c) => c.id === p.caseId) ?? s.cases.find((c) => c.mqProjectId === p.id);
+}
+
+/** 経営管理の案件と、すでにある案件をつなぐ（あとでこの案件を契約しても、経営管理でダブらない） */
+export function linkMqToCase(mqId: string, caseId: string) {
+  const s = getState();
+  const p = s.mqProjects.find((x) => x.id === mqId);
+  const c = s.cases.find((x) => x.id === caseId);
+  if (!p || !c) throw new Error("つなぐ案件が見つかりません");
+  update(
+    (d) => {
+      for (const x of d.cases) if (x.mqProjectId === mqId && x.id !== caseId) x.mqProjectId = undefined;
+      const cs = d.cases.find((x) => x.id === caseId);
+      const mp = d.mqProjects.find((x) => x.id === mqId);
+      if (!cs || !mp) return;
+      cs.mqProjectId = mqId;
+      mp.caseId = caseId;
+    },
+    { action: "経営管理の案件と案件をつなぐ", entity: "mqProject", entityId: mqId, detail: `${p.name} ⇔ ${c.title}` },
+  );
+}
+
+/** つながりを外す（契約から自動で入った案件は外せない） */
+export function unlinkMqCase(mqId: string) {
+  update(
+    (d) => {
+      const mp = d.mqProjects.find((x) => x.id === mqId);
+      if (!mp || mp.contractId) return;
+      for (const x of d.cases) if (x.mqProjectId === mqId) x.mqProjectId = undefined;
+      delete mp.caseId;
+    },
+    { action: "経営管理の案件と案件のつながりを外す", entity: "mqProject", entityId: mqId },
+  );
+}

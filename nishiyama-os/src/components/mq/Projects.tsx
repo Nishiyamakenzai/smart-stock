@@ -2,17 +2,21 @@
 import Link from "next/link";
 import { useEffect, useMemo, useState } from "react";
 import { Badge, Button, Field, Input, Modal, Select, Textarea, cx } from "@/components/ui";
-import { createMqProjects, deleteMqProject, resetMqProject, saveMqProject } from "@/lib/store/actions-mq";
+import { caseOfMq, createMqProjects, deleteMqProject, linkMqToCase, resetMqProject, saveMqProject, unlinkMqCase } from "@/lib/store/actions-mq";
+import { useAppState } from "@/lib/store/state";
+import { sameName } from "@/lib/domain/extsync";
 import { todayIso } from "@/lib/util/id";
 import { areaFromAddress, areaName, autoCosts, blankDraft, BULK_HEADER, fyLabel, parseMqBulk, type MqDraft, fmt1, monthIndexOf, hintsProject, MQ_STATUSES, MS, r1, royaltyOf, type AutoRules, totalV, VK, VL, WORK_TYPES, YAMANASHI, type MqProject, type MqStatus, type Targets, type VBreak, type WorkType } from "@/lib/domain/mq";
 import { Hints, Man, ManInput, STATUS_COLOR } from "./common";
 import { CoatexImport } from "./CoatexImport";
 import { MqDupCard } from "./MqDupCard";
 
-type Src = "all" | "auto" | "manual";
+type Src = "all" | "auto" | "manual" | "nocase";
 export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, onAddHandled }: { fy: number; projects: MqProject[]; targets: Targets; rules: AutoRules; focusMonth?: number | null; addSignal?: number; onAddHandled?: () => void }) {
   const [status, setStatus] = useState<MqStatus | "all">("all");
   const [src, setSrc] = useState<Src>("all");
+  const app = useAppState()!;
+  const hasCase = (p: MqProject) => !!caseOfMq(app, p);
   const [q, setQ] = useState("");
   const [editId, setEditId] = useState<string | null>(null);
   const [draft, setDraft] = useState<MqDraft | null>(null);
@@ -31,10 +35,11 @@ export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, 
       projects.filter(
         (p) =>
           (status === "all" || p.status === status) &&
-          (src === "all" || (src === "manual") === isManual(p)) &&
+          (src === "all" || (src === "nocase" ? !hasCase(p) : (src === "manual") === isManual(p))) &&
           (!q || p.name.includes(q) || (areaName(p.area) ?? "").includes(q) || (p.workType ?? "").includes(q)),
       ),
-    [projects, status, src, q],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [projects, status, src, q, app.cases],
   );
   const manualCount = projects.filter(isManual).length;
   const byMonth = MS.map((_, i) => list.filter((p) => p.month === i));
@@ -64,6 +69,7 @@ export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, 
               ["all", `すべて ${projects.length}`],
               ["auto", `システム連動 ${projects.length - manualCount}`],
               ["manual", `手入力 ${manualCount}`],
+              ["nocase", `案件未登録 ${projects.filter((p) => !hasCase(p)).length}`],
             ] as [Src, string][]
           ).map(([k, l]) => (
             <button key={k} onClick={() => setSrc(k)} className={cx("h-9 rounded-full border px-3 text-sm", src === k ? "border-fg bg-fg text-bg" : "border-line text-muted")}>
@@ -105,6 +111,7 @@ export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, 
                           <span className="truncate font-medium">{p.name || "（名前なし）"}</span>
                           {p.contractId ? <Badge tone="info">契約から自動</Badge> : p.id.startsWith("coatex-") ? <Badge tone="brand">旧COATEX</Badge> : <Badge>手入力</Badge>}
                           {p.provisional && <Badge tone="warn">仮計上</Badge>}
+                          {!hasCase(p) && <Badge tone="warn">案件なし</Badge>}
                         </div>
                         <div className="text-xs text-muted">
                           {p.status} ・ {p.workType ?? "工事種別なし"} ・ {areaName(p.area) ?? "エリア未設定"}
@@ -210,6 +217,7 @@ function ProjectEditor({ p, targets, rules, onClose, isNew }: { p: MqProject; ta
         </>
       }
     >
+      {!isNew && <CaseLinkBox p={p} />}
       {p.contractId && (
         <div className="mb-4 flex flex-wrap items-center gap-2 rounded-xl bg-info/10 px-3 py-2 text-sm text-info">
           <span>契約から自動で入った案件です。</span>
@@ -447,5 +455,92 @@ function BulkInput({ fy, rules, onClose }: { fy: number; rules: AutoRules; onClo
         )}
       </div>
     </Modal>
+  );
+}
+
+/** この経営管理の案件の「案件」（お客様・見積・契約・工程）へ行く／まだ無ければ登録する */
+function CaseLinkBox({ p }: { p: MqProject }) {
+  const s = useAppState()!;
+  const [pick, setPick] = useState(false);
+  const cs = caseOfMq(s, p);
+  if (cs) {
+    const cu = s.customers.find((c) => c.id === cs.customerId);
+    return (
+      <div className="mb-4 rounded-2xl border border-ok/40 bg-ok/5 p-3 text-sm">
+        <div className="flex flex-wrap items-center gap-2">
+          <Badge tone="ok">案件あり</Badge>
+          <b>{cs.title}</b>
+          <span className="text-muted">（{cs.status}）</span>
+        </div>
+        <div className="mt-2 flex flex-wrap gap-2">
+          <Link href={`/cases/${cs.id}`} className="inline-flex h-9 items-center rounded-xl bg-accent px-3 text-accent-fg">
+            案件を開く・編集する →
+          </Link>
+          {cu && (
+            <Link href={`/customers/${cu.id}`} className="inline-flex h-9 items-center rounded-xl border border-line px-3">
+              お客様情報を編集
+            </Link>
+          )}
+          <Link href={`/cases/${cs.id}/estimates`} className="inline-flex h-9 items-center rounded-xl border border-line px-3">
+            見積
+          </Link>
+          <Link href={`/cases/${cs.id}/contract`} className="inline-flex h-9 items-center rounded-xl border border-line px-3">
+            契約
+          </Link>
+          {!p.contractId && (
+            <button className="ml-auto text-xs text-muted underline" onClick={() => confirm("この案件とのつながりを外しますか？（案件・経営管理の数字は消えません）") && unlinkMqCase(p.id)}>
+              つながりを外す
+            </button>
+          )}
+        </div>
+      </div>
+    );
+  }
+  // 同じお客様の案件（ANDONから取り込んだものなど）
+  const cands = s.cases.filter((c) => {
+    const cu = s.customers.find((x) => x.id === c.customerId);
+    return sameName(cu?.name, p.name) || sameName(c.title, p.name);
+  });
+  return (
+    <div className="mb-4 rounded-2xl border border-warn/50 bg-warn/5 p-3 text-sm">
+      <div className="flex flex-wrap items-center gap-2">
+        <Badge tone="warn">案件なし</Badge>
+        <span>この工事は、まだ案件（お客様・見積・契約）が登録されていません。</span>
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <Link href={`/cases/new?mq=${encodeURIComponent(p.id)}`} className="inline-flex h-9 items-center rounded-xl bg-accent px-3 text-accent-fg">
+          ＋ この工事を案件登録する →
+        </Link>
+        <Button size="sm" onClick={() => setPick((v) => !v)}>
+          すでにある案件とつなぐ{cands.length ? `（候補${cands.length}件）` : ""}
+        </Button>
+      </div>
+      {pick && <CasePicker p={p} cands={cands} />}
+      <p className="mt-2 text-xs text-muted">登録・つないだ案件は、あとで見積・契約を入れても経営管理でダブりません（この工事にまとまります）。</p>
+    </div>
+  );
+}
+
+function CasePicker({ p, cands }: { p: MqProject; cands: { id: string; title: string; status: string }[] }) {
+  const s = useAppState()!;
+  const [q, setQ] = useState("");
+  const list = q.trim() ? s.cases.filter((c) => c.title.includes(q.trim()) || (s.customers.find((x) => x.id === c.customerId)?.name ?? "").includes(q.trim())).slice(0, 10) : cands;
+  return (
+    <div className="mt-3 rounded-xl border border-line bg-surface p-2">
+      <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="お客様名・案件名で探す" className="h-9" />
+      <ul className="mt-2 space-y-1">
+        {list.map((c) => (
+          <li key={c.id} className="flex items-center gap-2">
+            <span className="min-w-0 flex-1 truncate">
+              {c.title} <span className="text-muted">（{c.status}）</span>
+            </span>
+            <Button size="sm" onClick={() => confirm(`「${p.name}」を「${c.title}」とつなぎますか？`) && linkMqToCase(p.id, c.id)}>
+              つなぐ
+            </Button>
+          </li>
+        ))}
+        {!list.length && <li className="text-xs text-muted">{q.trim() ? "見つかりません" : "同じお名前の案件は見つかりませんでした。上で探すか、案件登録してください。"}</li>}
+      </ul>
+    </div>
   );
 }

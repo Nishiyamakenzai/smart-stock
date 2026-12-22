@@ -23,17 +23,21 @@ const TAG: Record<DupHit["kind"], { label: string; tone: "info" | "warn" | "ok" 
 };
 
 /** 見つかったダブりを見せて、どうするか選んでもらう */
-export function DupModal({ name, hits, onRegister, onClose }: { name: string; hits: DupHit[]; onRegister: (opt: { mqProjectId?: string }) => void; onClose: () => void }) {
+export function DupModal({ name, hits, onRegister, onClose, onPicked }: { name: string; hits: DupHit[]; onRegister: (opt: { mqProjectId?: string }) => void; onClose: () => void; onPicked?: (caseId: string) => void }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const use = async (h: DupHit) => {
     setErr("");
-    if (h.kind === "nos") return router.push(`/cases/${h.caseId}`);
+    if (h.kind === "nos") {
+      onPicked?.(h.caseId);
+      return router.push(`/cases/${h.caseId}`);
+    }
     if (h.kind === "coatex") return onRegister({ mqProjectId: h.mqProjectId });
     setBusy(true);
     try {
       const id = await importAndonCase(h.extId);
+      onPicked?.(id);
       router.push(`/cases/${id}`);
     } catch (e) {
       setErr(e instanceof Error ? e.message : String(e));

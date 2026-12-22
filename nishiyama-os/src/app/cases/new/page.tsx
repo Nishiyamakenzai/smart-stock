@@ -1,9 +1,10 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { registerCase } from "@/lib/store/actions";
 import { syncAndon } from "@/lib/store/actions-andon";
+import { linkMqToCase } from "@/lib/store/actions-mq";
 import { INQUIRY_SOURCES, type InquirySource } from "@/lib/domain/types";
 import { todayIso } from "@/lib/util/id";
 import { Button, Card, Field, Input, NumberInput, PageHeader, Select, Textarea, cx } from "@/components/ui";
@@ -41,6 +42,23 @@ export default function NewCasePage() {
     roofMaterial: ROOFS[0],
   });
   const [more, setMore] = useState(false);
+  /** 経営管理の工事から案件登録するとき（?mq=経営管理の案件ID） */
+  const [mqId, setMqId] = useState("");
+  const mq = s.mqProjects.find((p) => p.id === mqId);
+  useEffect(() => {
+    const id = new URLSearchParams(location.search).get("mq");
+    const p = id && s.mqProjects.find((x) => x.id === id);
+    if (!p) return;
+    setMqId(p.id);
+    const name = p.name
+      .normalize("NFKC")
+      .replace(/^(\S{1,4}[都道府県])?\S{1,6}?[市町村区郡]\s+/, "")
+      .replace(/^【[^】]*】/, "")
+      .replace(/(様邸|邸|様).*$/, "")
+      .trim();
+    setF((x) => ({ ...x, name, title: p.name, work: WORKS.includes(p.workType ?? "") ? p.workType! : x.work, inquiryDate: "" }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
   const set = <K extends keyof typeof f>(k: K, v: (typeof f)[K]) => setF((x) => ({ ...x, [k]: v }));
 
   const dup = useMemo(() => {
@@ -63,7 +81,7 @@ export default function NewCasePage() {
   const submit = async () => {
     if (mode === "new") {
       setChecking(true);
-      const hits = await checkDuplicates({ name: f.name, phone: f.phone, address: f.address }).catch(() => []);
+      const hits = (await checkDuplicates({ name: f.name, phone: f.phone, address: f.address }).catch(() => [])).filter((h) => !(h.kind === "coatex" && h.mqProjectId === mqId));
       setChecking(false);
       if (hits.length) return setDups(hits);
     }
@@ -72,7 +90,7 @@ export default function NewCasePage() {
   const register = (opt: { mqProjectId?: string }) => {
     setDups(null);
     const id = registerCase({
-      mqProjectId: opt.mqProjectId,
+      mqProjectId: opt.mqProjectId ?? (mqId || undefined),
       customerId: mode === "existing" ? existing : undefined,
       customer: mode === "new" ? { name: f.name, kana: f.kana, phone: f.phone, email: f.email, address: f.address } : undefined,
       property: { builtYear: f.builtYear ?? undefined, floors: f.floors ?? undefined, wallMaterial: f.wallMaterial, roofMaterial: f.roofMaterial },
@@ -92,6 +110,12 @@ export default function NewCasePage() {
   return (
     <div className="mx-auto max-w-3xl pb-8">
       <PageHeader title="案件登録" subtitle="登録すると案件進捗（ANDON）にも「案件登録」が記録され、次は現地調査に進みます" back={{ href: "/cases", label: "案件一覧" }} />
+      {mq && (
+        <div className="mb-4 rounded-2xl border border-info/40 bg-info/5 p-3 text-sm">
+          経営管理の「<b>{mq.name}</b>」（{mq.p.toLocaleString()}万円）の案件として登録します。あとで見積・契約を入れても、経営管理ではこの工事にまとまります（ダブりません）。
+          <div className="mt-1 text-xs text-muted">問合せ日がわからなければ空欄のままにしてください（今月の案件数には数えません）。</div>
+        </div>
+      )}
 
       <Card className="mb-4" title="① お客様">
         <div className="mb-3 flex gap-1 rounded-xl bg-surface-2 p-1">
@@ -248,7 +272,7 @@ export default function NewCasePage() {
           </Button>
         </div>
       </div>
-      {dups && <DupModal name={f.name} hits={dups} onRegister={register} onClose={() => setDups(null)} />}
+      {dups && <DupModal name={f.name} hits={dups} onRegister={register} onClose={() => setDups(null)} onPicked={(cid) => mqId && linkMqToCase(mqId, cid)} />}
     </div>
   );
 }

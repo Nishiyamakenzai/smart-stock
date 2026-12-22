@@ -638,7 +638,7 @@ export function registerCase(v: {
     const c = d.cases.find((x) => x.id === caseId);
     if (!c) return;
     if (v.source) c.source = v.source;
-    if (v.inquiryDate) c.inquiryDate = v.inquiryDate;
+    if (v.inquiryDate !== undefined) c.inquiryDate = v.inquiryDate || undefined;
     if (v.surveyDate) {
       c.surveyDate = v.surveyDate;
       c.nextActionDate = v.surveyDate;
