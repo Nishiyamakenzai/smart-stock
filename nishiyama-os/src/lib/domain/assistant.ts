@@ -150,16 +150,28 @@ const CHANNEL_WORDS: [RegExp, ContactChannel][] = [
 
 function sourceOf(t: string): InquirySource | undefined {
   const n = t.normalize("NFKC");
-  if (/チラシ|折込|ポスティング/.test(n)) return "チラシ";
-  if (/ホームページ|HP|サイト|WEB|ウェブ/i.test(n) && !/ポータル/.test(n)) return "ホームページ";
-  if (/グーグル|Google|マップ|MEO/i.test(n)) return "Googleマップ";
-  if (/OB|以前の(お客|施主)|リピート/i.test(n)) return "OB客";
-  if (/紹介/.test(n)) return "紹介";
-  if (/来店|ショールーム/.test(n)) return "ショールーム来店";
-  if (/看板|現場(を)?見て|足場/.test(n)) return "看板・現場";
-  if (/インスタ|Instagram|SNS|フェイスブック|Facebook|TikTok|YouTube/i.test(n)) return "SNS";
+  // 選択肢の名前がそのまま入っていればそれ（長い名前から）
+  const exact = [...INQUIRY_SOURCES].sort((a, b) => b.length - a.length).find((s) => s !== "その他" && n.includes(s.normalize("NFKC")));
+  if (exact) return exact;
+  if (/キャンペーン.*チラシ/.test(n)) return "キャンペーンチラシ";
+  if (/チラシ|折込|ポスティング/.test(n)) return "定番チラシ";
+  if (/LP|ランディング/i.test(n)) return "ランディングページ（LP）";
+  if (/広告/.test(n) && /WEB|ウェブ|ネット|グーグル|Google|リスティング/i.test(n)) return "WEB広告";
   if (/ポータル|ヌリカエ|外壁塗装の窓口|ホームプロ/.test(n)) return "ポータルサイト";
-  return INQUIRY_SOURCES.find((s) => n.includes(s));
+  if (/ホームページ|HP|ウェブサイト|検索/i.test(n)) return "ホームページ";
+  if (/インスタ|Instagram/i.test(n)) return "Instagram";
+  if (/ユーチューブ|YouTube/i.test(n)) return "YouTube";
+  if (/OB|以前の(お客|施主)|リピート/i.test(n)) return "OB顧客";
+  if (/社員.*紹介/.test(n)) return "社員からの紹介";
+  if (/(お客|顧客|施主).*紹介/.test(n)) return "顧客からの紹介";
+  if (/紹介/.test(n)) return "知人からの紹介";
+  if (/来店|ショールーム/.test(n)) return "来店";
+  if (/看板/.test(n)) return "野立て看板";
+  if (/現場(を)?見て|足場|近所で工事/.test(n)) return "現場近隣";
+  if (/見学会/.test(n)) return "現場見学会";
+  if (/相談会/.test(n)) return "リフォーム相談会";
+  if (/テレアポ/.test(n)) return "自社テレアポ";
+  return undefined;
 }
 
 function reactionOf(t: string): "前向き" | "検討中" | "保留" | "断り" | undefined {

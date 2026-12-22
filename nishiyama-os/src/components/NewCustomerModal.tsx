@@ -86,7 +86,7 @@ export function NewCustomerModal({ open, onClose }: { open: boolean; onClose: ()
             ))}
           </Select>
         </Field>
-        <Field label="反響媒体（どこで知ったか）" className="sm:col-span-2">
+        <Field label="発生源（どこで知ったか）" className="sm:col-span-2">
           <div className="flex flex-wrap gap-1.5">
             {INQUIRY_SOURCES.map((x) => (
               <button key={x} type="button" onClick={() => set("source", f.source === x ? "" : x)} className={cx("h-9 rounded-full border px-3 text-sm", f.source === x ? "border-accent bg-accent text-accent-fg" : "border-line")}>

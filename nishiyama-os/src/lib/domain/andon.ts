@@ -103,6 +103,8 @@ export interface AndonTrack {
   logs: AndonLog[];
   /** 既存のANDONの案件とのつながり（procs = 工程ごとの最後に一致していた内容） */
   ext?: { id: string; base: string; procs: Record<string, string>; pushedAt?: string };
+  /** ANDONでその案件が登録された日時（取り込んだ日を発生日と間違えないための確認用） */
+  extCreatedAt?: string;
   createdAt: string;
   updatedAt: string;
 }

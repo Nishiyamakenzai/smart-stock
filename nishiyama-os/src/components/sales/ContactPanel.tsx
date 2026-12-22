@@ -23,9 +23,10 @@ export function SalesInfo({ caseId }: { caseId: string }) {
   const c = s.cases.find((x) => x.id === caseId)!;
   return (
     <div className="grid gap-3 sm:grid-cols-3">
-      <Field label="反響媒体">
-        <Select value={c.source ?? ""} onChange={(e) => patchCase(caseId, { source: (e.target.value || undefined) as InquirySource | undefined }, "反響媒体を変更")}>
+      <Field label="発生源">
+        <Select value={c.source ?? ""} onChange={(e) => patchCase(caseId, { source: (e.target.value || undefined) as InquirySource | undefined }, "発生源を変更")}>
           <option value="">未設定</option>
+          {c.source && !INQUIRY_SOURCES.includes(c.source) && <option value={c.source}>{c.source}（以前の分け方）</option>}
           {INQUIRY_SOURCES.map((x) => (
             <option key={x}>{x}</option>
           ))}

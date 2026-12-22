@@ -51,7 +51,7 @@ describe("ソラ（話しかけ入力）", () => {
   });
   it("新規問合せ", () => {
     const r = parseAssistant("新規で田中様から問合せ。チラシを見て。富士吉田市松山1-2、電話090-1234-5678、屋根の塗装", ctx);
-    expect(r.actions[0]).toMatchObject({ kind: "createInquiry", customerName: "田中", source: "チラシ", phone: "090-1234-5678", address: "富士吉田市松山1-2" });
+    expect(r.actions[0]).toMatchObject({ kind: "createInquiry", customerName: "田中", source: "定番チラシ", phone: "090-1234-5678", address: "富士吉田市松山1-2" });
   });
   it("画面を開く", () => {
     const r = parseAssistant("佐藤様の見積を開いて", ctx);

@@ -208,6 +208,11 @@ export interface Case {
   /** 見込み金額（税込）。見積がまだない案件の着地見込みに使う */
   expectedAmount?: number;
   lostReason?: string;
+  /**
+   * 営業速報・実績の集計に使う値（NOSで手入力したもの）。自動で取れる値（見積・契約・ANDONの工程）より優先する
+   * 金額はすべて税抜
+   */
+  kpi?: CaseKpi;
   /** 登録した人 */
   createdBy?: ID;
   /** 工事種別（手で選んだもの）。経営管理の種別の振り分けで一番に使う */
@@ -218,8 +223,43 @@ export interface Case {
   updatedAt: ISODateTime;
 }
 
-export type InquirySource = "チラシ" | "ホームページ" | "Googleマップ" | "紹介" | "OB客" | "ショールーム来店" | "看板・現場" | "SNS" | "ポータルサイト" | "その他";
-export const INQUIRY_SOURCES: InquirySource[] = ["チラシ", "ホームページ", "Googleマップ", "紹介", "OB客", "ショールーム来店", "看板・現場", "SNS", "ポータルサイト", "その他"];
+/** 発生源（PAINT BRAINと同じ分け方）。以前の選択肢（チラシ・紹介 など）で入っているものはそのまま残す */
+export type InquirySource = string;
+export const INQUIRY_SOURCES: InquirySource[] = [
+  "PQAセミナー",
+  "自社勉強会",
+  "リフォーム相談会",
+  "郵便局相談会",
+  "スーパーイベント",
+  "キャンペーンチラシ",
+  "定番チラシ",
+  "その他チラシ",
+  "地域情報誌広告",
+  "広報誌広告",
+  "来店",
+  "野立て看板",
+  "ホームページ",
+  "ランディングページ（LP）",
+  "WEB広告",
+  "ポータルサイト",
+  "LINE",
+  "YouTube",
+  "Instagram",
+  "現場見学会",
+  "現場近隣",
+  "営業活動（TP）",
+  "知人からの紹介",
+  "社員からの紹介",
+  "顧客からの紹介",
+  "本部からの紹介",
+  "法人からの紹介",
+  "OB顧客",
+  "追加工事依頼",
+  "カイゼンREペイント",
+  "自社テレアポ",
+  "紹介サイト等（塗装以外）",
+  "その他",
+];
 
 // ───────── 追客・連絡履歴 ─────────
 export type ContactChannel = "電話" | "LINE" | "訪問" | "メール" | "来店" | "その他";
@@ -248,6 +288,19 @@ export interface PaymentTerm {
 }
 
 export type ContractStatus = "下書き" | "承認待ち" | "締結済" | "取消";
+
+export interface CaseKpi {
+  estimateDate?: ISODate;
+  contractDate?: ISODate;
+  contractAmount?: number;
+  /** 「完工」ボタンで確定した完工（取り消すと消える） */
+  completion?: { date: ISODate; amount: number; at: ISODateTime; by: ID; prevStatus?: CaseStatus; closedProcess?: boolean };
+  /** 完工ボタンを使わずに入れた完工日・金額 */
+  completedDate?: ISODate;
+  completedAmount?: number;
+  /** 「前期に終わった案件など、今期の集計に関係ない」とした（足りない項目の一覧に出さない） */
+  outOfScope?: boolean;
+}
 
 export interface Contract {
   id: ID;

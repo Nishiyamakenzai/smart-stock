@@ -249,3 +249,80 @@ export function createAndonCase(v: {
   syncAndon();
   return caseId;
 }
+
+// ───── 完工ボタン（営業速報・実績の「完工」） ─────
+const COMPLETION_PROC = "完工処理";
+
+/** 完工を確定する：完工日・完工金額（税抜）を記録し、案件を「完工」にする。「完工処理」の工程も完了にする */
+export function confirmCompletion(caseId: string, v: { date: string; amount: number }, actorId: string) {
+  const now = nowIso();
+  update(
+    (d) => {
+      const c = d.cases.find((x) => x.id === caseId);
+      if (!c) return;
+      const t = d.andonTracks.find((x) => x.caseId === caseId);
+      const p = t?.processes.find((x) => x.name === COMPLETION_PROC);
+      const closeProc = !!p && p.status !== "完了" && p.status !== "不要";
+      c.kpi = { ...c.kpi, completion: { date: v.date, amount: Math.round(v.amount), at: now, by: actorId, prevStatus: c.status, closedProcess: closeProc || undefined } };
+      if (c.status !== "完工") c.status = "完工";
+      c.updatedAt = now;
+      if (t && p && closeProc) {
+        const from = p.status;
+        Object.assign(p, { status: "完了", actualAssigneeId: actorId, completedAt: now, updatedAt: now, problemNote: undefined, auto: undefined, note: p.note || stampText(now, d.users.find((u) => u.id === actorId)?.name, "完了") });
+        t.logs.unshift({ id: uid("al"), at: now, processId: p.id, processName: p.name, fromStatus: from, toStatus: "完了", detail: "完工ボタンで完了", by: actorId });
+      }
+      if (t) {
+        t.logs.unshift({ id: uid("al"), at: now, detail: `完工を確定（完工日 ${v.date}・完工金額 ${Math.round(v.amount).toLocaleString()}円 税抜）`, by: actorId });
+        t.updatedAt = now;
+      }
+    },
+    { action: "完工を確定", entity: "case", entityId: caseId, detail: JSON.stringify(v) },
+  );
+}
+
+/** 完工の取り消し：記録を消し、案件の状態と「完工処理」の工程を元に戻す */
+export function undoCompletion(caseId: string, actorId: string) {
+  const now = nowIso();
+  update(
+    (d) => {
+      const c = d.cases.find((x) => x.id === caseId);
+      const done = c?.kpi?.completion;
+      if (!c || !done) return;
+      const rest = { ...c.kpi };
+      delete rest.completion;
+      c.kpi = rest;
+      if (done.prevStatus && c.status === "完工") c.status = done.prevStatus;
+      c.updatedAt = now;
+      const t = d.andonTracks.find((x) => x.caseId === caseId);
+      const p = t?.processes.find((x) => x.name === COMPLETION_PROC);
+      if (t && p && done.closedProcess && p.status === "完了") {
+        Object.assign(p, { status: "未完了", actualAssigneeId: undefined, completedAt: undefined, noAuto: true, updatedAt: now });
+        t.logs.unshift({ id: uid("al"), at: now, processId: p.id, processName: p.name, fromStatus: "完了", toStatus: "未完了", detail: "完工の取り消しで未完了に戻す", by: actorId });
+      }
+      if (t) {
+        t.logs.unshift({ id: uid("al"), at: now, detail: "完工を取り消し", by: actorId });
+        t.updatedAt = now;
+      }
+    },
+    { action: "完工を取り消し", entity: "case", entityId: caseId },
+  );
+}
+
+/** 集計用の値（発生日・発生源・見積日・契約日・金額など）を手で直す */
+export function patchCaseKpi(caseId: string, v: { inquiryDate?: string | null; source?: string | null; kpi?: Partial<NonNullable<import("../domain/types").Case["kpi"]>> }) {
+  update(
+    (d) => {
+      const c = d.cases.find((x) => x.id === caseId);
+      if (!c) return;
+      if (v.inquiryDate !== undefined) c.inquiryDate = v.inquiryDate || undefined;
+      if (v.source !== undefined) c.source = v.source || undefined;
+      if (v.kpi) {
+        const k = { ...c.kpi, ...v.kpi };
+        for (const key of Object.keys(k) as (keyof typeof k)[]) if (k[key] === undefined || k[key] === null || (k[key] as unknown) === "") delete k[key];
+        c.kpi = k;
+      }
+      c.updatedAt = nowIso();
+    },
+    { action: "集計の項目を入力", entity: "case", entityId: caseId, detail: JSON.stringify(v) },
+  );
+}

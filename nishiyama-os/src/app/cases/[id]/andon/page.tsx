@@ -30,6 +30,7 @@ import { todayIso } from "@/lib/util/id";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumberInput, Select, Textarea, cx } from "@/components/ui";
 import { DeleteCaseButton } from "@/components/DeleteCase";
 import { AndonDupCard } from "@/components/link/AndonDupCard";
+import { CompletionPanel } from "@/components/andon/CompletionPanel";
 import { useLinkStatus } from "@/lib/store/extsync";
 import { ProcIcon, ProcTag, StatusTag, processHref, yenFmt } from "@/components/andon/common";
 import { AndonInfoFields, type EditVals } from "@/components/andon/InfoFields";
@@ -251,6 +252,9 @@ export default function CaseAndonPage() {
           );
         })}
       </div>
+
+      {/* 完工ボタン・集計に使う値 */}
+      <CompletionPanel caseId={id} meId={meId} onDone={done} />
 
       {/* 履歴 */}
       <Card title="履歴" className="mt-6">

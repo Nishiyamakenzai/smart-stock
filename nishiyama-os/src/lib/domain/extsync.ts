@@ -266,7 +266,8 @@ export function nosAndonFlat(t: AndonTrack, c: Case, cu: Customer | undefined, p
   return {
     name: c.title,
     customer_name: str(cu?.name),
-    occurred_at: date10(c.inquiryDate ?? c.createdAt),
+    // 発生日が無い案件に、登録日・取り込んだ日を入れない
+    occurred_at: date10(c.inquiryDate),
     address: str(pr?.address),
     source: c.source ?? null,
     building_age: str(t.buildingAge),
@@ -344,7 +345,8 @@ export interface AndonLookups {
 
 const ANDON_STATUSES_SET = new Set(["進行中", "成約", "施工中", "工事完了・最終確認", "完了", "保留", "失注", "取消"]);
 function canPullAndon(k: string, v: Prim) {
-  if (k === "source") return v !== null && (INQUIRY_SOURCES as string[]).includes(String(v));
+  // 発生源はANDONの名前をそのまま受け取る（1案件に1つ）
+  if (k === "source") return v !== null && String(v).trim() !== "";
   if (k === "name") return !!v;
   if (k === "customer_name" || k === "address") return v !== null;
   if (k === "status") return ANDON_STATUSES_SET.has(String(v));
@@ -355,6 +357,8 @@ function canPushAndon(lk: AndonLookups) {
     if (k === "source") return v === null || lk.sources.has(String(v));
     if (k === "lost_reason") return v === null || lk.lostReasons.has(String(v));
     if (k === "name") return !!v;
+    // 発生日が空のときにANDONの発生日を消さない
+    if (k === "occurred_at") return v !== null;
     return true;
   };
 }
@@ -413,7 +417,7 @@ export function importFromAndon(x: Obj): { title: string; customerName: string; 
   const f = extAndonFlat(x);
   const name = String(f.name);
   const customerName = String(f.customer_name ?? name.replace(/\s*(様邸|邸|様).*$/, ""));
-  return { title: name, customerName, address: String(f.address ?? ""), inquiryDate: f.occurred_at as string | null, source: canPullAndon("source", f.source) ? (f.source as InquirySource) : undefined, flat: f };
+  return { title: name, customerName, address: String(f.address ?? ""), inquiryDate: f.occurred_at as string | null, source: canPullAndon("source", f.source) ? String(f.source) : undefined, flat: f };
 }
 
 /** 名前の比べ方：地名（「都留市　」など）・空白・敬称・工事名を除いた「お名前の部分」 */

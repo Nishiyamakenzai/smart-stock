@@ -308,7 +308,8 @@ function importAndon(d: AppState, x: Obj, now: string) {
   d.customers.unshift({ id: customerId, storeId: me.storeId, name: v.customerName, address: v.address, createdAt: now, updatedAt: now });
   d.properties.unshift({ id: propertyId, customerId, name: `${v.customerName} 様邸`, address: v.address, buildingType: "戸建", structure: "", quantities: {}, drawingMediaIds: [], createdAt: now, updatedAt: now });
   const st = caseStatusOfAndon(v.flat.status as AndonStatus);
-  d.cases.unshift({ id: caseId, storeId: me.storeId, customerId, propertyId, title: v.title, status: st ?? "問合せ", salesUserId: me.id, inquiryDate: v.inquiryDate ?? todayIso(), source: v.source, createdAt: now, updatedAt: now });
+  // 発生日はANDONの発生日。無ければ空（取り込んだ日を発生日にしない）
+  d.cases.unshift({ id: caseId, storeId: me.storeId, customerId, propertyId, title: v.title, status: st ?? "問合せ", salesUserId: me.id, inquiryDate: v.inquiryDate ?? undefined, source: v.source, createdAt: now, updatedAt: now });
   const t = newTrack(caseId, d.andonConfig, now);
   const tr: AndonTrack = { ...t, status: v.flat.status as AndonStatus };
   applyTrackPull(d, tr, d.cases[0], v.flat, now);
@@ -338,6 +339,7 @@ function importAndon(d: AppState, x: Obj, now: string) {
   addProcsFromAndon(tr, adds, now);
   tr.logs.unshift({ id: uid("lg"), at: now, detail: "ANDONで登録された案件を取り込み", by: "system" });
   tr.ext = { id, base: enc(nosAndonFlat(tr, d.cases[0], d.customers[0], d.properties[0])), procs };
+  if (typeof x.created_at === "string") tr.extCreatedAt = x.created_at;
   d.andonTracks.push(tr);
   return v.title;
 }
@@ -568,6 +570,7 @@ function linkTrack(d: AppState, t: AndonTrack, c: AppState["cases"][number], x: 
   const lb = linkBases(nosAndonFlat(t, c, cu, pr), extAndonFlat(x), Object.fromEntries(t.processes.map((q) => [q.name, nosProcFlat(q)])), Object.fromEntries(ext));
   t.ext = { id: String(x.id), base: enc(lb.base), procs: Object.fromEntries(Object.entries(lb.procs).map(([k, v]) => [k, enc(v)])) };
   t.updatedAt = now;
+  if (typeof x.created_at === "string") t.extCreatedAt = x.created_at;
 }
 
 async function syncAndonExt(s0: AppState) {
@@ -609,9 +612,16 @@ async function syncAndonExt(s0: AppState) {
   });
   const imports = data.projects.filter((x) => !linked.has(String(x.id)) && !ignore.includes(String(x.id)) && !s.cases.some((c) => c.id === `cs-ax-${x.id}`) && !activeSame(x));
   const pulls = plans.filter((p) => Object.keys(p.pull).length || Object.keys(p.pullProcs).length || p.addProcs.length || (!Object.keys(p.push).length && !p.pushProcs.length));
+  // ANDONの登録日時を覚えておく（発生日の確認用）
+  const createdAtOf = (caseId: string) => {
+    const t = s.andonTracks.find((x) => x.caseId === caseId);
+    const v = t?.ext?.id ? byId.get(t.ext.id)?.created_at : undefined;
+    return typeof v === "string" && v !== t?.extCreatedAt ? v : undefined;
+  };
+  const needCreated = plans.filter((p) => createdAtOf(p.caseId)).map((p) => [p.caseId, createdAtOf(p.caseId)!] as const);
   const changed = (p: TrackPlan) => {
     const t = s.andonTracks.find((x) => x.caseId === p.caseId)!;
-    return Object.keys(p.pull).length || Object.keys(p.pullProcs).length || p.addProcs.length || JSON.stringify(p.ext) !== JSON.stringify(t.ext);
+    return needCreated.some(([id]) => id === p.caseId) || Object.keys(p.pull).length || Object.keys(p.pullProcs).length || p.addProcs.length || JSON.stringify(p.ext) !== JSON.stringify(t.ext);
   };
   const imported: string[] = [];
   if (pulls.some(changed) || unlink.length || imports.length) {
@@ -620,6 +630,8 @@ async function syncAndonExt(s0: AppState) {
         const t = d.andonTracks.find((x) => x.caseId === p.caseId);
         const c = d.cases.find((x) => x.id === p.caseId);
         if (!t || !c) continue;
+        const ca = needCreated.find(([id]) => id === p.caseId)?.[1];
+        if (ca) t.extCreatedAt = ca;
         if (Object.keys(p.pull).length) applyTrackPull(d, t, c, p.pull, now);
         applyProcPull(t, p.pullProcs, now);
         addProcsFromAndon(t, p.addProcs, now);

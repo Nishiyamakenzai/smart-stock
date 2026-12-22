@@ -19,6 +19,7 @@ export function AndonInfoFields({ v, set }: { v: EditVals; set: (p: Partial<Edit
       <Field label="発生源">
         <Select value={v.source} onChange={(e) => set({ source: e.target.value })}>
           <option value="">―</option>
+          {v.source && !INQUIRY_SOURCES.includes(v.source) && <option value={v.source}>{v.source}（以前の分け方）</option>}
           {INQUIRY_SOURCES.map((x) => (
             <option key={x}>{x}</option>
           ))}
