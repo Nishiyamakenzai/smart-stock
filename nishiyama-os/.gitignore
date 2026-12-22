@@ -11,3 +11,8 @@ next-env.d.ts
 
 # 会社のロゴ・代表印など（公開リポジトリに入れない。本番デプロイにだけ含める）
 /private-assets
+# COATEXのロゴ（画像はリポジトリに入れず、デプロイにだけ含める）
+/public/brand
+/public/icon-*.png
+/src/app/apple-icon.png
+/src/app/icon.png

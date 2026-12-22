@@ -1,15 +1,22 @@
 {
   "name": "COATEX",
   "short_name": "COATEX",
-  "description": "経営を、塗り替えろ。外装リフォーム・塗装会社の統合業務システム",
+  "description": "塗装業の現場と経営を、ひとつに。",
   "start_url": "/",
   "display": "standalone",
   "background_color": "#f4f4f6",
-  "theme_color": "#1e3a8a",
+  "theme_color": "#14284b",
   "lang": "ja",
   "icons": [
-    { "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" },
-    { "src": "/icon-192.png", "sizes": "192x192", "type": "image/png" },
-    { "src": "/icon-512.png", "sizes": "512x512", "type": "image/png" }
+    {
+      "src": "/icon-192.png",
+      "sizes": "192x192",
+      "type": "image/png"
+    },
+    {
+      "src": "/icon-512.png",
+      "sizes": "512x512",
+      "type": "image/png"
+    }
   ]
 }

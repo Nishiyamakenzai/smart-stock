@@ -222,6 +222,7 @@ function CalRow({ c, count, error, onUpdate, onRemove }: { c: GcalCalMeta; count
 }
 
 function GcalModal({ cals, counts, errors, fetchedAt, onAdd, onUpdate, onRemove, onClose }: { cals: GcalCalMeta[]; counts: Record<string, number>; errors: { id: string; error: string }[]; fetchedAt?: string; onAdd: (url: string, name?: string, color?: GcalColor) => Promise<void>; onUpdate: (id: string, p: CalPatch) => Promise<void>; onRemove: (id: string) => Promise<void>; onClose: () => void }) {
+  const { me } = useMe();
   const used = cals.map((c) => c.color as string);
   const [url, setUrl] = useState("");
   const [name, setName] = useState("");
@@ -250,7 +251,7 @@ function GcalModal({ cals, counts, errors, fetchedAt, onAdd, onUpdate, onRemove,
     <Modal
       open
       onClose={onClose}
-      title="Googleカレンダー（自分の予定を読むだけ）"
+      title={`Googleカレンダー（${me?.name ?? "自分"}さん専用・読むだけ）`}
       footer={
         <Button variant="primary" onClick={onClose}>
           閉じる
@@ -271,6 +272,7 @@ function GcalModal({ cals, counts, errors, fetchedAt, onAdd, onUpdate, onRemove,
           <p className="mb-4 text-[11px] text-muted">名前は書きかえるとそのまま保存されます。左の丸で色、右のスイッチでホームに出す・出さないを切りかえます。</p>
         </>
       )}
+      <p className="mb-3 rounded-xl bg-surface-2 px-3 py-2 text-xs text-muted">ここでつなぐカレンダーは <b>{me?.name ?? "ログインしている人"}さんだけ</b> のものです。ほかの社員には見えません。社員は自分のアカウントでログインして、自分のGoogleカレンダーをつなぎます。</p>
       <h3 className="mb-2 text-sm font-bold">{cals.length ? "カレンダーを追加する" : "カレンダーをつなぐ"}</h3>
       <ol className="mb-3 list-decimal space-y-1 pl-5 text-sm">
         <li>パソコンで Googleカレンダー（calendar.google.com）を開く</li>

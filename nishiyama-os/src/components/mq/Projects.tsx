@@ -7,6 +7,7 @@ import { todayIso } from "@/lib/util/id";
 import { areaFromAddress, areaName, autoCosts, blankDraft, BULK_HEADER, fyLabel, parseMqBulk, type MqDraft, fmt1, monthIndexOf, hintsProject, MQ_STATUSES, MS, r1, royaltyOf, type AutoRules, totalV, VK, VL, WORK_TYPES, YAMANASHI, type MqProject, type MqStatus, type Targets, type VBreak, type WorkType } from "@/lib/domain/mq";
 import { Hints, Man, ManInput, STATUS_COLOR } from "./common";
 import { CoatexImport } from "./CoatexImport";
+import { MqDupCard } from "./MqDupCard";
 
 type Src = "all" | "auto" | "manual";
 export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, onAddHandled }: { fy: number; projects: MqProject[]; targets: Targets; rules: AutoRules; focusMonth?: number | null; addSignal?: number; onAddHandled?: () => void }) {
@@ -41,6 +42,7 @@ export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, 
 
   return (
     <div className="space-y-3">
+      <MqDupCard />
       <div className="flex flex-wrap items-center gap-2">
         <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="お客様名・エリア・工事種別で検索" className="h-10 max-w-xs" />
         <div className="flex flex-wrap gap-1">

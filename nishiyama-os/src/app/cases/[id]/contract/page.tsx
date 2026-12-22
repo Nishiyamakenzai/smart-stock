@@ -9,6 +9,7 @@ import { useAppState } from "@/lib/store/state";
 import { useCaseBundle, useMe } from "@/lib/store/selectors";
 import { approveContract, approveOrder, cancelContract, createContract, createOrderDraft, patchContract, patchOrder, recordPayment, repartitionPayments, setStock, submitContract } from "@/lib/store/actions-sales";
 import { ensureSiteSheet } from "@/lib/store/actions-orders";
+import { MqDupCard } from "@/components/mq/MqDupCard";
 import { DEFAULT_PAYMENT_PATTERNS, contractFigures, materialsFromPlan, paidTotal } from "@/lib/domain/sales";
 import { standardPayments } from "@/lib/domain/invoice";
 import { uid } from "@/lib/util/id";
@@ -89,7 +90,7 @@ export default function ContractPage() {
           )}
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="契約日">
-              <Input type="date" disabled={!editable} value={ct.contractDate} onChange={(e) => set((c) => void (c.contractDate = e.target.value))} />
+              <Input type="date" disabled={!editable && !(ct.status === "締結済" && can("estimate.approve"))} value={ct.contractDate} onChange={(e) => e.target.value && set((c) => void ((c.contractDate = e.target.value), (c.contractDateSet = true)), editable ? undefined : `契約日を${e.target.value}に変更`)} />
             </Field>
             <Field label="着工予定日">
               <Input type="date" value={ct.startDate ?? ""} onChange={(e) => set((c) => void (c.startDate = e.target.value || undefined))} />
@@ -121,6 +122,11 @@ export default function ContractPage() {
           </Field>
 
           {ct.status === "締結済" && (
+            <div className="mt-4">
+              <MqDupCard caseId={ct.caseId} />
+            </div>
+          )}
+          {ct.status === "締結済" && (
             <div className="mt-4 rounded-2xl border border-ok/40 bg-ok/5 p-4">
               <div className="font-semibold">契約が締結されました。次は外注への発注と現場シートです。</div>
               <div className="mt-2 flex flex-wrap gap-2">
@@ -146,7 +152,7 @@ export default function ContractPage() {
                 <Button
                   variant="primary"
                   onClick={() => {
-                    if (confirm(`契約 ${ct.number}（¥${yen(ct.total)}）を承認し、締結済にします。よろしいですか？`)) {
+                    if (confirm(`契約 ${ct.number}（¥${yen(ct.total)}）を承認し、締結済にします。\n契約日：${jpDate(ct.contractDate)}\n（契約日が違うときは「キャンセル」を押して、上の契約日を直してください）`)) {
                       approveContract(ct.id);
                       ensureSiteSheet(ct.caseId);
                     }
@@ -359,6 +365,7 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
   const est = ests.find((e) => e.id === estId);
   const [planId, setPlanId] = useState(q.get("plan") ?? "");
   const [pattern, setPattern] = useState("標準（着手金ルール）");
+  const [cdate, setCdate] = useState(todayIso());
   const [start, setStart] = useState("");
   const [endMonth, setEndMonth] = useState("");
   const [err, setErr] = useState<string | null>(null);
@@ -411,8 +418,11 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
         </div>
       </Card>
       {est && chosen && <ContractPriceCard est={est} plan={chosen} caseId={caseId} />}
-      <Card title="3. 工期（完工予定月が売上の月になります）">
-        <div className="grid gap-3 sm:grid-cols-2">
+      <Card title="3. 契約日・工期（完工予定月が売上の月になります）">
+        <div className="grid gap-3 sm:grid-cols-3">
+          <Field label="契約日" hint="お客様と契約した日（営業の数字の契約月になります）">
+            <Input type="date" value={cdate} onChange={(e) => setCdate(e.target.value)} />
+          </Field>
           <Field label="着工予定日">
             <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
           </Field>
@@ -443,7 +453,7 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
           setErr(null);
           try {
             const pat = DEFAULT_PAYMENT_PATTERNS[pattern];
-            const cid = createContract(caseId, estId, chosen!.id, pat);
+            const cid = createContract(caseId, estId, chosen!.id, pat, cdate);
             if (start || endMonth)
               patchContract(cid, (c) => {
                 if (start) c.startDate = start;

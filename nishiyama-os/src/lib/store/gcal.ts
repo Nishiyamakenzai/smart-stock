@@ -7,11 +7,21 @@
  */
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { isCloud, sessionReady } from "./cloud";
+import { getState } from "./state";
 import { mergeEvents, newCalId, nextColor, normalizeStore, sameUrl, type GcalCal, type GcalCalMeta, type GcalColor, type MergedEvent, type TaggedEvent } from "../domain/gcal-cals";
 
 const LOCAL_OLD = "nos-gcal-url";
-const LOCAL_CALS = "nos-gcal-cals";
-const CACHE = "nos-gcal-cache2";
+/** 社員ごとに分けて覚える（同じ端末で別の人がログインしても、前の人の予定は出さない） */
+const who = () => {
+  try {
+    return getState().currentUserId || "";
+  } catch {
+    return "";
+  }
+};
+const LOCAL_CALS_BASE = "nos-gcal-cals";
+const CACHE_BASE = "nos-gcal-cache3";
+const k = (base: string) => `${base}:${who()}`;
 const read = <T,>(k: string): T | null => {
   try {
     const v = localStorage.getItem(k);
@@ -26,14 +36,24 @@ const write = (k: string, v: unknown) => {
     else localStorage.setItem(k, JSON.stringify(v));
   } catch {}
 };
+// 前の（全員共通の）予定の控えは使わない
+if (typeof window !== "undefined") write("nos-gcal-cache2", null);
+
 /** 端末だけのモードのカレンダー（前の1本だけの保存もそのまま1本目にする） */
 const localCals = (): GcalCal[] => {
-  const s = read<unknown>(LOCAL_CALS);
+  const s = read<unknown>(k(LOCAL_CALS_BASE));
   if (s) return normalizeStore({ cals: s }).cals;
+  // 前の「端末で1つ」の保存は、最初に開いた人のものとして引き継ぐ
+  const prev = read<unknown>(LOCAL_CALS_BASE);
+  if (prev) {
+    write(LOCAL_CALS_BASE, null);
+    write(k(LOCAL_CALS_BASE), prev);
+    return normalizeStore({ cals: prev }).cals;
+  }
   const old = read<string>(LOCAL_OLD);
   if (!old) return [];
   const cals = normalizeStore({ url: old, savedAt: "" }).cals;
-  write(LOCAL_CALS, cals);
+  write(k(LOCAL_CALS_BASE), cals);
   write(LOCAL_OLD, null);
   return cals;
 };
@@ -76,7 +96,7 @@ export type CalPatch = { name?: string; color?: GcalColor; visible?: boolean };
 
 export function useGcal(from: string, to: string) {
   const [st, setSt] = useState<GcalState>(() => {
-    const c = typeof window === "undefined" ? null : read<Cache>(CACHE);
+    const c = typeof window === "undefined" ? null : read<Cache>(k(CACHE_BASE));
     return { connected: null, cals: c?.cals ?? [], raw: c?.events ?? [], fetchedAt: c?.fetchedAt, errors: [], error: "", loading: false };
   });
 
@@ -93,16 +113,16 @@ export function useGcal(from: string, to: string) {
       const j = await post<EventsRes>(body);
       const cals = local ? local.map(toMeta) : (j.cals ?? []);
       if (!cals.length) {
-        write(CACHE, null);
+        write(k(CACHE_BASE), null);
         setSt((x) => ({ ...x, connected: false, cals: [], raw: [], errors: [], error: "", loading: false }));
         return;
       }
       const errs = j.errors ?? [];
       // 読めなかったカレンダーは、前に読んだ予定を残す
-      const prev = read<Cache>(CACHE);
+      const prev = read<Cache>(k(CACHE_BASE));
       const keep = prev && prev.from === from ? prev.events.filter((e) => errs.some((x) => x.id === e.calId)) : [];
       const raw = [...(j.events ?? []), ...keep];
-      write(CACHE, { from, to, events: raw, fetchedAt: j.fetchedAt ?? new Date().toISOString(), cals });
+      write(k(CACHE_BASE), { from, to, events: raw, fetchedAt: j.fetchedAt ?? new Date().toISOString(), cals });
       setSt((x) => ({ ...x, connected: true, cals, raw, fetchedAt: j.fetchedAt, errors: errs.map((e) => ({ ...e, name: cals.find((c) => c.id === e.id)?.name ?? e.name })), error: "", loading: false }));
     } catch (e) {
       setSt((x) => ({ ...x, connected: x.connected ?? (x.cals.length > 0 || null), error: e instanceof Error ? e.message : String(e), loading: false }));
@@ -134,7 +154,7 @@ export function useGcal(from: string, to: string) {
       const j = await post<{ cal: GcalCalMeta }>({ action: "add", url, name: n, color }); // URLが読めるかの確認
       const cal: GcalCal = { ...j.cal, id: newCalId(cur), color: color ?? nextColor(cur.map((c) => c.color)), url: url.trim() };
       const next = [...cur, cal];
-      write(LOCAL_CALS, next);
+      write(k(LOCAL_CALS_BASE), next);
       setCals(next.map(toMeta));
     }
     await load();
@@ -151,7 +171,7 @@ export function useGcal(from: string, to: string) {
       setCals(j.cals);
     } else {
       const next = localCals().map((c) => (c.id === id ? { ...c, ...patch } : c));
-      write(LOCAL_CALS, next);
+      write(k(LOCAL_CALS_BASE), next);
       setCals(next.map(toMeta));
     }
     // オンにしたときは、まだ読んでいない予定を読みに行く
@@ -165,12 +185,12 @@ export function useGcal(from: string, to: string) {
       setCals(j.cals);
     } else {
       const next = localCals().filter((c) => c.id !== id);
-      write(LOCAL_CALS, next.length ? next : null);
+      write(k(LOCAL_CALS_BASE), next.length ? next : null);
       setCals(next.map(toMeta));
     }
     setSt((x) => ({ ...x, raw: x.raw.filter((e) => e.calId !== id), errors: x.errors.filter((e) => e.id !== id) }));
-    const c = read<Cache>(CACHE);
-    if (c) write(CACHE, { ...c, events: c.events.filter((e) => e.calId !== id) });
+    const c = read<Cache>(k(CACHE_BASE));
+    if (c) write(k(CACHE_BASE), { ...c, events: c.events.filter((e) => e.calId !== id) });
   };
 
   /** 表示オンのカレンダーの予定を、同じ予定は1つにまとめて */

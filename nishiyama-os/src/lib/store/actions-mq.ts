@@ -328,3 +328,30 @@ export function applyCoatexImport(
   );
   return pick.length;
 }
+
+// ───── 同じお客様の契約が2つ（このシステムの契約から作った案件と、前からある案件） ─────
+/** 前からある案件を残して1つにする：このシステムの契約から作った方を消し、契約を前からある案件につなぐ */
+export function mergeMqDup(mineId: string, keepId: string) {
+  const s = getState();
+  const mine = s.mqProjects.find((p) => p.id === mineId);
+  const keep = s.mqProjects.find((p) => p.id === keepId);
+  if (!mine?.contractId || !keep || keep.contractId) throw new Error("まとめる案件が見つかりません");
+  update(
+    (d) => {
+      const c = d.cases.find((x) => x.id === mine.caseId);
+      if (c) c.mqProjectId = keepId;
+      d.mqProjects = d.mqProjects.filter((x) => x.id !== mineId);
+    },
+    { action: "経営管理のダブりを1つにまとめる", entity: "mqProject", entityId: keepId, detail: `${keep.name}を残し、${mine.name}（契約から自動）を削除` },
+  );
+  if (mine.ext?.id) void import("./extsync").then((m) => m.deleteMqExt(mine));
+  syncMqFromContracts();
+}
+
+/** 「別の工事なので両方残す」 */
+export function dismissMqDup(mineId: string, otherId: string) {
+  update((d) => {
+    const k = `${mineId}|${otherId}`;
+    d.settings.mqNotDup = [...new Set([...(d.settings.mqNotDup ?? []), k])];
+  });
+}

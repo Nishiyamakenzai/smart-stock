@@ -3,7 +3,7 @@ import "./globals.css";
 import { AppShell } from "@/components/AppShell";
 
 export const metadata: Metadata = {
-  title: "COATEX｜経営を、塗り替えろ。",
+  title: "COATEX｜塗装業の現場と経営を、ひとつに。",
   description: "外装リフォーム・塗装会社の統合業務システム（案件・見積・工程・在庫・経営管理）",
   manifest: "/manifest.webmanifest",
   appleWebApp: { capable: true, title: "COATEX", statusBarStyle: "default" },

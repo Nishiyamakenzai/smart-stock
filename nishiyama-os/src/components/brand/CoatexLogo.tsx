@@ -1,46 +1,37 @@
-/** COATEX のロゴ（旧COATEXと同じ形：青いマーク＋COATEX＋「経営を、塗り替えろ。」） */
-export function CoatexMark({ size = 40 }: { size?: number }) {
-  return (
-    <span
-      aria-hidden
-      className="inline-flex shrink-0 items-center justify-center border-2 border-white/15 text-white"
-      style={{
-        width: size,
-        height: size,
-        borderRadius: size * 0.28,
-        background: "linear-gradient(135deg, #1e3a8a, #1d4ed8)",
-        boxShadow: `0 ${size / 10}px ${size / 3}px rgba(29,78,216,.35)`,
-        fontSize: size * 0.5,
-        lineHeight: 1,
-      }}
-    >
-      🎨
-    </span>
-  );
-}
+"use client";
+/** COATEX のロゴ（画像は public/brand。リポジトリには入れず、デプロイにだけ含める。無いときは文字で出す） */
+import { useState } from "react";
 
-/** 縦並び（ログイン画面など） */
+function Img({ src, alt, className, style, fallback }: { src: string; alt: string; className?: string; style?: React.CSSProperties; fallback: React.ReactNode }) {
+  const [bad, setBad] = useState(false);
+  if (bad) return <>{fallback}</>;
+  // eslint-disable-next-line @next/next/no-img-element
+  return <img src={src} alt={alt} className={className} style={style} onError={() => setBad(true)} draggable={false} />;
+}
+const Text = ({ size }: { size: number }) => (
+  <span className="font-black tracking-[-0.5px] text-[#14284b]" style={{ fontSize: size }}>
+    COATE<span className="text-[#f08a24]">X</span>
+  </span>
+);
+
+/** ログイン画面など：ロゴ全体（ブラシ＋COATEX＋「塗装業の現場と経営を、ひとつに。」） */
 export function CoatexLogo({ by = true }: { by?: boolean }) {
   return (
     <div className="flex flex-col items-center text-center">
-      <CoatexMark size={64} />
-      <div className="mt-4 text-[26px] leading-none font-black tracking-[-0.5px] text-fg">COATEX</div>
-      <div className="mt-1.5 text-[11px] font-bold tracking-[0.5px] text-[#f97316]">経営を、塗り替えろ。</div>
-      <div className="mt-1 text-[9px] font-semibold tracking-[1px] text-muted">SMART COATING &amp; BUSINESS SOLUTIONS</div>
-      {by && <div className="mt-1.5 text-[10px] text-muted">by 西山建材工業</div>}
+      <div className="rounded-2xl bg-white px-5 py-4 shadow-sm ring-1 ring-black/5">
+        <Img src="/brand/coatex-logo-t.png" alt="COATEX 塗装業の現場と経営を、ひとつに。" className="h-auto w-[240px]" fallback={<Text size={32} />} />
+      </div>
+      {by && <div className="mt-2 text-[10px] text-muted">by 西山建材工業</div>}
     </div>
   );
 }
 
-/** 横並び（メニューの上など） */
-export function CoatexLogoInline({ size = 32, tagline = true }: { size?: number; tagline?: boolean }) {
+/** メニューの上など：ブラシのマーク＋COATEX */
+export function CoatexLogoInline({ size = 32 }: { size?: number; tagline?: boolean }) {
   return (
-    <span className="inline-flex items-center gap-2.5">
-      <CoatexMark size={size} />
-      <span className="flex flex-col">
-        <span className="leading-none font-black tracking-[-0.5px] text-fg" style={{ fontSize: size * 0.6 }}>COATEX</span>
-        {tagline && <span className="mt-1 text-[10px] leading-none font-bold text-[#f97316]">経営を、塗り替えろ。</span>}
-      </span>
+    <span className="inline-flex items-center gap-1.5 rounded-xl bg-white px-2 py-1 ring-1 ring-black/5">
+      <Img src="/brand/coatex-mark.png" alt="" style={{ width: size, height: size }} fallback={null} />
+      <Img src="/brand/coatex-word.png" alt="COATEX" style={{ height: size * 0.62, width: "auto" }} fallback={<Text size={size * 0.6} />} />
     </span>
   );
 }

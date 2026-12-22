@@ -197,8 +197,8 @@ export async function importEstimate(input: {
 
 // ───── すぐ契約 ─────
 /** 見積のプランから契約をつくり、承認権限があればその場で締結まで進める */
-export function quickContract(caseId: string, estimateId: string, planId: string, pattern: { label: string; rate: number }[], dates?: { start?: string; end?: string }) {
-  const id = createContract(caseId, estimateId, planId, pattern);
+export function quickContract(caseId: string, estimateId: string, planId: string, pattern: { label: string; rate: number }[], dates?: { start?: string; end?: string; contract?: string }) {
+  const id = createContract(caseId, estimateId, planId, pattern, dates?.contract);
   if (dates?.start || dates?.end) {
     update((d) => {
       const c = d.contracts.find((x) => x.id === id);

@@ -311,6 +311,8 @@ export interface Contract {
   status: ContractStatus;
   planName: string;
   contractDate: ISODate;
+  /** 契約日を人が入れた（または確かめた）。無い古い契約は、作った日が入っているだけのことがある */
+  contractDateSet?: boolean;
   startDate?: ISODate; // 着工予定
   endDate?: ISODate; // 完工予定
   subtotal: number; // 税抜（値引後）
@@ -688,6 +690,8 @@ export interface EstimateSettings {
   paintCostVer?: string;
   /** 既存システム（COATEX・ANDON）との双方向連携の設定 */
   extLink?: ExtLinkSettings;
+  /** 経営管理で「別の工事なので両方残す」にした組み合わせ（このシステムの案件ID|前からある案件ID） */
+  mqNotDup?: string[];
   loanRate: number; // 年利
   loanMonths: number[];
   validDays: number; // 見積有効期間

@@ -31,7 +31,7 @@ export function SalesKpiCard() {
     const t = setInterval(() => setNow(new Date()), 60_000);
     return () => clearInterval(t);
   }, []);
-  const inp = { cases: visibleCases(s), contracts: s.contracts, estimates: s.estimates, andonTracks: s.andonTracks };
+  const inp = { cases: visibleCases(s), contracts: s.contracts, estimates: s.estimates, andonTracks: s.andonTracks, customers: s.customers };
   const k = computeSalesKpi(inp, now);
   const missing = kpiMissing(inp, now);
   const [list, setList] = useState<ListReq | null>(null);

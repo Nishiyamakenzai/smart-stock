@@ -12,6 +12,7 @@ import { followState, liveContracts, monthKey } from "@/lib/domain/sales";
 import { receivables } from "@/lib/domain/invoice";
 import { MorningBrief } from "@/components/MorningBrief";
 import { AndonDupCard } from "@/components/link/AndonDupCard";
+import { MqDupCard } from "@/components/mq/MqDupCard";
 import { SalesKpiCard } from "@/components/home/SalesKpiCard";
 import { HomeAgenda } from "@/components/HomeAgenda";
 import { approvalQueue } from "@/lib/domain/approvals";
@@ -84,6 +85,9 @@ export default function Home() {
     <div className="mx-auto max-w-6xl">
       <div className="mb-4 empty:hidden">
         <AndonDupCard admin={can("masters.edit") || can("settings.edit")} />
+      </div>
+      <div className="mb-4 empty:hidden">
+        <MqDupCard />
       </div>
       <div className="mb-5 flex flex-wrap items-end justify-between gap-3">
         <div>

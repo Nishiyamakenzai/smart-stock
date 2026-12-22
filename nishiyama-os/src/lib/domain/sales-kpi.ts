@@ -11,7 +11,8 @@
  *   完工日・金額 … 完工ボタン ＞ 手入力 ＞ 「完工処理」「完工・近隣挨拶」の工程の完了日（金額は契約金額）
  */
 import type { AndonTrack } from "./andon";
-import type { Case, Contract, Estimate } from "./types";
+import type { Case, Contract, Customer, Estimate } from "./types";
+import { nameKey } from "./extsync";
 
 export const KPI_START = "2026-12";
 export const NO_SOURCE = "未設定";
@@ -19,6 +20,8 @@ export const NO_SOURCE = "未設定";
 type Src = "NOS" | "ANDON" | "手入力" | "完工ボタン";
 export interface CaseFacts {
   caseId: string;
+  /** お客様（名前で比べる）。同じお客様の案件が2つあっても、契約は1件に数える */
+  who?: string;
   inquiry?: string;
   /** 発生日が「ANDONから取り込んだ日」になっている（使わない） */
   inquirySuspect?: boolean;
@@ -59,12 +62,15 @@ export interface KpiInput {
   contracts: Contract[];
   estimates: Estimate[];
   andonTracks: AndonTrack[];
+  customers?: Customer[];
 }
 
 export function caseFacts(c: Case, inp: KpiInput): CaseFacts {
   const t = inp.andonTracks.find((x) => x.caseId === c.id);
   const k = c.kpi ?? {};
-  const f: CaseFacts = { caseId: c.id, source: c.source?.trim() || NO_SOURCE };
+  const nm = inp.customers?.find((x) => x.id === c.customerId)?.name;
+  const who = nm ? nameKey(nm) : "";
+  const f: CaseFacts = { caseId: c.id, source: c.source?.trim() || NO_SOURCE, ...(who.length >= 2 ? { who } : {}) };
 
   // 発生日：ANDONから取り込んだ案件で、発生日＝取り込んだ日（ANDONの登録日とは違う）なら使わない
   const inq = jstDate(c.inquiryDate);
@@ -86,7 +92,12 @@ export function caseFacts(c: Case, inp: KpiInput): CaseFacts {
   const cancelled = t?.status === "取消";
   const signed = inp.contracts.filter((x) => x.caseId === c.id && x.status === "締結済").sort((a, b) => a.contractDate.localeCompare(b.contractDate))[0];
   let con: CaseFacts["contract"];
-  if (signed) con = { date: jstDate(signed.contractDate), amount: signed.subtotal, src: "NOS" };
+  if (signed) {
+    con = { date: jstDate(signed.contractDate), amount: signed.subtotal, src: "NOS" };
+    // 契約日を入れずに作った古い契約は「作った日」が入っているだけなので、ANDONで先に成約していればその日を使う
+    const ax = signed.contractDateSet ? undefined : jstDate(t?.wonAt) ?? procDone(t, ["契約"]);
+    if (ax && con.date && ax < con.date) con = { ...con, date: ax, src: "ANDON" };
+  }
   else if (t?.wonAt || t?.contractAmount != null) con = { date: jstDate(t?.wonAt), amount: t?.contractAmount != null ? r0(t.contractAmount / 1.1) : undefined, src: "ANDON" };
   else {
     const pd = procDone(t, ["契約"]);
@@ -134,7 +145,12 @@ export interface KpiCell {
 }
 function cell(facts: CaseFacts[], m: KpiMetric, months: string[]): KpiCell {
   if (!months.length) return { none: true, ids: [], amount: 0, noAmount: 0 };
-  const hit = facts.filter((f) => months.some((mo) => inMonth(f, m, mo)));
+  let hit = facts.filter((f) => months.some((mo) => inMonth(f, m, mo)));
+  // 同じお客様の案件が2つ（ANDONから取り込んだ方と、こちらで作った方）あっても、契約・完工は1件に数える
+  if (m === "contracts" || m === "completions") {
+    const seen = new Set<string>();
+    hit = hit.filter((f) => !f.who || (seen.has(f.who) ? false : (seen.add(f.who), true)));
+  }
   const amt = (f: CaseFacts) => (m === "contracts" ? f.contract?.amount : m === "completions" ? f.completion?.amount : undefined);
   return { none: false, ids: hit.map((f) => f.caseId), amount: hit.reduce((n, f) => n + (amt(f) ?? 0), 0), noAmount: hit.filter((f) => amt(f) == null).length };
 }

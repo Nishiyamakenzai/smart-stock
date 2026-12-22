@@ -398,6 +398,7 @@ function AfterImport({ done, doc }: { done: Done; doc: ImportedDoc }) {
   const s = useAppState()!;
   const { can } = useMe();
   const [pattern, setPattern] = useState("標準（着手金ルール）");
+  const [cdate, setCdate] = useState(todayIso());
   const [start, setStart] = useState(addDays(todayIso(), 21));
   const [end, setEnd] = useState(addDays(todayIso(), 42));
   const [result, setResult] = useState<{ closed: boolean } | null>(null);
@@ -420,6 +421,9 @@ function AfterImport({ done, doc }: { done: Done; doc: ImportedDoc }) {
                 ))}
               </div>
             </Field>
+            <Field label="契約日">
+              <Input type="date" value={cdate} onChange={(e) => setCdate(e.target.value)} />
+            </Field>
             <Field label="着工予定日">
               <Input type="date" value={start} onChange={(e) => setStart(e.target.value)} />
             </Field>
@@ -435,7 +439,7 @@ function AfterImport({ done, doc }: { done: Done; doc: ImportedDoc }) {
               onClick={() => {
                 setErr(null);
                 try {
-                  setResult(quickContract(done.caseId, done.estimateId, done.planId, DEFAULT_PAYMENT_PATTERNS[pattern], { start, end }));
+                  setResult(quickContract(done.caseId, done.estimateId, done.planId, DEFAULT_PAYMENT_PATTERNS[pattern], { start, end, contract: cdate }));
                 } catch (e) {
                   setErr(e instanceof Error ? e.message : String(e));
                 }

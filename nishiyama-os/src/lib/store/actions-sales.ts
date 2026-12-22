@@ -88,7 +88,7 @@ export function nextContractNumber(): string {
   return `KY-${ym}-${String(n).padStart(3, "0")}`;
 }
 
-export function createContract(caseId: string, estimateId: string, planId: string, pattern: { label: string; rate: number }[]) {
+export function createContract(caseId: string, estimateId: string, planId: string, pattern: { label: string; rate: number }[], contractDate?: string) {
   const s = getState();
   const est = s.estimates.find((e) => e.id === estimateId);
   const plan = est?.plans.find((p) => p.id === planId);
@@ -97,7 +97,7 @@ export function createContract(caseId: string, estimateId: string, planId: strin
   if (f.unresolved > 0) throw new Error(`数量・単価が未確定の行が${f.unresolved}行あります。見積で確定してください。`);
   const id = uid("ctr");
   const t = nowIso();
-  const today = todayIso();
+  const today = contractDate && /^\d{4}-\d{2}-\d{2}$/.test(contractDate) ? contractDate : todayIso();
   const c: Contract = {
     id,
     caseId,
@@ -107,6 +107,7 @@ export function createContract(caseId: string, estimateId: string, planId: strin
     status: "下書き",
     planName: plan.name,
     contractDate: today,
+    ...(contractDate ? { contractDateSet: true } : {}),
     startDate: addDays(today, 21),
     endDate: addDays(today, 35),
     subtotal: f.subtotal,
