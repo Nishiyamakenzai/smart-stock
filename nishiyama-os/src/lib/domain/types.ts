@@ -1020,6 +1020,8 @@ export interface SiteSheet {
   customerInspectionDate?: ISODate;
   /** 自動で埋めた項目（画面で印を付ける） */
   auto: string[];
+  /** 注意事項に自動で入れた「契約の特記事項」のかたまり（契約を直したら入れ替える） */
+  specialBlock?: string;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }

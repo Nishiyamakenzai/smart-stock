@@ -7,6 +7,7 @@ import { ensureSiteSheet, patchSiteSheet, refillSiteSheet, setSiteSheetPlan, sou
 import { Button, Callout, Empty, Select } from "@/components/ui";
 import { SiteSheetView } from "@/components/orders/SiteSheetView";
 import { jpDateTime } from "@/lib/util/id";
+import { applySpecialNote } from "@/lib/domain/site-sheet";
 
 export default function SitePage() {
   const { id } = useParams<{ id: string }>();
@@ -22,6 +23,13 @@ export default function SitePage() {
       if (!x.auto.includes("manager")) x.auto.push("manager");
     });
   }, [sheet?.id, sheet?.manager, mgr]);
+  // 契約の特記事項を注意事項に入れる（契約で直したら入れ替わる）
+  const note = s.contracts.find((c) => c.caseId === id && c.status !== "取消")?.specialNote ?? "";
+  useEffect(() => {
+    if (!sheet) return;
+    const next = applySpecialNote(sheet, note);
+    if (next !== sheet) patchSiteSheet(sheet.id, (x) => void ((x.notes = next.notes), (x.specialBlock = next.specialBlock)));
+  }, [sheet?.id, sheet?.notes, sheet?.specialBlock, note]);
   if (!sheet) {
     return (
       <Empty icon="▦" title="現場管理マスターシートはまだありません">

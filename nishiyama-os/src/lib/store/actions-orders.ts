@@ -334,6 +334,7 @@ export function siteContext(caseId: string, pick?: { estimateId: string; planId:
     manager: s.company.siteManager?.trim() || (c?.constructionUserId ? s.users.find((u) => u.id === c.constructionUserId)?.name : undefined),
     plan,
     colors: ct?.colors,
+    specialNote: ct?.specialNote ?? "",
   };
 }
 

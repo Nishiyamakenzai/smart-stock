@@ -74,6 +74,27 @@ export interface SiteContext {
   manager?: string;
   plan?: EstimatePlan;
   colors?: { part: string; color: string }[];
+  /** 契約の特記事項 */
+  specialNote?: string;
+}
+
+/** 契約の特記事項を、現場シートの注意事項に見やすく入れる（前に入れたかたまりは入れ替え、手で書いた所はそのまま） */
+export function specialNoteBlock(note: string | undefined): string {
+  const lines = (note ?? "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean)
+    .map((l) => (/^[・●○◆■\-*※]/.test(l) ? l.replace(/^[-*]\s*/, "・") : `・${l}`));
+  return lines.length ? `【契約の特記事項】\n${lines.join("\n")}` : "";
+}
+export function applySpecialNote(sheet: SiteSheet, note: string | undefined): SiteSheet {
+  const block = specialNoteBlock(note);
+  const old = sheet.specialBlock ?? "";
+  if (block === old && (!block || sheet.notes.includes(block))) return sheet;
+  let notes = sheet.notes;
+  if (old && notes.includes(old)) notes = notes.replace(old, block).replace(/\n{3,}/g, "\n\n").trim();
+  else if (block && !notes.includes(block)) notes = notes.trim() ? `${block}\n${notes.trim()}` : block;
+  return { ...sheet, notes, specialBlock: block || undefined };
 }
 
 const shortPaint = (name: string) =>
@@ -191,5 +212,5 @@ export function autoFillSiteSheet(sheet: SiteSheet, ctx: SiteContext, overwrite 
     if (!f.photocat && replan && s.notes.includes(line)) s.notes = s.notes.split("\n").filter((x) => x !== line).join("\n");
   }
   s.auto = [...auto];
-  return s;
+  return ctx.specialNote !== undefined ? applySpecialNote(s, ctx.specialNote) : s;
 }
