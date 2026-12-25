@@ -134,6 +134,13 @@ export function ensureSchema(): Promise<void> {
         by_user text
       )`,
       `create index if not exists backups_store_at on ${S}.backups (store_id, at desc)`,
+      // 役職を増やした（管理者（その他）・職人）
+      `do $r$ begin
+        if not exists (select 1 from pg_constraint where conname = 'members_role_check2' and conrelid = '${S}.members'::regclass) then
+          alter table ${S}.members drop constraint if exists members_role_check;
+          alter table ${S}.members add constraint members_role_check2 check (role in ('admin','subadmin','manager','sales','construction','craftsman'));
+        end if;
+      end $r$`,
     ];
     for (const s of stmts) await sql().query(s);
   })().catch((e) => {

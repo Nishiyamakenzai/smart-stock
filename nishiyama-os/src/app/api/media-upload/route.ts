@@ -5,7 +5,7 @@
  * 一時的な許可（トークン）だけを発行する。
  */
 import { handleUpload, type HandleUploadBody } from "@vercel/blob/client";
-import { assertSameOrigin, HttpError, httpError, requireMember } from "@/lib/server/auth";
+import { assertSameOrigin, HttpError, httpError, requireStaff } from "@/lib/server/auth";
 import { SCHEMA } from "@/lib/server/db";
 
 const MAX = 25 * 1024 * 1024;
@@ -14,7 +14,7 @@ const TYPES = ["image/*", "video/*", "audio/*", "application/pdf", "application/
 /** 保存先の頭の部分（店舗ごと） */
 export async function GET() {
   try {
-    const m = await requireMember();
+    const m = await requireStaff();
     return Response.json({ prefix: `${SCHEMA}/${m.store_id}/` });
   } catch (e) {
     return httpError(e);
@@ -24,7 +24,7 @@ export async function GET() {
 export async function POST(req: Request) {
   try {
     assertSameOrigin(req);
-    const m = await requireMember();
+    const m = await requireStaff();
     const body = (await req.json()) as HandleUploadBody;
     if (body.type !== "blob.generate-client-token") throw new HttpError(400, "不正な要求です");
     const result = await handleUpload({

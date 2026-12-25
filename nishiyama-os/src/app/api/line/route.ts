@@ -2,7 +2,7 @@
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { cloudEnabled } from "@/lib/server/db";
-import { assertSameOrigin, HttpError, httpError, requireMember } from "@/lib/server/auth";
+import { assertSameOrigin, HttpError, httpError, requireStaff } from "@/lib/server/auth";
 import { saveSecret } from "@/lib/server/msgraph";
 import { lineApi, loadFollowers, loadOa, saveFollowers, type LineOa } from "@/lib/server/line";
 import { can } from "@/lib/domain/permissions";
@@ -24,7 +24,7 @@ export async function POST(req: Request) {
     const p = Body.safeParse(await req.json().catch(() => null));
     if (!p.success) return Response.json({ error: "送られた内容が正しくありません" }, { status: 400 });
     const b = p.data;
-    const m = cloudEnabled() ? await requireMember() : null;
+    const m = cloudEnabled() ? await requireStaff() : null;
     const store = m?.store_id ?? null;
     const admin = !m || can(m.role, "settings.edit");
     const u = new URL(req.url);

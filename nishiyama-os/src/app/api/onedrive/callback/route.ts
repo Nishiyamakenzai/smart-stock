@@ -1,7 +1,7 @@
 /** Microsoft の許可画面から戻ってきたところ — トークンを受け取り、サーバーだけに保存する */
 import { timingSafeEqual } from "node:crypto";
 import { cloudEnabled } from "@/lib/server/db";
-import { requireMember, HttpError } from "@/lib/server/auth";
+import { requireStaff, HttpError } from "@/lib/server/auth";
 import { callbackUrl, exchangeCode, graph, loadSecret, msApp, saveSecret, type MsSaved } from "@/lib/server/msgraph";
 import { can } from "@/lib/domain/permissions";
 
@@ -17,7 +17,7 @@ function back(req: Request, q: Record<string, string>) {
 export async function GET(req: Request) {
   const url = new URL(req.url);
   try {
-    const m = cloudEnabled() ? await requireMember() : null;
+    const m = cloudEnabled() ? await requireStaff() : null;
     if (m && !can(m.role, "settings.edit")) throw new HttpError(403, "OneDriveの設定は管理者だけができます");
     const err = url.searchParams.get("error");
     if (err) {

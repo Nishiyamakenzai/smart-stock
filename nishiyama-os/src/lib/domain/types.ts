@@ -10,13 +10,25 @@ export type ISODate = string; // YYYY-MM-DD
 export type ISODateTime = string;
 
 // ───────── 組織・ユーザー ─────────
-export type Role = "admin" | "manager" | "sales" | "construction";
+export type Role = "admin" | "subadmin" | "manager" | "sales" | "construction" | "craftsman";
 
 export const ROLE_LABEL: Record<Role, string> = {
   admin: "管理者（社長）",
+  subadmin: "管理者（その他）",
   manager: "店長・承認者",
   sales: "営業",
   construction: "施工管理",
+  craftsman: "職人（在庫のみ）",
+};
+export const ROLES = Object.keys(ROLE_LABEL) as Role[];
+/** 役職でできること（承認するときに見る） */
+export const ROLE_DESC: Record<Role, string> = {
+  admin: "すべて。社員の承認・役職決めもできる",
+  subadmin: "すべて見られて直せる（社員の承認・役職決めは社長だけ）",
+  manager: "全部見られて直せる。単価マスター・会社情報・設定・連携は変えられない",
+  sales: "全部見られて直せる。単価マスター・会社情報・設定・連携は変えられない",
+  construction: "全部見られて直せる。単価マスター・会社情報・設定・連携は変えられない",
+  craftsman: "在庫だけ見られて直せる（入庫・出庫・品目）。ほかの画面は開けない",
 };
 
 export interface Store {

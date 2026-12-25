@@ -7,7 +7,7 @@
  */
 import { z } from "zod";
 import { cloudEnabled, getSecret, setSecret } from "@/lib/server/db";
-import { assertSameOrigin, HttpError, httpError, requireMember } from "@/lib/server/auth";
+import { assertSameOrigin, HttpError, httpError, requireStaff } from "@/lib/server/auth";
 import { eventsBetween, isGoogleIcalUrl } from "@/lib/domain/ical";
 import { GCAL_COLORS, MAX_CALS, newCalId, nextColor, normalizeStore, sameUrl, type GcalCal, type GcalCalMeta, type GcalStore, type TaggedEvent } from "@/lib/domain/gcal-cals";
 
@@ -69,7 +69,7 @@ export async function POST(req: Request) {
     if (!p.success) return Response.json({ error: "送られた内容が正しくありません" }, { status: 400 });
     const b = p.data;
     const cloud = cloudEnabled();
-    const m = cloud ? await requireMember() : null;
+    const m = cloud ? await requireStaff() : null;
     const key = m ? `gcal:${m.user_id}` : "";
     const store: GcalStore = m ? normalizeStore(await getSecret<unknown>(m.store_id, key)) : { cals: [] };
     const save = async (s: GcalStore) => {

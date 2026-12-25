@@ -63,7 +63,7 @@ export function VendorSeed({ manual = false }: { manual?: boolean }) {
       live = false;
     };
   }, [allowed]);
-  const admin = me?.role === "admin";
+  const admin = can("masters.edit");
   const flag = s?.settings.vendorSeedAt;
   const doneVer = s?.settings.vendorSeedVer ?? (flag ? 1 : 0);
   const subsLen = s?.subcontractors.length ?? -1;

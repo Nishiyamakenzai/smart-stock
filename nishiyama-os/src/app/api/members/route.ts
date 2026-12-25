@@ -4,6 +4,8 @@
  * 変更：管理者のみ
  */
 import { z } from "zod";
+import { ROLES, type Role } from "@/lib/domain/types";
+const ROLE_KEYS = ROLES as unknown as [Role, ...Role[]];
 import { q } from "@/lib/server/db";
 import { assertSameOrigin, createMemberByAdmin, HttpError, httpError, LOGIN_RE, requireMember, resetPassword } from "@/lib/server/auth";
 
@@ -24,7 +26,7 @@ export async function GET() {
 const Patch = z.object({
   userId: z.string().min(1),
   approved: z.boolean().optional(),
-  role: z.enum(["admin", "manager", "sales", "construction"]).optional(),
+  role: z.enum(ROLE_KEYS).optional(),
   name: z.string().trim().min(1).max(50).optional(),
   newPassword: z.string().min(8).max(200).optional(),
   loginId: z.string().trim().max(60).optional(),
@@ -36,7 +38,7 @@ const Create = z.object({
   loginId: z.string().trim().min(3, "ログインIDは3文字以上にしてください").max(60),
   email: z.string().trim().email("メールアドレスの形が正しくありません").max(200).optional().or(z.literal("")),
   password: z.string().min(8, "最初のパスワードは8文字以上にしてください").max(200),
-  role: z.enum(["admin", "manager", "sales", "construction"]),
+  role: z.enum(ROLE_KEYS),
 });
 
 /** 管理者が社員のアカウントを作る（作ったらすぐ使える） */

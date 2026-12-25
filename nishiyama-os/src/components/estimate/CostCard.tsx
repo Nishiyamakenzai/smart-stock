@@ -16,8 +16,8 @@ import { useApRows } from "@/components/orders/VendorSeed";
 
 export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locked: boolean; onChange: (fn: (p: EstimatePlan) => void, audit?: string) => void }) {
   const s = useAppState()!;
-  const { me } = useMe();
-  const admin = me?.role === "admin";
+  const { me, can } = useMe();
+  const admin = can("masters.edit");
   const painters = s.subcontractors.filter((v) => v.active && v.trades.includes("塗装")).sort((a, z) => a.sortOrder - z.sortOrder);
   // 外注先：見積で選んだ業者 → この見積で作った発注書の塗装業者 → 標準の業者
   const ordered = s.subOrders.find((o) => o.planId === plan.id && o.status !== "取消" && o.trades.includes("塗装"))?.subcontractorId;

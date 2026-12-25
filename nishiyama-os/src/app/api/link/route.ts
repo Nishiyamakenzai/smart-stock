@@ -117,6 +117,8 @@ export async function POST(req: Request) {
     if (!p.success) return Response.json({ error: "送られた内容が正しくありません" }, { status: 400 });
     const b = p.data;
     const m = cloudEnabled() ? await requireMember() : null;
+    // 職人は在庫（スマートストック）の読み書きだけ
+    if (m?.role === "craftsman" && !["status", "inv.apply"].includes(b.action)) throw new HttpError(403, "職人のアカウントでは在庫だけ使えます");
     const admin = !m || can(m.role, "masters.edit") || can(m.role, "settings.edit");
     const mqOk = !m || can(m.role, "mq.view");
     const noStore = { headers: { "cache-control": "no-store" } };

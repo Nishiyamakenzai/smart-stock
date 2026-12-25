@@ -7,7 +7,7 @@ import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { NextResponse } from "next/server";
 import { cloudEnabled, OWNER_STORE } from "@/lib/server/db";
-import { httpError, requireMember } from "@/lib/server/auth";
+import { httpError, requireStaff } from "@/lib/server/auth";
 import { can } from "@/lib/domain/permissions";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export const dynamic = "force-dynamic";
 export async function GET() {
   try {
     if (!cloudEnabled()) return NextResponse.json({});
-    const m = await requireMember();
+    const m = await requireStaff();
     if (!can(m.role, "settings.edit")) return NextResponse.json({});
     // 西山建材工業のロゴ・代表印は、ほかの会社には渡さない
     if (m.store_id !== OWNER_STORE) return NextResponse.json({});

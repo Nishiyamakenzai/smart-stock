@@ -15,16 +15,32 @@ export type Permission =
   | "settings.edit" // 会社情報・ユーザー管理
   | "audit.view";
 
+const ALL: Permission[] = ["masters.edit", "estimate.viewProfit", "estimate.approve", "report.approve", "order.approve", "order.view", "mq.view", "case.viewAll", "settings.edit", "audit.view"];
+/** システムに影響する変更（単価マスター・会社情報・設定・連携） */
+const SYSTEM: Permission[] = ["masters.edit", "settings.edit"];
+const STAFF = ALL.filter((p) => !SYSTEM.includes(p));
+
 const MATRIX: Record<Role, Permission[]> = {
-  admin: ["masters.edit", "estimate.viewProfit", "estimate.approve", "report.approve", "order.approve", "order.view", "mq.view", "case.viewAll", "settings.edit", "audit.view"],
-  manager: ["estimate.viewProfit", "estimate.approve", "report.approve", "order.approve", "order.view", "mq.view", "case.viewAll", "audit.view"],
-  sales: [],
-  construction: ["order.view"],
+  // 管理者（社長）：すべて＋社員の承認・役職決め・バックアップ
+  admin: ALL,
+  // 管理者（その他）：すべて見られて直せる
+  subadmin: ALL,
+  // その他の社員：全部見られて直せる。システムに影響する変更はできない
+  manager: STAFF,
+  sales: STAFF,
+  construction: STAFF,
+  // 職人：在庫だけ
+  craftsman: [],
 };
 
 export function can(role: Role | undefined, p: Permission): boolean {
-  return !!role && MATRIX[role].includes(p);
+  return !!role && (MATRIX[role] ?? []).includes(p);
 }
+
+/** 職人（在庫だけ見て直せる） */
+export const isCraftsman = (role: Role | string | undefined) => role === "craftsman";
+/** 職人が開ける画面 */
+export const CRAFT_PATHS = ["/stock", "/account"];
 
 export const PERMISSION_LABEL: Record<Permission, string> = {
   "masters.edit": "単価マスターの変更",

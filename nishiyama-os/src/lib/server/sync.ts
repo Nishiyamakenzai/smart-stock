@@ -44,6 +44,12 @@ function stripCosts(kind: string, data: unknown): unknown {
   }
 }
 
+/** 職人に送るデータ：在庫と、その表示に要るもの（塗料の名前・会社名・在庫の設定）だけ */
+function craftCanRead(kind: string, id: string) {
+  if (kind === "paints") return true;
+  return kind === "singleton" && (id === "stock" || id === "company" || id === "settings");
+}
+
 export async function pull(m: Member, since: number) {
   const rows = await q<RemoteRow & { rev: string }>(
     `select kind, id, data, deleted, rev from {S}.records where store_id = $1 and rev > $2 order by rev limit ${PAGE}`,
@@ -52,7 +58,8 @@ export async function pull(m: Member, since: number) {
   const hide = !can(m.role, "estimate.viewProfit");
   const orders = can(m.role, "order.view");
   const mq = can(m.role, "mq.view");
-  const out = rows.filter((r) => (orders || !ORDER_KINDS.has(r.kind)) && (mq || !MQ_KINDS.has(r.kind))).map((r) => ({ kind: r.kind, id: r.id, deleted: r.deleted, rev: Number(r.rev), data: hide ? stripCosts(r.kind, r.data) : r.data }));
+  const craft = m.role === "craftsman";
+  const out = rows.filter((r) => (craft ? craftCanRead(r.kind, r.id) : (orders || !ORDER_KINDS.has(r.kind)) && (mq || !MQ_KINDS.has(r.kind)))).map((r) => ({ kind: r.kind, id: r.id, deleted: r.deleted, rev: Number(r.rev), data: hide ? stripCosts(r.kind, r.data) : r.data }));
   return { rows: out, rev: rows.length ? Number(rows[rows.length - 1].rev) : since, more: rows.length === PAGE };
 }
 
@@ -118,7 +125,11 @@ export async function push(m: Member, changes: Change[]) {
       rejected.push({ kind: c.kind, id: c.id, reason: "不正なデータ" });
       continue;
     }
-    if (adminOnly(c.kind, c.id) && m.role !== "admin") {
+    if (m.role === "craftsman" && !(c.kind === "singleton" && c.id === "stock")) {
+      rejected.push({ kind: c.kind, id: c.id, reason: "職人のアカウントでは在庫だけ変更できます" });
+      continue;
+    }
+    if (adminOnly(c.kind, c.id) && !can(m.role, "settings.edit")) {
       rejected.push({ kind: c.kind, id: c.id, reason: "管理者のみ変更できます" });
       continue;
     }

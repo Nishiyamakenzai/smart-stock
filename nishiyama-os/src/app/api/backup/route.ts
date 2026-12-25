@@ -1,16 +1,17 @@
 /**
  * バックアップの一覧・今すぐバックアップ・復元・消したものを戻す（管理者のみ）
  */
+import { can } from "@/lib/domain/permissions";
 import { z } from "zod";
-import { assertSameOrigin, HttpError, httpError, requireMember } from "@/lib/server/auth";
+import { assertSameOrigin, HttpError, httpError, requireStaff } from "@/lib/server/auth";
 import { historyStats, listBackups, makeBackup, recentlyDeleted, restoreBackup, undelete } from "@/lib/server/backup";
 
 export const dynamic = "force-dynamic";
 export const maxDuration = 60;
 
 async function admin() {
-  const m = await requireMember();
-  if (m.role !== "admin") throw new HttpError(403, "バックアップは管理者のみ使えます");
+  const m = await requireStaff();
+  if (!can(m.role, "settings.edit")) throw new HttpError(403, "バックアップは管理者のみ使えます");
   return m;
 }
 

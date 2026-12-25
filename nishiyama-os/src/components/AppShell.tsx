@@ -1,13 +1,13 @@
 "use client";
 import Link from "next/link";
 import { CoatexLogoInline } from "./brand/CoatexLogo";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useEffect, useState, type ReactNode } from "react";
 import { update, useAppState, useSaveStatus } from "@/lib/store/state";
 import { boot, signOut, syncNow, useSession, useSyncStatus } from "@/lib/store/cloud";
 import { BootError, LoginScreen, PendingScreen } from "./AuthScreen";
 import { ROLE_LABEL } from "@/lib/domain/types";
-import { can } from "@/lib/domain/permissions";
+import { can, CRAFT_PATHS, isCraftsman } from "@/lib/domain/permissions";
 import { cx } from "./ui";
 import { SoraAssistant } from "./SoraAssistant";
 import { urgentTasks } from "@/lib/domain/tasks";
@@ -139,6 +139,12 @@ export function AppShell({ children }: { children: ReactNode }) {
   useEffect(() => {
     void boot();
   }, []);
+  // 職人は在庫の画面だけ
+  const router = useRouter();
+  const craft = isCraftsman(state?.users.find((u) => u.id === state.currentUserId)?.role);
+  useEffect(() => {
+    if (craft && !CRAFT_PATHS.some((p) => pathname.startsWith(p))) router.replace("/stock");
+  }, [craft, pathname, router]);
 
   if (session.mode === "cloud" && !session.member) return <LoginScreen />;
   if (session.mode === "cloud" && session.member && !session.member.approved) return <PendingScreen member={session.member} />;
@@ -159,7 +165,7 @@ export function AppShell({ children }: { children: ReactNode }) {
         </div>
         <nav className="flex-1 overflow-y-auto px-3 pb-3">
           {GROUPS.map((g) => {
-            const items = g.items.filter((n) => !n.mq || mqOk);
+            const items = g.items.filter((n) => (craft ? n.href === "/stock" : !n.mq || mqOk));
             if (!items.length) return null;
             return (
               <div key={g.title} className="mb-2">
@@ -233,17 +239,17 @@ export function AppShell({ children }: { children: ReactNode }) {
       </header>
 
       <main className="print-area overflow-x-clip px-4 pt-5 pb-28 md:px-8 lg:pl-[17rem] lg:pb-28">
-        {state ? children : <div className="flex h-[60dvh] items-center justify-center text-muted">データを読み込んでいます…</div>}
+        {state && craft && !CRAFT_PATHS.some((p) => pathname.startsWith(p)) ? null : state ? children : <div className="flex h-[60dvh] items-center justify-center text-muted">データを読み込んでいます…</div>}
       </main>
 
-      {state && <SoraAssistant />}
-      {state && <AutoSync />}
+      {state && !craft && <SoraAssistant />}
+      {state && !craft && <AutoSync />}
 
       {/* 全メニュー（iPhone・iPad縦） */}
       {menu && (
         <div className="no-print fixed inset-0 z-30 overflow-y-auto bg-bg/95 px-4 pt-4 pb-28 backdrop-blur-xl lg:hidden" onClick={() => setMenu(false)}>
           {GROUPS.map((g) => {
-            const items = g.items.filter((n) => !n.mq || mqOk);
+            const items = g.items.filter((n) => (craft ? n.href === "/stock" : !n.mq || mqOk));
             if (!items.length) return null;
             return (
               <div key={g.title} className="mb-4">
@@ -287,7 +293,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       {/* 下部タブ（iPhone・iPad縦） */}
       <nav className="no-print fixed inset-x-0 bottom-0 z-30 border-t border-line bg-surface/90 pb-[env(safe-area-inset-bottom)] backdrop-blur-xl lg:hidden">
         <div className="grid grid-cols-5">
-          {MOBILE_NAV.map((n) => (
+          {(craft ? NAV.filter((n) => n.href === "/stock") : MOBILE_NAV).map((n) => (
             <Link
               key={n.href}
               href={n.href}

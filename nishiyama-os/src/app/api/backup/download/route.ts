@@ -1,13 +1,14 @@
 /** バックアップをファイルで受け取る（管理者のみ・JSON） */
-import { HttpError, httpError, requireMember } from "@/lib/server/auth";
+import { can } from "@/lib/domain/permissions";
+import { HttpError, httpError, requireStaff } from "@/lib/server/auth";
 import { readBackup } from "@/lib/server/backup";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    const m = await requireMember();
-    if (m.role !== "admin") throw new HttpError(403, "バックアップは管理者のみ使えます");
+    const m = await requireStaff();
+    if (!can(m.role, "settings.edit")) throw new HttpError(403, "バックアップは管理者のみ使えます");
     const id = new URL(req.url).searchParams.get("id") ?? "";
     const snap = await readBackup(m.store_id, id);
     return new Response(JSON.stringify(snap), {

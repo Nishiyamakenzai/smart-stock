@@ -218,6 +218,13 @@ export async function requireMember(): Promise<Member> {
   return m;
 }
 
+/** 職人（在庫だけ）以外の社員 */
+export async function requireStaff(): Promise<Member> {
+  const m = await requireMember();
+  if (m.role === "craftsman") throw new HttpError(403, "職人のアカウントでは在庫だけ使えます");
+  return m;
+}
+
 /** 他サイトからの書き込みリクエストを拒否（CSRF対策） */
 export function assertSameOrigin(req: Request) {
   const origin = req.headers.get("origin");

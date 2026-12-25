@@ -3,7 +3,7 @@
  * 宛先は Microsoft（SharePoint / OneDrive）のURLだけに限る。
  */
 import { cloudEnabled } from "@/lib/server/db";
-import { assertSameOrigin, HttpError, httpError, requireMember } from "@/lib/server/auth";
+import { assertSameOrigin, HttpError, httpError, requireStaff } from "@/lib/server/auth";
 import { isUploadUrl } from "@/lib/server/msgraph";
 import { CHUNK, mapItem, type OdItem } from "@/lib/domain/onedrive";
 
@@ -13,7 +13,7 @@ export const maxDuration = 60;
 export async function PUT(req: Request) {
   try {
     assertSameOrigin(req);
-    if (cloudEnabled()) await requireMember();
+    if (cloudEnabled()) await requireStaff();
     const target = req.headers.get("x-upload-url") ?? "";
     const range = req.headers.get("x-content-range") ?? "";
     if (!isUploadUrl(target)) throw new HttpError(400, "アップロード先が正しくありません");

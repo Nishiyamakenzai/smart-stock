@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { useEffect, useState } from "react";
 import { refreshMe, reloadMembers, useSession } from "@/lib/store/cloud";
-import { ROLE_LABEL, type Role } from "@/lib/domain/types";
+import { can } from "@/lib/domain/permissions";
+import { ROLE_DESC, ROLE_LABEL, type Role } from "@/lib/domain/types";
 import { Badge, Button, Callout, Card, Field, Input, Modal, Select } from "./ui";
 import { jpDate, jpDateTime } from "@/lib/util/id";
 
@@ -59,10 +60,18 @@ export function MembersPanel() {
     <div className="space-y-4">
       {err && <Callout tone="danger">{err}</Callout>}
       {ok && <Callout tone="ok">{ok}</Callout>}
-      {co && <CompanyCard co={co} admin={admin} invite={invite} onSaved={() => void load().then(() => refreshMe())} />}
+      {co && <CompanyCard co={co} admin={can(me?.role, "settings.edit")} invite={invite} onSaved={() => void load().then(() => refreshMe())} />}
 
       {admin && pending.length > 0 && (
         <Card title={`参加の申し込み（${pending.length}人）`}>
+          <p className="mb-2 text-sm text-muted">役職を選んでから「承認する」を押してください。役職でできること：</p>
+          <ul className="mb-3 space-y-0.5 rounded-xl bg-surface-2 p-3 text-xs">
+            {ROLES.map((x) => (
+              <li key={x}>
+                <b>{ROLE_LABEL[x]}</b>：{ROLE_DESC[x]}
+              </li>
+            ))}
+          </ul>
           <ul className="divide-y divide-line">
             {pending.map((r) => (
               <li key={r.user_id} className="flex flex-wrap items-center gap-2 py-3">
@@ -73,14 +82,24 @@ export function MembersPanel() {
                     {r.email && ` ・ ${r.email}`} ・ {jpDate(r.created_at)}申し込み
                   </div>
                 </div>
-                <Select defaultValue="sales" id={`role-${r.user_id}`} className="h-10 w-36">
+                <Select defaultValue="" id={`role-${r.user_id}`} className="h-10 w-44" aria-label="役職">
+                  <option value="" disabled>
+                    役職を選ぶ
+                  </option>
                   {ROLES.map((x) => (
                     <option key={x} value={x}>
                       {ROLE_LABEL[x]}
                     </option>
                   ))}
                 </Select>
-                <Button variant="primary" onClick={() => void act({ userId: r.user_id, approved: true, role: (document.getElementById(`role-${r.user_id}`) as HTMLSelectElement).value }, undefined, `${r.name}さんを承認しました`)}>
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    const role = (document.getElementById(`role-${r.user_id}`) as HTMLSelectElement).value as Role;
+                    if (!role) return alert("役職を選んでください");
+                    void act({ userId: r.user_id, approved: true, role }, `${r.name}さんを「${ROLE_LABEL[role]}」で承認しますか？`, `${r.name}さんを${ROLE_LABEL[role]}で承認しました`);
+                  }}
+                >
                   承認する
                 </Button>
                 <Button variant="ghost" className="text-danger" onClick={() => void act({ userId: r.user_id, remove: true }, `${r.name}さんの申し込みを削除しますか？`)}>

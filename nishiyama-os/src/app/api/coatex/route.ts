@@ -5,7 +5,7 @@
  */
 import { z } from "zod";
 import { cloudEnabled } from "@/lib/server/db";
-import { assertSameOrigin, HttpError, httpError, requireMember } from "@/lib/server/auth";
+import { assertSameOrigin, HttpError, httpError, requireStaff } from "@/lib/server/auth";
 import { coatexBase, coatexGetJson, coatexLogin } from "@/lib/server/coatex-client";
 import { can } from "@/lib/domain/permissions";
 
@@ -17,7 +17,7 @@ export async function POST(req: Request) {
   try {
     assertSameOrigin(req);
     if (cloudEnabled()) {
-      const m = await requireMember();
+      const m = await requireStaff();
       if (!can(m.role, "mq.view")) throw new HttpError(403, "経営管理は社長・管理者のみ使えます");
     }
     const p = Body.safeParse(await req.json().catch(() => null));

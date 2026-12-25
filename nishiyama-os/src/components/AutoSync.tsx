@@ -1,4 +1,5 @@
 "use client";
+import { can } from "@/lib/domain/permissions";
 /**
  * 画面のどこに居ても、システム内で起きたこと（案件登録・見積保存・契約締結・発注…）から
  * 案件進捗（ANDON）の工程を自動で進める。経営管理（MQ）への計上もここで行う。
@@ -24,7 +25,7 @@ export function AutoSync() {
     return () => clearTimeout(h);
   }, [s?.cases, s?.surveys, s?.reports, s?.estimates, s?.contracts, s?.subOrders, s?.orders, s?.siteSheets, s?.properties, s?.andonConfig, s?.currentUserId, !!s]);
   // 会社のロゴ・代表印・原価の標準値（HOME SHIELD など）を本番の設定から入れる（管理者・版ごとに1回。すでに入っている画像は上書きしない）
-  const admin = !!s && s.users.find((u) => u.id === s.currentUserId)?.role === "admin";
+  const admin = !!s && can(s.users.find((u) => u.id === s.currentUserId)?.role, "settings.edit");
   useEffect(() => {
     if (!admin) return;
     let stop = false;

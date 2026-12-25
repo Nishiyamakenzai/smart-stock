@@ -6,7 +6,7 @@
  */
 import { z } from "zod";
 import { cloudEnabled } from "@/lib/server/db";
-import { assertSameOrigin, HttpError, httpError, requireMember } from "@/lib/server/auth";
+import { assertSameOrigin, HttpError, httpError, requireStaff } from "@/lib/server/auth";
 import { accessToken, callbackUrl, graph, loadSecret, msApp, saveSecret, type MsRoot, type MsSaved } from "@/lib/server/msgraph";
 import { can } from "@/lib/domain/permissions";
 import { cleanFileName, mapItem, type OdItem } from "@/lib/domain/onedrive";
@@ -40,7 +40,7 @@ export async function POST(req: Request) {
     const p = Body.safeParse(await req.json().catch(() => null));
     if (!p.success) return Response.json({ error: "送られた内容が正しくありません" }, { status: 400 });
     const b = p.data;
-    const m = cloudEnabled() ? await requireMember() : null;
+    const m = cloudEnabled() ? await requireStaff() : null;
     const store = m?.store_id ?? null;
     const admin = !m || can(m.role, "settings.edit");
     const needAdmin = () => {

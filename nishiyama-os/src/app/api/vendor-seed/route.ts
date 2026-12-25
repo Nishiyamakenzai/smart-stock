@@ -6,7 +6,7 @@
 import { gunzipSync } from "node:zlib";
 import { NextResponse } from "next/server";
 import { cloudEnabled, OWNER_STORE } from "@/lib/server/db";
-import { httpError, requireMember } from "@/lib/server/auth";
+import { httpError, requireStaff } from "@/lib/server/auth";
 import { can } from "@/lib/domain/permissions";
 
 export const dynamic = "force-dynamic";
@@ -15,7 +15,7 @@ export async function GET() {
   try {
     const raw = process.env.NOS_VENDOR_SEED_V4 || process.env.NOS_VENDOR_SEED_V3 || process.env.NOS_VENDOR_SEED_V2 || process.env.NOS_VENDOR_SEED;
     if (!raw || !cloudEnabled()) return NextResponse.json({ vendors: [] });
-    const m = await requireMember();
+    const m = await requireStaff();
     const orders = can(m.role, "order.view");
     const costs = can(m.role, "estimate.viewProfit");
     if (!orders && !costs) return NextResponse.json({ vendors: [] });

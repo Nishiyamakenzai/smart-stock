@@ -3,7 +3,7 @@
  * ログインした社員だけが読み書きできる。ファイルの場所は店舗ごとに分ける。
  */
 import { get, put } from "@vercel/blob";
-import { assertSameOrigin, HttpError, httpError, requireMember } from "@/lib/server/auth";
+import { assertSameOrigin, HttpError, httpError, requireStaff } from "@/lib/server/auth";
 import { SCHEMA } from "@/lib/server/db";
 
 const MAX = 25 * 1024 * 1024;
@@ -16,7 +16,7 @@ function pathOf(store: string, key: string) {
 
 export async function GET(_req: Request, ctx: { params: Promise<{ key: string }> }) {
   try {
-    const m = await requireMember();
+    const m = await requireStaff();
     const { key } = await ctx.params;
     const r = await get(pathOf(m.store_id, key), { access: "private" });
     if (!r || !r.stream) return Response.json({ error: "ファイルが見つかりません" }, { status: 404 });
@@ -34,7 +34,7 @@ export async function GET(_req: Request, ctx: { params: Promise<{ key: string }>
 export async function PUT(req: Request, ctx: { params: Promise<{ key: string }> }) {
   try {
     assertSameOrigin(req);
-    const m = await requireMember();
+    const m = await requireStaff();
     const { key } = await ctx.params;
     const type = req.headers.get("content-type") ?? "";
     if (!ALLOWED.test(type)) throw new HttpError(415, "写真・動画・音声・PDF・Excelのみ保存できます");

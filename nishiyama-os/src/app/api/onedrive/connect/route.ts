@@ -1,7 +1,7 @@
 /** 管理者が「Microsoftでサインイン」を押したとき — Microsoft の許可画面へ移動する（PKCE + state） */
 import { createHash, randomBytes } from "node:crypto";
 import { cloudEnabled } from "@/lib/server/db";
-import { httpError, requireMember, HttpError } from "@/lib/server/auth";
+import { httpError, requireStaff, HttpError } from "@/lib/server/auth";
 import { callbackUrl, LOGIN, msApp, SCOPES } from "@/lib/server/msgraph";
 import { can } from "@/lib/domain/permissions";
 
@@ -9,7 +9,7 @@ export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
   try {
-    const m = cloudEnabled() ? await requireMember() : null;
+    const m = cloudEnabled() ? await requireStaff() : null;
     if (m && !can(m.role, "settings.edit")) throw new HttpError(403, "OneDriveの設定は管理者だけができます");
     const app = await msApp(m?.store_id ?? null);
     if (!app) throw new HttpError(409, "先にアプリの登録情報を入れてください");
