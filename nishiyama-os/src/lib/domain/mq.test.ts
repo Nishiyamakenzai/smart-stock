@@ -19,6 +19,7 @@ import {
   toPrev,
   totalF,
   vKeyOfOrder,
+  AUTO_REV,
   workTypeOf,
   ymOf,
   type LinkContext,
@@ -162,7 +163,8 @@ describe("工事種別", () => {
   it("発注書の工種 → V の区分", () => {
     expect(vKeyOfOrder({ trades: ["足場"] })).toBe("scaffold");
     expect(vKeyOfOrder({ trades: ["塗装", "シーリング"] })).toBe("paint");
-    expect(vKeyOfOrder({ trades: ["板金・屋根"] })).toBe("sub");
+    expect(vKeyOfOrder({ trades: ["板金・屋根"] })).toBe("paint");
+    expect(vKeyOfOrder({ trades: ["板金・屋根"] }, true)).toBe("sub");
   });
 });
 
@@ -245,7 +247,8 @@ describe("契約からの自動計上", () => {
     const p = r.projects[0];
     expect(p).toMatchObject({ fy: 2027, month: 2, p: 150, status: "契約済", area: "tsuru", contractDate: "2026-12", workType: "外壁塗装", contractId: "ct", provisional: true });
     expect(p.name).toBe("架空 太郎様邸 外壁塗装");
-    expect(p.v).toMatchObject({ sub: 70, fixRoy: 0, varRoy: 1.8 });
+    expect(p.v).toMatchObject({ paint: 70, sub: 0, fixRoy: 0, varRoy: 1.8 });
+    expect(p.autoRev).toBe(AUTO_REV);
     // 2回目は何も変わらない
     const r2 = syncProjects(r.projects, ctx(), () => rules, T, id);
     expect(r2.projects).toBe(r.projects);
@@ -258,7 +261,36 @@ describe("契約からの自動計上", () => {
     expect(r.updated).toBe(1);
     const p = r.projects[0];
     expect(p.provisional).toBeUndefined();
-    expect(p.v).toMatchObject({ scaffold: 18, paint: 42, sub: 5 });
+    expect(p.v).toMatchObject({ scaffold: 18, paint: 47, sub: 0 });
+  });
+
+  it("発注済みになる前の発注書は数えない", () => {
+    const r = syncProjects([], ctx({ subOrders: [order("o1", ["塗装"], 420_000, "承認待ち")] }), () => rules, T, id);
+    expect(r.projects[0]).toMatchObject({ provisional: true });
+    expect(r.projects[0].v.paint).toBe(70);
+  });
+
+  it("いえかるてがあれば「その他」に0.65、足場は㎡×550円、ポータルは手数料8%", () => {
+    const lines = [
+      { id: "a", category: "仮設工事", name: "足場", spec: [], qty: 200, unit: "㎡", unitPrice: 800, costUnitPrice: 550, origin: "外部取込", confirmed: true },
+      { id: "b", category: "諸経費", name: "諸経費", spec: ["いえかるて発行費"], qty: 1, unit: "式", unitPrice: 50000, costUnitPrice: 0, origin: "外部取込", confirmed: true },
+      { id: "c", category: "外壁工事", name: "外壁塗装", spec: [], qty: 100, unit: "㎡", unitPrice: 3000, costUnitPrice: 1500, origin: "外部取込", confirmed: true },
+    ];
+    const est2 = { ...est, plans: [{ ...est.plans[0], lines }] } as Estimate;
+    const r = syncProjects([], ctx({ estimates: [est2], cases: [{ ...cs, source: "ポータルサイト" }] }), () => rules, T, id);
+    const v = r.projects[0].v;
+    expect(v.other).toBe(0.65);
+    expect(v.scaffold).toBe(11);
+    expect(v.paint).toBe(15);
+    expect(v.fee).toBe(12);
+  });
+
+  it("前のきまりで入っていた案件は、前の計算のまま（数字を変えない）", () => {
+    const old = { ...syncProjects([], ctx(), () => rules, T, id).projects[0] };
+    delete old.autoRev;
+    old.v = { ...old.v, paint: 0, sub: 70 };
+    const r = syncProjects([old], ctx({ cases: [{ ...cs, source: "ポータルサイト" }] }), () => rules, T, id);
+    expect(r.projects[0].v).toMatchObject({ sub: 70, paint: 0, fee: 0 });
   });
 
   it("手で直した項目は自動更新で上書きしない", () => {

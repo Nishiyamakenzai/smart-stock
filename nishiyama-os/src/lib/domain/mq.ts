@@ -88,6 +88,11 @@ export interface MqProject {
   manual?: Partial<Record<MqField, true>>;
   /** 発注書がまだ無く、見積の原価で仮計上している */
   provisional?: boolean;
+  /** 契約前の試算のもとにした見積・プラン */
+  estimateId?: string;
+  planId?: string;
+  /** 自動計上のきまりの版（AUTO_REV）。無ければ前のきまりで入った案件 */
+  autoRev?: number;
   /** COATEXの案件とのつながり */
   ext?: { id: number; base: string; pushedAt?: string };
   createdAt: string;
@@ -241,6 +246,8 @@ export function fyRangeLabel(fy: number) {
 
 export const r1 = (n: number) => Math.round(n * 10) / 10;
 export const man = (yen: number) => r1(yen / 10000);
+/** 万円で小数2けた（いえかるて0.65万円など） */
+export const man2 = (yen: number) => Math.round(yen / 100) / 100;
 export const totalV = (v: VBreak) => VK.reduce((s, k) => s + (v[k] || 0), 0);
 export function sumGroup(o: object) {
   return Object.values(o).reduce((s: number, v) => s + (Number(v) || 0), 0);
@@ -489,14 +496,52 @@ export interface LinkContext {
 }
 
 /** 発注書の工種から、どのVに入れるか */
-export function vKeyOfOrder(o: Pick<SubOrder, "trades">): VKey {
+export function vKeyOfOrder(o: Pick<SubOrder, "trades">, legacy = false): VKey {
   if (o.trades.length && o.trades.every((t) => t === "足場")) return "scaffold";
-  if (o.trades.includes("塗装")) return "paint";
-  return "sub";
+  if (legacy) return o.trades.includes("塗装") ? "paint" : "sub";
+  // 外注へ出す金額は「塗装工事」にまとめる
+  return "paint";
+}
+
+const PORTAL_FEE_RATE = 8;
+/** 手数料：ポータルサイトの案件は税抜売上の8%、それ以外は設定の率 */
+export function feeOf(p: number, source: string | undefined, rules: AutoRules) {
+  return r1((p * (source === "ポータルサイト" ? PORTAL_FEE_RATE : rules.feeRate)) / 100);
+}
+
+const lineText = (l: { name: string; spec?: string[] }) => [l.name, ...(l.spec ?? [])].join(" ");
+const isScaffoldLine = (l: { name: string; spec?: string[] }) => /足場|仮設|養生シート|飛散防止|メッシュシート|昇降階段/.test(l.name);
+const isM2 = (u: string) => ["㎡", "m2", "m²", "平米"].includes(String(u).trim());
+
+/**
+ * 見積から自動で入れる原価の内訳（円）。
+ * - 材料：塗料の缶数×原価
+ * - 足場：足場の㎡ × 足場㎡単価（標準550円）。足場の行が無ければ物件の足場架面積
+ * - いえかるて：見積のどこかに「いえかるて」があれば一式（標準6,500円）→「その他」
+ * - 残り：見積の原価から上の分を引いたもの（発注書ができるまでの仮の外注費）
+ */
+export function estimateCostParts(plan: Estimate["plans"][number], ctx: Pick<LinkContext, "paints" | "settings">, prop?: Pick<Property, "quantities">, fallbackCost?: number | null) {
+  const d = ctx.settings.costDefaults;
+  const perM2 = d?.scaffoldPerM2 ?? 550;
+  const iekarteYen = d?.iekarte ?? 6500;
+  const byId = new Map(ctx.paints.map((x) => [x.id, x]));
+  let material = 0;
+  for (const m of materialsFromPlan(plan, ctx.paints)) material += m.orderCans * (byId.get(m.paintId)?.costPerCan ?? 0);
+  for (const l of plan.lines) if (!l.paintId && l.unit === "缶") material += lineCost(l, ctx.settings.lineRounding) ?? 0;
+  const iekarte = plan.lines.some((l) => /いえかるて|家カルテ|家かるて|イエカルテ/.test(lineText(l))) ? iekarteYen : 0;
+  let area = plan.lines.filter((l) => /足場/.test(l.name) && isM2(l.unit)).reduce((n, l) => n + (l.qty ?? 0), 0);
+  if (!area) area = prop?.quantities?.scaffoldArea?.value ?? 0;
+  const scaffold = Math.round(area * perM2);
+  // 見積の原価のうち、足場・いえかるての行の分（上で別に入れるので引く）
+  const already = plan.lines.filter((l) => isScaffoldLine(l) || /いえかるて|家カルテ/.test(l.name)).reduce((n, l) => n + (lineCost(l, ctx.settings.lineRounding) ?? 0), 0);
+  const f = contractFigures(plan, ctx.settings);
+  const cost = f.cost ?? (fallbackCost != null && fallbackCost > f.costPartial ? fallbackCost : f.costPartial);
+  const rest = Math.max(0, cost - Math.min(material, cost) - already);
+  return { material, scaffold, iekarte, rest, costKnown: f.costKnown };
 }
 
 /** 契約1件から、MQ案件の自動の値を求める */
-export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRules): Omit<MqProject, "id" | "createdAt" | "updatedAt" | "manual"> {
+export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRules, legacy = false): Omit<MqProject, "id" | "createdAt" | "updatedAt" | "manual"> {
   const cs = ctx.cases.find((c) => c.id === ct.caseId);
   const est = ctx.estimates.find((e) => e.id === ct.estimateId);
   const plan = est?.plans.find((p) => p.id === ct.planId);
@@ -505,27 +550,33 @@ export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRu
   const salesDate = ct.endDate || ct.startDate || ct.contractDate;
   const p = man(ct.subtotal + (ct.additions ?? []).reduce((n, a) => n + a.subtotal, 0));
 
+  if (legacy) return legacyDerive(ct, ctx, rules);
   const v = newV();
-  const orders = ctx.subOrders.filter((o) => o.caseId === ct.caseId && o.status !== "取消" && (!o.contractId || o.contractId === ct.id));
+  // 発注済みの発注書だけ数える（足場だけの発注書は足場代、ほかは塗装工事）
+  const orders = ctx.subOrders.filter((o) => o.caseId === ct.caseId && o.status === "発注済" && (!o.contractId || o.contractId === ct.id));
   for (const o of orders) v[vKeyOfOrder(o)] += subOrderTotals(o.lines, ctx.settings.taxRate).subtotal;
-  if (plan) {
-    const byId = new Map(ctx.paints.map((x) => [x.id, x]));
-    for (const m of materialsFromPlan(plan, ctx.paints)) v.material += m.orderCans * (byId.get(m.paintId)?.costPerCan ?? 0);
-    // 取り込んだ見積の塗料（塗料マスターとつながっていない「缶」の行）は、見積に入れた原価で
-    for (const l of plan.lines) if (!l.paintId && l.unit === "缶") v.material += lineCost(l, ctx.settings.lineRounding) ?? 0;
-  }
-  // 原価は見積の今の原価（契約のあとで原価を直しても反映する）
-  const liveCost = plan ? contractFigures(plan, ctx.settings).cost : null;
-  const ctCost = liveCost ?? ct.cost;
+  const hasScaffoldOrder = orders.some((o) => vKeyOfOrder(o) === "scaffold");
+  const hasWorkOrder = orders.some((o) => vKeyOfOrder(o) !== "scaffold");
   let provisional = false;
   // 追加工事の原価（追加見積で分かっているもの）
   const addCost = (ct.additions ?? []).reduce((n, a) => n + (a.cost ?? 0), 0);
-  if (!orders.length && rules.provisionalFromEstimate && ctCost !== null && ctCost > 0) {
-    v.sub = Math.max(0, ctCost + addCost - v.material);
+  if (plan) {
+    // 原価は見積の今の原価（契約のあとで原価を直しても反映する）
+    const parts = estimateCostParts(plan, ctx, prop, ct.cost);
+    v.material += parts.material;
+    v.other += parts.iekarte;
+    if (!hasScaffoldOrder) v.scaffold += parts.scaffold;
+    if (!hasWorkOrder && rules.provisionalFromEstimate && parts.rest + addCost > 0) {
+      v.paint += parts.rest + addCost;
+      provisional = true;
+    }
+  } else if (!hasWorkOrder && rules.provisionalFromEstimate && (ct.cost ?? 0) + addCost > 0) {
+    v.paint += (ct.cost ?? 0) + addCost;
     provisional = true;
   }
   for (const k of ["scaffold", "paint", "sub", "material"] as const) v[k] = man(v[k]);
-  v.fee = r1((p * rules.feeRate) / 100);
+  v.other = man2(v.other);
+  v.fee = feeOf(p, cs?.source, rules);
   const picked = cs?.workType && (WORK_TYPES as readonly string[]).includes(cs.workType) ? (cs.workType as WorkType) : undefined;
   const wt = picked ?? workTypeOf(plan, est?.workType || cs?.title);
   v.fixRoy = ROYALTY_WORK_TYPES.has(wt) ? r1(rules.fixRoy) : 0;
@@ -546,7 +597,41 @@ export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRu
     caseId: ct.caseId,
     contractId: ct.id,
     provisional,
+    autoRev: AUTO_REV,
   };
+}
+
+/** 今の自動計上のきまり（いえかるて・足場㎡単価・発注書→塗装工事・ポータル手数料8%）の版 */
+export const AUTO_REV = 2;
+
+/** 前のきまりで入った案件（AUTO_REV より前）は、前の計算のまま更新する（すでに入っている数字を変えない） */
+function legacyDerive(ct: Contract, ctx: LinkContext, rules: AutoRules): Omit<MqProject, "id" | "createdAt" | "updatedAt" | "manual"> {
+  const base = deriveFromContract(ct, ctx, rules);
+  const est = ctx.estimates.find((e) => e.id === ct.estimateId);
+  const plan = est?.plans.find((p) => p.id === ct.planId);
+  const v = newV();
+  const orders = ctx.subOrders.filter((o) => o.caseId === ct.caseId && o.status !== "取消" && (!o.contractId || o.contractId === ct.id));
+  for (const o of orders) v[vKeyOfOrder(o, true)] += subOrderTotals(o.lines, ctx.settings.taxRate).subtotal;
+  if (plan) {
+    const byId = new Map(ctx.paints.map((x) => [x.id, x]));
+    for (const m of materialsFromPlan(plan, ctx.paints)) v.material += m.orderCans * (byId.get(m.paintId)?.costPerCan ?? 0);
+    for (const l of plan.lines) if (!l.paintId && l.unit === "缶") v.material += lineCost(l, ctx.settings.lineRounding) ?? 0;
+  }
+  const liveCost = plan ? contractFigures(plan, ctx.settings).cost : null;
+  const ctCost = liveCost ?? ct.cost;
+  let provisional = false;
+  const addCost = (ct.additions ?? []).reduce((n, a) => n + (a.cost ?? 0), 0);
+  if (!orders.length && rules.provisionalFromEstimate && ctCost !== null && ctCost > 0) {
+    v.sub = Math.max(0, ctCost + addCost - v.material);
+    provisional = true;
+  }
+  for (const k of ["scaffold", "paint", "sub", "material"] as const) v[k] = man(v[k]);
+  v.fee = r1((base.p * rules.feeRate) / 100);
+  v.fixRoy = base.v.fixRoy;
+  v.varRoy = base.v.varRoy;
+  const { autoRev: _r, ...rest } = base;
+  void _r;
+  return { ...rest, v, provisional };
 }
 
 /** 契約前：見積（プラン）から粗利を試算する。原価は見積に入っている分（入っていない行があれば costKnown=false） */
@@ -559,20 +644,22 @@ export function deriveFromEstimate(est: Estimate, planId: string | undefined, ct
   let p = 0;
   let costKnown = true;
   if (plan) {
-    const f = contractFigures(plan, ctx.settings);
-    p = man(f.subtotal);
-    costKnown = f.costKnown;
-    const byId = new Map(ctx.paints.map((x) => [x.id, x]));
-    let mat = 0;
-    for (const m of materialsFromPlan(plan, ctx.paints)) mat += m.orderCans * (byId.get(m.paintId)?.costPerCan ?? 0);
-    for (const l of plan.lines) if (!l.paintId && l.unit === "缶") mat += lineCost(l, ctx.settings.lineRounding) ?? 0;
-    const cost = f.cost ?? f.costPartial;
-    v.material = man(Math.min(mat, cost));
-    v.sub = man(Math.max(0, cost - Math.min(mat, cost)));
+    p = man(contractFigures(plan, ctx.settings).subtotal);
+    const parts = estimateCostParts(plan, ctx, prop);
+    costKnown = parts.costKnown;
+    // 発注済みの発注書があれば、その金額を塗装工事に（契約前に発注することはまず無いが念のため）
+    const orders = ctx.subOrders.filter((o) => o.caseId === est.caseId && o.status === "発注済");
+    for (const o of orders) v[vKeyOfOrder(o)] += subOrderTotals(o.lines, ctx.settings.taxRate).subtotal;
+    v.material += parts.material;
+    v.other += parts.iekarte;
+    if (!orders.some((o) => vKeyOfOrder(o) === "scaffold")) v.scaffold += parts.scaffold;
+    if (!orders.some((o) => vKeyOfOrder(o) !== "scaffold")) v.paint += parts.rest;
+    for (const k of ["scaffold", "paint", "sub", "material"] as const) v[k] = man(v[k]);
+  v.other = man2(v.other);
   }
   const picked = cs?.workType && (WORK_TYPES as readonly string[]).includes(cs.workType) ? (cs.workType as WorkType) : undefined;
   const wt = picked ?? workTypeOf(plan, est.workType || cs?.title);
-  v.fee = r1((p * rules.feeRate) / 100);
+  v.fee = feeOf(p, cs?.source, rules);
   v.fixRoy = ROYALTY_WORK_TYPES.has(wt) ? r1(rules.fixRoy) : 0;
   v.varRoy = royaltyOf(p, wt, rules.varRoyRate);
   const name = `${cust?.name ?? cs?.title ?? "お客様"}様邸 ${wt}`.replace("様様", "様");
@@ -602,13 +689,14 @@ export function syncProjects(projects: MqProject[], ctx: LinkContext, rulesFor: 
   for (const ct of live) {
     const cur = byContract.get(ct.id);
     const fy0 = cur?.fy ?? fyOf(ct.endDate || ct.startDate || ct.contractDate);
-    const auto = deriveFromContract(ct, ctx, rulesFor(fy0));
     if (!cur) {
+      const auto = deriveFromContract(ct, ctx, rulesFor(fy0));
       // 登録のときに「COATEXにすでにある案件を使う」を選んでいたら、新しく作らずにその案件につなぐ（COATEXでダブらない）
       const useId = ctx.cases.find((c) => c.id === ct.caseId)?.mqProjectId;
       const k = useId ? out.findIndex((x) => x.id === useId && !x.contractId) : -1;
       if (k >= 0) {
-        out[k] = { ...mergeAuto({ ...out[k], contractId: ct.id, caseId: ct.caseId }, auto, rulesFor(fy0)), updatedAt: now };
+        const auto2 = (out[k].autoRev ?? 0) >= AUTO_REV ? auto : deriveFromContract(ct, ctx, rulesFor(fy0), true);
+        out[k] = { ...mergeAuto({ ...out[k], contractId: ct.id, caseId: ct.caseId }, auto2, rulesFor(fy0)), updatedAt: now };
         updated++;
         continue;
       }
@@ -616,6 +704,7 @@ export function syncProjects(projects: MqProject[], ctx: LinkContext, rulesFor: 
       added++;
       continue;
     }
+    const auto = deriveFromContract(ct, ctx, rulesFor(fy0), (cur.autoRev ?? 0) < AUTO_REV);
     const next = mergeAuto(cur, auto, rulesFor(fy0));
     if (JSON.stringify(next) !== JSON.stringify(cur)) {
       const i = out.findIndex((x) => x.id === cur.id);
@@ -648,7 +737,7 @@ export function mergeAuto(cur: MqProject, auto: ReturnType<typeof deriveFromCont
   // 売価・工事種別を手で直した場合も、ロイヤリティは直した値で計算する
   if (rules && !m.varRoy) next.v.varRoy = royaltyOf(next.p, next.workType, rules.varRoyRate);
   if (rules && !m.fixRoy) next.v.fixRoy = next.workType && ROYALTY_WORK_TYPES.has(next.workType) ? r1(rules.fixRoy) : 0;
-  next.provisional = auto.provisional && !m.sub ? true : undefined;
+  next.provisional = auto.provisional && !m.sub && !m.paint ? true : undefined;
   if (!next.provisional) delete next.provisional;
   if (next.area === undefined) delete next.area;
   return next;
@@ -657,7 +746,7 @@ export function mergeAuto(cur: MqProject, auto: ReturnType<typeof deriveFromCont
 /** 手入力した項目を記録して値を更新する */
 export function editProject(cur: MqProject, patch: Partial<Omit<MqProject, "v">> & { v?: Partial<VBreak> }, now: string): MqProject {
   const next: MqProject = { ...cur, ...patch, v: { ...cur.v, ...(patch.v ?? {}) }, updatedAt: now };
-  if (cur.contractId) {
+  if (cur.contractId || cur.caseId) {
     const manual = { ...(cur.manual ?? {}) };
     for (const k of Object.keys(patch) as (keyof typeof patch)[]) {
       if (k === "v") continue;
@@ -666,7 +755,7 @@ export function editProject(cur: MqProject, patch: Partial<Omit<MqProject, "v">>
     }
     for (const k of Object.keys(patch.v ?? {}) as VKey[]) if (patch.v![k] !== cur.v[k]) manual[k] = true;
     next.manual = manual;
-    if (manual.sub || manual.paint || manual.scaffold) delete next.provisional;
+    if (manual.sub || manual.paint) delete next.provisional;
   }
   return next;
 }

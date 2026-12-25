@@ -14,6 +14,7 @@ import {
   royaltyOf,
   deriveFromContract,
   deriveFromEstimate,
+  AUTO_REV,
   fyOf,
   monthIndexOf,
   editProject,
@@ -132,8 +133,23 @@ export function syncMqFromContracts(): { added: number; updated: number; removed
       r.added || r.removed ? { action: "経営管理に契約を自動計上", entity: "mqProject", detail: `追加${r.added}・更新${r.updated}・除外${r.removed}` } : undefined,
     );
   }
+  refreshEstimateMq();
   autoClassifyMq();
   return r;
+}
+
+/** 契約前の試算（見積から作った案件）を、見積の今の数字で自動で入れ直す（手で直した項目はそのまま） */
+function refreshEstimateMq() {
+  const s = getState();
+  for (const p of s.mqProjects) {
+    if (p.contractId || !p.caseId || !p.estimateId || (p.autoRev ?? 0) < AUTO_REV) continue;
+    const est = s.estimates.find((e) => e.id === p.estimateId);
+    if (!est) continue;
+    const a = deriveFromEstimate(est, p.planId, ctxOf(s), bookOf(s, p.fy).rules);
+    const m = p.manual ?? {};
+    const changed = (!m.p && a.p !== p.p) || (["material", "sub", "paint", "scaffold", "other", "fee", "fixRoy", "varRoy"] as const).some((k) => !m[k] && a.v[k] !== p.v[k]);
+    if (changed) estimateToMq(p.caseId, p.estimateId, p.planId, { quiet: true });
+  }
 }
 
 /**
@@ -408,7 +424,7 @@ export function mqOfCase(s: AppState, caseId: string): MqProject | undefined {
  * 見積の数字で経営管理の案件を作る・入れ直す（契約前の試算）。
  * 手で直した項目はそのまま。あとで契約すると、この案件にまとまる（ダブらない）。
  */
-export function estimateToMq(caseId: string, estimateId: string, planId?: string, opts?: { month?: string; reset?: boolean }): string {
+export function estimateToMq(caseId: string, estimateId: string, planId?: string, opts?: { month?: string; reset?: boolean; quiet?: boolean }): string {
   const s = getState();
   const est = s.estimates.find((e) => e.id === estimateId);
   if (!est) throw new Error("見積が見つかりません");
@@ -425,7 +441,7 @@ export function estimateToMq(caseId: string, estimateId: string, planId?: string
       if (i >= 0 && opts?.reset) d.mqProjects[i] = { ...d.mqProjects[i], manual: {} };
       const m = (i >= 0 ? d.mqProjects[i].manual : undefined) ?? {};
       const base: MqProject = i >= 0 ? d.mqProjects[i] : { id, fy, name: a.name, month: monthIndexOf(`${ym}-01`), p: 0, v: newV(), status: "見積中", createdAt: t, updatedAt: t };
-      const next: MqProject = { ...base, caseId, updatedAt: t };
+      const next: MqProject = { ...base, caseId, estimateId, planId: a.planId, autoRev: AUTO_REV, updatedAt: t };
       if (!m.name && !next.contractId) next.name = a.name;
       if (!m.p) next.p = a.p;
       if (!m.workType) next.workType = a.workType;
@@ -435,14 +451,14 @@ export function estimateToMq(caseId: string, estimateId: string, planId?: string
         next.month = monthIndexOf(`${ym}-01`);
       }
       next.v = { ...next.v };
-      for (const k of ["material", "sub", "fee", "fixRoy", "varRoy"] as const) if (!m[k]) next.v[k] = a.v[k];
-      next.provisional = !next.contractId;
+      for (const k of ["material", "sub", "paint", "scaffold", "other", "fee", "fixRoy", "varRoy"] as const) if (!m[k]) next.v[k] = a.v[k];
+      if (!next.contractId) next.provisional = !(m.paint || m.sub);
       if (i >= 0) d.mqProjects[i] = next;
       else d.mqProjects.unshift(next);
       const c = d.cases.find((x) => x.id === caseId);
       if (c) c.mqProjectId = id;
     },
-    { action: cur ? "見積の数字で粗利の試算を入れ直す" : "見積から粗利を試算（経営管理に登録）", entity: "mqProject", entityId: id, detail: `${a.name}${a.planName ? `（${a.planName}）` : ""}` },
+    opts?.quiet ? undefined : { action: cur ? "見積の数字で粗利の試算を入れ直す" : "見積から粗利を試算（経営管理に登録）", entity: "mqProject", entityId: id, detail: `${a.name}${a.planName ? `（${a.planName}）` : ""}` },
   );
   return id;
 }

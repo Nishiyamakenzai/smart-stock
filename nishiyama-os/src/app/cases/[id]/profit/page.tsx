@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useMe } from "@/lib/store/selectors";
-import { bookOf, ensureBook, estimateToMq, mqOfCase, saveMqProject } from "@/lib/store/actions-mq";
+import { bookOf, ensureBook, estimateToMq, mqOfCase, saveMqProject, syncMqFromContracts } from "@/lib/store/actions-mq";
 import { deriveFromEstimate, fyLabel, fyOf, hintsProject, monthIndexOf, MQ_STATUSES, totalV, VK, VL, WORK_TYPES, ymOf, type VKey, type WorkType } from "@/lib/domain/mq";
 import { Badge, Button, Callout, Card, Field, Input, LinkButton, Select, cx } from "@/components/ui";
 import { Hints, Man, ManInput, STATUS_COLOR } from "@/components/mq/common";
@@ -28,6 +28,11 @@ export default function CaseProfitPage() {
   useEffect(() => {
     if (mq) ensureBook(mq.fy);
   }, [mq]);
+  // 見積・発注書・契約が変わったら自動で入れ直す（手で直した項目はそのまま）
+  useEffect(() => {
+    if (can("mq.view")) syncMqFromContracts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [s?.estimates, s?.subOrders, s?.contracts, s?.cases]);
   if (!s) return null;
   if (!can("mq.view")) return <Callout tone="warn">粗利（経営管理）は社長・管理者だけが見られます。</Callout>;
 
@@ -153,7 +158,7 @@ export default function CaseProfitPage() {
 
       {!mq.contractId && ests.length > 0 && (
         <Card title="見積の数字で入れ直す">
-          <p className="mb-3 text-sm text-muted">見積の金額・原価を直したあとに押してください。手で直した項目はそのままにします。</p>
+          <p className="mb-3 text-sm text-muted">見積の金額・原価を直すと自動で入れ直します（手で直した項目はそのまま）。別の見積・プランに替えたいときはここで選んで押してください。</p>
           {picker}
           {preview && (
             <div className="mt-2 text-sm text-muted">
