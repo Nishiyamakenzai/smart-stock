@@ -688,6 +688,8 @@ export interface EstimateSettings {
   costSeedVer?: number;
   /** 本番に置いた会社のロゴ・代表印・原価の標準値を入れた版 */
   companySeedVer?: number;
+  /** ログインしない社員も含めた名前の一覧（案件進捗の対応者などで選ぶ）。from=andon はANDONの社員から自動で入れたもの */
+  staff?: { id: string; name: string; from?: "andon" | "manual" }[];
   /** 塗料原価（AP ONLINE）を塗料マスターに入れた版 */
   paintCostVer?: string;
   /** 既存システム（COATEX・ANDON）との双方向連携の設定 */

@@ -282,6 +282,7 @@ interface AndonData {
   projects: Obj[];
   sources: Obj[];
   lostReasons: Obj[];
+  members?: { id: string; name: string }[];
 }
 const names = (rows: Obj[]) => new Set(rows.map((r) => String(r.name)));
 
@@ -573,11 +574,21 @@ function linkTrack(d: AppState, t: AndonTrack, c: AppState["cases"][number], x: 
   if (typeof x.created_at === "string") t.extCreatedAt = x.created_at;
 }
 
+/** ANDONの社員の名前を、こちらの社員一覧（対応者の選択肢）に入れる。手で入れた名前・ログインできる社員はそのまま */
+function mergeAndonStaff(members: { id: string; name: string }[]) {
+  const s = getState();
+  const cur = s.settings.staff ?? [];
+  const next = [...cur.filter((x) => x.from !== "andon"), ...members.map((m) => ({ id: `am-${m.id}`, name: m.name, from: "andon" as const }))];
+  if (JSON.stringify(next) === JSON.stringify(cur)) return;
+  update((d) => void (d.settings.staff = next));
+}
+
 async function syncAndonExt(s0: AppState) {
   let s = s0;
   const link = s.settings.extLink?.andon;
   if (!link?.on) return;
   const data = await linkPost<AndonData>({ action: "andon.get" });
+  if (data.members?.length) mergeAndonStaff(data.members);
   if (autoLinkAndon(s, data)) s = getState();
   const now = nowIso();
   const lk = { sources: names(data.sources), lostReasons: names(data.lostReasons) };

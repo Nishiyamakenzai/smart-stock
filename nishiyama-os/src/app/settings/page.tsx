@@ -11,6 +11,7 @@ import { Badge, Button, Callout, Card, Field, Input, PageHeader, Select, Tabs, T
 import { jpDateTime } from "@/lib/util/id";
 import { useSession } from "@/lib/store/cloud";
 import { MembersPanel } from "@/components/MembersPanel";
+import { StaffNamesPanel } from "@/components/StaffNamesPanel";
 import { BackupPanel } from "@/components/BackupPanel";
 
 type Tab = "company" | "users" | "ai" | "integrations" | "audit" | "data";
@@ -128,6 +129,7 @@ export default function SettingsPage() {
       )}
 
       {tab === "users" && cloud && <MembersPanel />}
+      {tab === "users" && <StaffNamesPanel editable={editable} />}
       {tab === "users" && !cloud && (
         <div className="space-y-4">
           <Card title="ユーザー">

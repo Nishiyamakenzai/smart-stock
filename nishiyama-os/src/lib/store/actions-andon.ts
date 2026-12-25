@@ -80,7 +80,7 @@ export function actOnProcess(caseId: string, processIds: string[], action: ProcA
       let detail = "";
       switch (action) {
         case "complete":
-          Object.assign(p, { status: "完了", actualAssigneeId: opts.actorId, completedAt: now, problemNote: undefined, note: opts.reason ?? (p.note || stampText(now, d.users.find((u) => u.id === opts.actorId)?.name, "完了")), auto: undefined });
+          Object.assign(p, { status: "完了", actualAssigneeId: opts.actorId, completedAt: now, problemNote: undefined, note: opts.reason ?? (p.note || stampText(now, nameOf(d, opts.actorId), "完了")), auto: undefined });
           detail = opts.reason ? `完了：${opts.reason}` : "完了";
           break;
         case "skip":
@@ -215,7 +215,20 @@ export function updateAndonConfig(fn: (c: AndonConfig) => void) {
   update((d) => fn(d.andonConfig), { action: "進捗管理の設定を変更", entity: "andonConfig" });
 }
 
-export const actorName = (s: AppState, id?: string) => (id === SYSTEM_ACTOR ? "自動" : (s.users.find((u) => u.id === id)?.name ?? "―"));
+/** 対応者に選べる人：ログインできる社員＋ANDONの社員・手で入れた名前（同じ名前は1人に） */
+export function staffList(s: AppState): { id: string; name: string }[] {
+  const out = s.users.map((u) => ({ id: u.id, name: u.name }));
+  const key = (n: string) => n.replace(/[\s　]/g, "");
+  const seen = new Set(out.map((u) => key(u.name)));
+  for (const x of s.settings.staff ?? []) {
+    if (!x.name.trim() || seen.has(key(x.name))) continue;
+    seen.add(key(x.name));
+    out.push({ id: x.id, name: x.name });
+  }
+  return out;
+}
+const nameOf = (s: AppState, id?: string) => s.users.find((u) => u.id === id)?.name ?? s.settings.staff?.find((x) => x.id === id)?.name;
+export const actorName = (s: AppState, id?: string) => (id === SYSTEM_ACTOR ? "自動" : (nameOf(s, id) ?? "―"));
 
 /** ANDONと同じ「新規案件登録」：顧客・物件・案件をまとめて作り、工程表を用意する */
 export function createAndonCase(v: {
@@ -268,7 +281,7 @@ export function confirmCompletion(caseId: string, v: { date: string; amount: num
       c.updatedAt = now;
       if (t && p && closeProc) {
         const from = p.status;
-        Object.assign(p, { status: "完了", actualAssigneeId: actorId, completedAt: now, updatedAt: now, problemNote: undefined, auto: undefined, note: p.note || stampText(now, d.users.find((u) => u.id === actorId)?.name, "完了") });
+        Object.assign(p, { status: "完了", actualAssigneeId: actorId, completedAt: now, updatedAt: now, problemNote: undefined, auto: undefined, note: p.note || stampText(now, nameOf(d, actorId), "完了") });
         t.logs.unshift({ id: uid("al"), at: now, processId: p.id, processName: p.name, fromStatus: from, toStatus: "完了", detail: "完工ボタンで完了", by: actorId });
       }
       if (t) {

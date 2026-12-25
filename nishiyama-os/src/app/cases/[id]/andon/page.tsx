@@ -24,7 +24,7 @@ import {
   type AndonStatus,
   type AndonTrack,
 } from "@/lib/domain/andon";
-import { actOnProcess, actorName, changeAndonStatus, editAndonInfo, resetTrack, syncAndon, updateProcess, type ProcAction } from "@/lib/store/actions-andon";
+import { actOnProcess, actorName, staffList, changeAndonStatus, editAndonInfo, resetTrack, syncAndon, updateProcess, type ProcAction } from "@/lib/store/actions-andon";
 import type { InquirySource } from "@/lib/domain/types";
 import { todayIso } from "@/lib/util/id";
 import { Badge, Button, Card, Empty, Field, Input, Modal, NumberInput, Select, Textarea, cx } from "@/components/ui";
@@ -242,7 +242,7 @@ export default function CaseAndonPage() {
                     onToggle={() => setOpen(open === p.id ? null : p.id)}
                     onAction={(a, lost) => startAction([p.id], a, lost)}
                     onNote={() => setNoteFor(p)}
-                    users={s.users}
+                    users={staffList(s)}
                     actor={(uid) => actorName(s, uid)}
                     onPlanned={(uid) => updateProcess(id, p.id, { plannedAssigneeId: uid || null }, meId)}
                   />
@@ -292,7 +292,7 @@ export default function CaseAndonPage() {
         <ActionSheet
           track={t}
           pending={pending}
-          users={s.users}
+          users={staffList(s)}
           meId={meId}
           lostReasons={s.andonConfig.lostReasons}
           onClose={() => setPending(null)}
@@ -305,7 +305,7 @@ export default function CaseAndonPage() {
       )}
       {contractFor && (
         <ContractCompleteModal
-          users={s.users}
+          users={staffList(s)}
           meId={meId}
           caseId={id}
           onClose={() => setContractFor(null)}

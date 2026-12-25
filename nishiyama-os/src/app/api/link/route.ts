@@ -240,8 +240,16 @@ export async function POST(req: Request) {
       return x as Record<string, unknown>[];
     };
     if (b.action === "andon.get") {
-      const [projects, sources, lostReasons] = await Promise.all([getProjects(), coatexGetWithCookie(andonBase, "/api/project-sources", andonCookie).catch(() => []), coatexGetWithCookie(andonBase, "/api/project-lost-reasons", andonCookie).catch(() => [])]);
-      return Response.json({ projects, sources, lostReasons, fetchedAt: new Date().toISOString() }, noStore);
+      const [projects, sources, lostReasons, members] = await Promise.all([
+        getProjects(),
+        coatexGetWithCookie(andonBase, "/api/project-sources", andonCookie).catch(() => []),
+        coatexGetWithCookie(andonBase, "/api/project-lost-reasons", andonCookie).catch(() => []),
+        // ANDONの社員（名前だけ使う）
+        coatexGetWithCookie(andonBase, "/api/members", andonCookie)
+          .then((x) => (Array.isArray(x) ? x.filter((r) => r && r.is_active !== false && r.name).map((r) => ({ id: String(r.id), name: String(r.name).slice(0, 40) })) : []))
+          .catch(() => []),
+      ]);
+      return Response.json({ projects, sources, lostReasons, members, fetchedAt: new Date().toISOString() }, noStore);
     }
 
     // andon.apply
