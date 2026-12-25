@@ -312,15 +312,15 @@ function MoveModal({ item, type: initial, cases, onClose }: { item: SsItem; type
       <div className="grid gap-3 sm:grid-cols-2">
         {mode === "set" ? (
           <Field label={`数えた数（${item.unit}）`}>
-            <NumberInput value={count} step={0.5} min={0} onChange={(v) => setCount(v ?? 0)} />
+            <NumberInput value={count} step={0.1} min={0} onChange={(v) => setCount(v ?? 0)} />
           </Field>
         ) : (
           <Field label={`数量（${item.unit}）`}>
             <div className="flex gap-1">
-              <NumberInput value={amount} step={0.5} min={0} onChange={(v) => setAmount(v ?? 0)} />
-              {[0.5, 1, 2].map((n) => (
-                <Button key={n} size="sm" variant={amount === n ? "primary" : "secondary"} className="h-11 shrink-0" onClick={() => setAmount(n)}>
-                  {n === 0.5 ? "半" : n}
+              <NumberInput value={amount} step={0.1} min={0} onChange={(v) => setAmount(v ?? 0)} />
+              {[0.1, 0.2, 0.5, 1].map((n) => (
+                <Button key={n} size="sm" variant={amount === n ? "primary" : "secondary"} className="h-11 shrink-0 px-2.5" onClick={() => setAmount(n)}>
+                  {n}
                 </Button>
               ))}
             </div>
@@ -507,14 +507,20 @@ function ItemModal({
           <Chips label="単位" value={v.unit} options={UNITS.includes(v.unit) ? UNITS : [...UNITS, v.unit]} onChange={(unit) => setV({ ...v, unit })} />
         </Field>
         <Field label={item ? `在庫数（いま ${item.stock}${item.unit}）` : "在庫数"}>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
             <button type="button" onClick={() => bump(-1)} className="grid h-11 w-11 place-items-center rounded-xl border border-line text-xl font-bold" aria-label="1減らす">
               −
             </button>
-            <div className="w-28">
-              <NumberInput value={v.stock} step={0.5} min={0} onChange={(x) => setV({ ...v, stock: x ?? 0 })} />
+            <button type="button" onClick={() => bump(-0.1)} className="grid h-11 w-12 place-items-center rounded-xl border border-line text-sm font-bold" aria-label="0.1減らす">
+              −0.1
+            </button>
+            <div className="w-24">
+              <NumberInput value={v.stock} step={0.1} min={0} onChange={(x) => setV({ ...v, stock: x ?? 0 })} />
             </div>
             <span className="text-sm text-muted">{v.unit}</span>
+            <button type="button" onClick={() => bump(0.1)} className="grid h-11 w-12 place-items-center rounded-xl border border-line text-sm font-bold" aria-label="0.1増やす">
+              ＋0.1
+            </button>
             <button type="button" onClick={() => bump(1)} className="grid h-11 w-11 place-items-center rounded-xl border border-line text-xl font-bold" aria-label="1増やす">
               ＋
             </button>
@@ -554,7 +560,7 @@ function ItemModal({
               <Input type="color" value={v.colorHex} onChange={(e) => setV({ ...v, colorHex: e.target.value })} className="h-11 p-1" />
             </Field>
             <Field label="これを下回ったら知らせる">
-              <NumberInput value={v.minStock} step={0.5} min={0} onChange={(x) => setV({ ...v, minStock: x ?? 0 })} />
+              <NumberInput value={v.minStock} step={0.1} min={0} onChange={(x) => setV({ ...v, minStock: x ?? 0 })} />
             </Field>
             {!hasPaintField && (
               <Field label="区分">
