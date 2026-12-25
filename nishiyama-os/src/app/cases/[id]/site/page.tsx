@@ -1,8 +1,9 @@
 "use client";
 /** 現場管理マスターシート（案件ごと）：画面で書き込み → 印刷・PDF保存 */
 import { useParams } from "next/navigation";
+import { useEffect } from "react";
 import { useAppState } from "@/lib/store/state";
-import { ensureSiteSheet, refillSiteSheet, setSiteSheetPlan, sourcePlan } from "@/lib/store/actions-orders";
+import { ensureSiteSheet, patchSiteSheet, refillSiteSheet, setSiteSheetPlan, sourcePlan } from "@/lib/store/actions-orders";
 import { Button, Callout, Empty, Select } from "@/components/ui";
 import { SiteSheetView } from "@/components/orders/SiteSheetView";
 import { jpDateTime } from "@/lib/util/id";
@@ -11,6 +12,16 @@ export default function SitePage() {
   const { id } = useParams<{ id: string }>();
   const s = useAppState()!;
   const sheet = s.siteSheets.find((x) => x.caseId === id);
+  // 会社の設定の「現場責任者」を入れる（空欄か、前に自動で入れた欄だけ。手で書いた名前はそのまま）
+  const mgr = s.company.siteManager?.trim();
+  useEffect(() => {
+    if (!sheet || !mgr || sheet.manager === mgr) return;
+    if (sheet.manager && !sheet.auto.includes("manager")) return;
+    patchSiteSheet(sheet.id, (x) => {
+      x.manager = mgr;
+      if (!x.auto.includes("manager")) x.auto.push("manager");
+    });
+  }, [sheet?.id, sheet?.manager, mgr]);
   if (!sheet) {
     return (
       <Empty icon="▦" title="現場管理マスターシートはまだありません">

@@ -30,13 +30,14 @@ export function AutoSync() {
     let stop = false;
     fetch("/api/company-seed")
       .then((r) => (r.ok ? r.json() : {}))
-      .then((j: { version?: number; logoDataUrl?: string; repSealDataUrl?: string; costDefaults?: Record<string, number> }) => {
+      .then((j: { version?: number; logoDataUrl?: string; repSealDataUrl?: string; costDefaults?: Record<string, number>; siteManager?: string }) => {
         if (stop || !j.version) return;
         update(
           (d) => {
             if ((d.settings.companySeedVer ?? 0) >= j.version!) return;
             if (j.logoDataUrl && !d.company.logoDataUrl) d.company.logoDataUrl = j.logoDataUrl;
             if (j.repSealDataUrl && !d.company.repSealDataUrl) d.company.repSealDataUrl = j.repSealDataUrl;
+            if (j.siteManager && !d.company.siteManager) d.company.siteManager = j.siteManager;
             if (j.costDefaults) d.settings.costDefaults = { iekarte: 6500, scaffoldPerM2: 550, ...(d.settings.costDefaults ?? {}), ...j.costDefaults };
             d.settings.companySeedVer = j.version;
           },

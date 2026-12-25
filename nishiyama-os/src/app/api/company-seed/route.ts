@@ -21,11 +21,11 @@ export async function GET() {
     if (m.store_id !== OWNER_STORE) return NextResponse.json({});
     const raw = await readFile(path.join(process.cwd(), "private-assets", "company-seed.json"), "utf8").catch(() => null);
     if (!raw) return NextResponse.json({});
-    const j = JSON.parse(raw) as { kind?: string; version?: number; logoDataUrl?: string; repSealDataUrl?: string; costDefaults?: Record<string, number> };
+    const j = JSON.parse(raw) as { kind?: string; version?: number; logoDataUrl?: string; repSealDataUrl?: string; costDefaults?: Record<string, number>; siteManager?: string };
     if (j.kind !== "nishiyama-os/company-seed") return NextResponse.json({});
     const img = (v?: string) => (typeof v === "string" && /^data:image\/(png|jpeg|webp);base64,/.test(v) ? v : undefined);
     return NextResponse.json(
-      { version: j.version ?? 1, logoDataUrl: img(j.logoDataUrl), repSealDataUrl: img(j.repSealDataUrl), costDefaults: j.costDefaults },
+      { version: j.version ?? 1, logoDataUrl: img(j.logoDataUrl), repSealDataUrl: img(j.repSealDataUrl), costDefaults: j.costDefaults, siteManager: typeof j.siteManager === "string" ? j.siteManager.slice(0, 40) : undefined },
       { headers: { "cache-control": "no-store" } },
     );
   } catch (e) {

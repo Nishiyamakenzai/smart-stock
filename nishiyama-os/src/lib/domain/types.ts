@@ -60,6 +60,8 @@ export interface CompanyProfile {
   bankBranch?: string;
   bankAccountType?: string;
   bankAccountNumber?: string;
+  /** 現場管理シートの「現場責任者」にいつも入れる名前（空なら案件の施工担当） */
+  siteManager?: string;
   /** 口座名義（空なら会社名＋代表者） */
   bankAccountHolder?: string;
 }
