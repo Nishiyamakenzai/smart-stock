@@ -12,7 +12,7 @@ import { CoatexImport } from "./CoatexImport";
 import { MqDupCard } from "./MqDupCard";
 
 type Src = "all" | "auto" | "manual" | "nocase";
-export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, onAddHandled }: { fy: number; projects: MqProject[]; targets: Targets; rules: AutoRules; focusMonth?: number | null; addSignal?: number; onAddHandled?: () => void }) {
+export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, onAddHandled, openId }: { fy: number; projects: MqProject[]; targets: Targets; rules: AutoRules; focusMonth?: number | null; addSignal?: number; onAddHandled?: () => void; openId?: string | null }) {
   const [status, setStatus] = useState<MqStatus | "all">("all");
   const [src, setSrc] = useState<Src>("all");
   const app = useAppState()!;
@@ -23,6 +23,9 @@ export function Projects({ fy, projects, targets, rules, focusMonth, addSignal, 
   const [bulk, setBulk] = useState(false);
   const [coatex, setCoatex] = useState(false);
   const newDraft = () => setDraft(blankDraft(fy, focusMonth ?? (fy === fyOfToday() ? monthIndexOf(todayIso()) : 0), rules));
+  useEffect(() => {
+    if (openId) setEditId(openId);
+  }, [openId]);
   useEffect(() => {
     if (!addSignal) return;
     newDraft();
@@ -483,6 +486,9 @@ function CaseLinkBox({ p }: { p: MqProject }) {
           )}
           <Link href={`/cases/${cs.id}/estimates`} className="inline-flex h-9 items-center rounded-xl border border-line px-3">
             見積
+          </Link>
+          <Link href={`/cases/${cs.id}/profit`} className="inline-flex h-9 items-center rounded-xl border border-line px-3">
+            案件の粗利ページ
           </Link>
           <Link href={`/cases/${cs.id}/contract`} className="inline-flex h-9 items-center rounded-xl border border-line px-3">
             契約

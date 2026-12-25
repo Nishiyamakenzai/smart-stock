@@ -45,10 +45,15 @@ export default function MqPage() {
   const [tab, setTab] = useState<Tab>("dash");
   const [month, setMonth] = useState<number | null>(null);
   const [addSignal, setAddSignal] = useState(0);
+  const [openId, setOpenId] = useState<string | null>(null);
 
   useEffect(() => {
-    const t = new URLSearchParams(window.location.search).get("tab") as Tab | null;
+    const q = new URLSearchParams(window.location.search);
+    const t = q.get("tab") as Tab | null;
     if (t && TABS.some((x) => x.value === t)) setTab(t);
+    const f = Number(q.get("fy"));
+    if (f > 2000) setFy(f);
+    if (q.get("edit")) setOpenId(q.get("edit"));
   }, []);
   useEffect(() => {
     if (!allowed) return;
@@ -177,7 +182,7 @@ export default function MqPage() {
           onGo={(t) => setTab(t)}
         />
       )}
-      {tab === "proj" && <Projects fy={fy} projects={projects} targets={book.targets} rules={book.rules} focusMonth={month} addSignal={addSignal} onAddHandled={() => setAddSignal(0)} />}
+      {tab === "proj" && <Projects fy={fy} projects={projects} targets={book.targets} rules={book.rules} focusMonth={month} addSignal={addSignal} onAddHandled={() => setAddSignal(0)} openId={openId} />}
       {tab === "month" && <Monthly c={c} book={book} projects={projects} month={month} setMonth={setMonth} />}
       {tab === "analysis" && <Analysis c={c} targets={book.targets} projects={projects} />}
       {tab === "fixed" && <Fixed book={book} />}

@@ -13,6 +13,9 @@ import {
   RULES_VERSION,
   royaltyOf,
   deriveFromContract,
+  deriveFromEstimate,
+  fyOf,
+  monthIndexOf,
   editProject,
   newBook,
   newV,
@@ -392,4 +395,60 @@ export function unlinkMqCase(mqId: string) {
     },
     { action: "経営管理の案件と案件のつながりを外す", entity: "mqProject", entityId: mqId },
   );
+}
+
+// ───── 契約前の粗利の試算（案件の「粗利」ページ） ─────
+/** 案件につながっている経営管理の案件 */
+export function mqOfCase(s: AppState, caseId: string): MqProject | undefined {
+  const c = s.cases.find((x) => x.id === caseId);
+  return s.mqProjects.find((p) => p.id === c?.mqProjectId) ?? s.mqProjects.find((p) => p.caseId === caseId);
+}
+
+/**
+ * 見積の数字で経営管理の案件を作る・入れ直す（契約前の試算）。
+ * 手で直した項目はそのまま。あとで契約すると、この案件にまとまる（ダブらない）。
+ */
+export function estimateToMq(caseId: string, estimateId: string, planId?: string, opts?: { month?: string; reset?: boolean }): string {
+  const s = getState();
+  const est = s.estimates.find((e) => e.id === estimateId);
+  if (!est) throw new Error("見積が見つかりません");
+  const cur = mqOfCase(s, caseId);
+  const ym = opts?.month ?? (cur ? undefined : nextMonthIso());
+  const fy = ym ? fyOf(`${ym}-01`) : cur!.fy;
+  const rules = bookOf(s, fy).rules;
+  const a = deriveFromEstimate(est, planId, ctxOf(s), rules);
+  const t = nowIso();
+  const id = cur?.id ?? uid("mq");
+  update(
+    (d) => {
+      const i = d.mqProjects.findIndex((x) => x.id === id);
+      if (i >= 0 && opts?.reset) d.mqProjects[i] = { ...d.mqProjects[i], manual: {} };
+      const m = (i >= 0 ? d.mqProjects[i].manual : undefined) ?? {};
+      const base: MqProject = i >= 0 ? d.mqProjects[i] : { id, fy, name: a.name, month: monthIndexOf(`${ym}-01`), p: 0, v: newV(), status: "見積中", createdAt: t, updatedAt: t };
+      const next: MqProject = { ...base, caseId, updatedAt: t };
+      if (!m.name && !next.contractId) next.name = a.name;
+      if (!m.p) next.p = a.p;
+      if (!m.workType) next.workType = a.workType;
+      if (!m.area && a.area) next.area = a.area;
+      if (ym && !m.month) {
+        next.fy = fyOf(`${ym}-01`);
+        next.month = monthIndexOf(`${ym}-01`);
+      }
+      next.v = { ...next.v };
+      for (const k of ["material", "sub", "fee", "fixRoy", "varRoy"] as const) if (!m[k]) next.v[k] = a.v[k];
+      next.provisional = !next.contractId;
+      if (i >= 0) d.mqProjects[i] = next;
+      else d.mqProjects.unshift(next);
+      const c = d.cases.find((x) => x.id === caseId);
+      if (c) c.mqProjectId = id;
+    },
+    { action: cur ? "見積の数字で粗利の試算を入れ直す" : "見積から粗利を試算（経営管理に登録）", entity: "mqProject", entityId: id, detail: `${a.name}${a.planName ? `（${a.planName}）` : ""}` },
+  );
+  return id;
+}
+
+function nextMonthIso() {
+  const d = new Date();
+  d.setMonth(d.getMonth() + 1);
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}`;
 }

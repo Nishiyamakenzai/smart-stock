@@ -8,12 +8,17 @@ import { Badge, cx } from "@/components/ui";
 import { STATUS_TONE } from "@/lib/store/selectors";
 import { countDone, currentProcess } from "@/lib/domain/andon";
 import { StatusTag } from "@/components/andon/common";
+import { AndonProgress } from "@/components/andon/AndonProgress";
+import { useMe } from "@/lib/store/selectors";
+import { mqOfCase } from "@/lib/store/actions-mq";
+import { totalV } from "@/lib/domain/mq";
 
 export default function CaseLayout({ children }: { children: ReactNode }) {
   const { id } = useParams<{ id: string }>();
   const pathname = usePathname();
   const b = useCaseBundle(id);
   const st = useAppState();
+  const { can } = useMe();
   if (!b) return <div className="text-muted">案件が見つかりません</div>;
   const ct = st?.contracts.filter((c) => c.caseId === id && c.status !== "取消")[0];
   const subOrders = st?.subOrders.filter((o) => o.caseId === id && o.status !== "取消");
@@ -28,6 +33,13 @@ export default function CaseLayout({ children }: { children: ReactNode }) {
     { href: `/cases/${id}/diagnosis`, label: "AI診断確認", done: b.findings.some((f) => f.status === "承認" || f.status === "修正済"), note: b.findings.filter((f) => f.status === "候補").length ? `確認待ち${b.findings.filter((f) => f.status === "候補").length}` : undefined },
     { href: `/cases/${id}/report`, label: "診断報告書", done: b.reports[0]?.status === "確定", note: b.reports[0]?.status },
     { href: `/cases/${id}/estimates`, label: "見積", done: b.estimates.some((e) => e.status === "承認済" || e.status === "提出済"), note: b.estimates[0]?.status },
+    ...(can("mq.view")
+      ? (() => {
+          const mq = st ? mqOfCase(st, id) : undefined;
+          const rate = mq && mq.p > 0 ? Math.round(((mq.p - totalV(mq.v)) / mq.p) * 1000) / 10 : null;
+          return [{ href: `/cases/${id}/profit`, label: "粗利", done: !!mq, note: rate != null ? `${rate}%` : undefined }];
+        })()
+      : []),
     { href: `/cases/${id}/contract`, label: "契約・入金", done: ct?.status === "締結済", note: ct?.status },
     { href: `/cases/${id}/orders`, label: "外注発注", done: !!subOrders?.some((o) => o.status === "発注済"), note: subOrders?.length ? `${subOrders.length}件` : undefined },
     { href: `/cases/${id}/site`, label: "現場シート", done: !!sheet },
@@ -75,6 +87,7 @@ export default function CaseLayout({ children }: { children: ReactNode }) {
           )}
           <span className="shrink-0">›</span>
         </Link>
+        {track && !andonActive && <AndonProgress track={track} href={andonHref} />}
         <nav className="flex gap-1 overflow-x-auto rounded-2xl border border-line bg-surface p-1.5">
           {steps.map((st, i) => {
             const active = st.exact ? pathname === st.href : pathname.startsWith(st.href);

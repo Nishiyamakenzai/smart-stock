@@ -549,6 +549,36 @@ export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRu
   };
 }
 
+/** 契約前：見積（プラン）から粗利を試算する。原価は見積に入っている分（入っていない行があれば costKnown=false） */
+export function deriveFromEstimate(est: Estimate, planId: string | undefined, ctx: LinkContext, rules: AutoRules) {
+  const cs = ctx.cases.find((c) => c.id === est.caseId);
+  const plan = est.plans.find((p) => p.id === planId) ?? est.plans.find((p) => p.id === est.chosenPlanId) ?? est.plans[0];
+  const prop = ctx.properties.find((p) => p.id === cs?.propertyId);
+  const cust = ctx.customers.find((c) => c.id === cs?.customerId);
+  const v = newV();
+  let p = 0;
+  let costKnown = true;
+  if (plan) {
+    const f = contractFigures(plan, ctx.settings);
+    p = man(f.subtotal);
+    costKnown = f.costKnown;
+    const byId = new Map(ctx.paints.map((x) => [x.id, x]));
+    let mat = 0;
+    for (const m of materialsFromPlan(plan, ctx.paints)) mat += m.orderCans * (byId.get(m.paintId)?.costPerCan ?? 0);
+    for (const l of plan.lines) if (!l.paintId && l.unit === "缶") mat += lineCost(l, ctx.settings.lineRounding) ?? 0;
+    const cost = f.cost ?? f.costPartial;
+    v.material = man(Math.min(mat, cost));
+    v.sub = man(Math.max(0, cost - Math.min(mat, cost)));
+  }
+  const picked = cs?.workType && (WORK_TYPES as readonly string[]).includes(cs.workType) ? (cs.workType as WorkType) : undefined;
+  const wt = picked ?? workTypeOf(plan, est.workType || cs?.title);
+  v.fee = r1((p * rules.feeRate) / 100);
+  v.fixRoy = ROYALTY_WORK_TYPES.has(wt) ? r1(rules.fixRoy) : 0;
+  v.varRoy = royaltyOf(p, wt, rules.varRoyRate);
+  const name = `${cust?.name ?? cs?.title ?? "お客様"}様邸 ${wt}`.replace("様様", "様");
+  return { name, p, v, workType: wt, area: areaFromAddress(prop?.address), caseId: est.caseId, planId: plan?.id, planName: plan?.name, costKnown };
+}
+
 /**
  * 締結済みの契約をMQ案件に反映する（追加・更新・取消の削除）。
  * 手で直した項目（manual）はそのまま残す。変更が無ければ同じ配列を返す。
