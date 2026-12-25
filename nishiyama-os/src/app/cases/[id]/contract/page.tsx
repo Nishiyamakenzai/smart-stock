@@ -4,7 +4,8 @@
  * 見積プラン → 契約書（承認で締結）→ 入金予定・入金記録 → 必要材料 → 発注書案（承認後に発注）
  */
 import { useParams, useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { andonDates } from "@/lib/domain/andon-dates";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle, useMe } from "@/lib/store/selectors";
 import { approveContract, approveOrder, cancelContract, createContract, createOrderDraft, patchContract, patchOrder, recordPayment, repartitionPayments, setStock, submitContract } from "@/lib/store/actions-sales";
@@ -88,6 +89,7 @@ export default function ContractPage() {
               元の見積：{est.number} 第{est.revision}版（{est.status}）
             </div>
           )}
+          {editable && <AndonDateFill ct={ct} />}
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="契約日">
               <Input type="date" disabled={!editable && !(ct.status === "締結済" && can("estimate.approve"))} value={ct.contractDate} onChange={(e) => e.target.value && set((c) => void ((c.contractDate = e.target.value), (c.contractDateSet = true)), editable ? undefined : `契約日を${e.target.value}に変更`)} />
@@ -365,9 +367,11 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
   const est = ests.find((e) => e.id === estId);
   const [planId, setPlanId] = useState(q.get("plan") ?? "");
   const [pattern, setPattern] = useState("標準（着手金ルール）");
-  const [cdate, setCdate] = useState(todayIso());
-  const [start, setStart] = useState("");
-  const [endMonth, setEndMonth] = useState("");
+  // ANDONですでに契約していれば、契約日・着工日・完工日をそこから入れておく（違えば直す）
+  const [ax] = useState(() => andonDates(s.andonTracks.find((t) => t.caseId === caseId)));
+  const [cdate, setCdate] = useState(ax.contractDate ?? todayIso());
+  const [start, setStart] = useState(ax.startDate ?? "");
+  const [endMonth, setEndMonth] = useState(ax.endMonth ?? ax.endDate?.slice(0, 7) ?? "");
   const [err, setErr] = useState<string | null>(null);
   const chosen = est?.plans.find((p) => p.id === planId) ?? est?.plans.find((p) => p.id === est.chosenPlanId) ?? est?.plans[0];
   const cf = chosen ? contractFigures(chosen, s.settings) : null;
@@ -419,6 +423,7 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
       </Card>
       {est && chosen && <ContractPriceCard est={est} plan={chosen} caseId={caseId} />}
       <Card title="3. 契約日・工期（完工予定月が売上の月になります）">
+        {ax.from.length > 0 && <div className="mb-3 rounded-xl bg-info/10 px-3 py-2 text-sm text-info">🏮 ANDONから入れました（{ax.from.join("・")}）。違っていたら直してください。</div>}
         <div className="grid gap-3 sm:grid-cols-3">
           <Field label="契約日" hint="お客様と契約した日（営業の数字の契約月になります）">
             <Input type="date" value={cdate} onChange={(e) => setCdate(e.target.value)} />
@@ -457,7 +462,7 @@ function NewContract({ caseId, cancelled }: { caseId: string; cancelled: number 
             if (start || endMonth)
               patchContract(cid, (c) => {
                 if (start) c.startDate = start;
-                if (endMonth) c.endDate = monthEnd(endMonth);
+                if (endMonth) c.endDate = ax.endDate && ax.endDate.startsWith(endMonth) ? ax.endDate : monthEnd(endMonth);
                 // 標準ルールは着工日で着手金が変わるので、日付が決まってから計算し直す
                 if (!pat.length) c.payments = standardPayments(c.total, c.contractDate, c.startDate, c.endDate).map((p) => ({ ...p, id: uid("pay") }));
               });
@@ -636,4 +641,27 @@ function StockAdvicePanel({ ct }: { ct: Contract }) {
       {ct.colors.some((c) => !c.color.trim()) && <p className="mt-1 text-xs text-muted">※色が未記入の部位は、色の合う在庫を探せません。上の「色」を入れてください。</p>}
     </div>
   );
+}
+
+/** 下書きの契約に、ANDONの契約日・着工日・完工日を自動で入れる（空いている所だけ。契約日は手で直していなければ） */
+function AndonDateFill({ ct }: { ct: Contract }) {
+  const s = useAppState()!;
+  const ax = andonDates(s.andonTracks.find((t) => t.caseId === ct.caseId));
+  const end = ax.endDate ?? (ax.endMonth ? monthEnd(ax.endMonth) : undefined);
+  const need = (ax.contractDate && !ct.contractDateSet && ct.contractDate !== ax.contractDate) || (ax.startDate && !ct.startDate) || (end && !ct.endDate);
+  useEffect(() => {
+    if (!need) return;
+    patchContract(
+      ct.id,
+      (c) => {
+        if (ax.contractDate && !c.contractDateSet) c.contractDate = ax.contractDate;
+        if (ax.startDate && !c.startDate) c.startDate = ax.startDate;
+        if (end && !c.endDate) c.endDate = end;
+      },
+      "ANDONの契約日・工期を自動で入力",
+    );
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [need]);
+  if (!ax.from.length) return null;
+  return <div className="mb-3 rounded-xl bg-info/10 px-3 py-2 text-sm text-info">🏮 ANDONの内容（{ax.from.join("・")}）から入れています。確かめて、違っていたら直してください。</div>;
 }
