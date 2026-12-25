@@ -17,6 +17,7 @@ import { SalesKpiCard } from "@/components/home/SalesKpiCard";
 import { HomeAgenda } from "@/components/HomeAgenda";
 import { approvalQueue } from "@/lib/domain/approvals";
 import { urgentTasks, groupTasks, type Task } from "@/lib/domain/tasks";
+import { orderByOf, pendingOrders, promoAlert } from "@/lib/domain/promo";
 import { QuickAddTask, TaskEditModal, TaskRow } from "@/components/tasks/TaskWidgets";
 import { currentProcess, PHASE_ICONS, PHASES, phaseOf, stagnationDays } from "@/lib/domain/andon";
 
@@ -265,6 +266,28 @@ export default function Home() {
           </ul>
         )}
       </Link>
+
+      {(() => {
+        const today = todayIso();
+        const due = pendingOrders(s.promos ?? [], today).filter((e) => promoAlert(e, today));
+        if (!due.length) return null;
+        return (
+          <Link href="/promo" className="mb-6 block rounded-3xl border border-warn/50 bg-warn/10 p-4 transition hover:shadow-md md:p-5">
+            <div className="flex items-center justify-between gap-2">
+              <div className="font-semibold">📣 チラシ業者への依頼がまだ（{due.length}件）</div>
+              <span className="text-sm text-accent">販促カレンダー ›</span>
+            </div>
+            <ul className="mt-2 space-y-1 text-sm">
+              {due.slice(0, 4).map((e) => (
+                <li key={e.id} className="flex flex-wrap gap-x-2">
+                  <span>{jpDate(e.date)} {e.area}「{e.flyer}」{e.method}</span>
+                  <span className={cx("ml-auto", promoAlert(e, today) === "overdue" ? "text-danger" : "text-warn")}>依頼期限 {jpDate(orderByOf(e))}</span>
+                </li>
+              ))}
+            </ul>
+          </Link>
+        );
+      })()}
 
       {mqOk && (
         <Link href="/mq" className="group mb-6 block rounded-3xl bg-accent p-5 text-accent-fg shadow-sm transition hover:shadow-lg active:scale-[.99] md:p-6">

@@ -250,11 +250,23 @@ async function createBaseSeed(): Promise<AppState> {
     mqBooks: [],
     andonTracks: [],
     tasks: demoTasks(t),
+    promos: demoPromos(t),
     andonConfig: structuredClone(DEFAULT_ANDON_CONFIG),
   };
 }
 
 /** デモ用のタスク（架空） */
+/** デモ用の販促予定（架空） */
+function demoPromos(t: string): import("../domain/promo").PromoEvent[] {
+  const d = (n: number) => { const x = new Date(); x.setDate(x.getDate() + n); return `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}`; };
+  const P = (id: string, p: Partial<import("../domain/promo").PromoEvent>) => ({ id, date: d(14), area: "富士吉田市", flyer: "外壁塗装キャンペーン", method: "折込" as const, cost: 0, createdAt: t, updatedAt: t, ...p });
+  return [
+    P("pr-demo1", { date: d(5), area: "富士吉田市 下吉田", flyer: "冬の外壁塗装キャンペーン", method: "折込", qty: 8000, cost: 48000, vendor: "架空印刷", ordered: true, orderedAt: t }),
+    P("pr-demo2", { date: d(12), area: "富士河口湖町", flyer: "屋根点検無料", method: "ポスティング", qty: 3000, cost: 27000, vendor: "架空ポスティング" }),
+    P("pr-demo3", { date: d(30), area: "都留市", flyer: "見学会のお知らせ", method: "折込", qty: 6000, cost: 36000 }),
+  ];
+}
+
 function demoTasks(t: string): import("../domain/tasks").Task[] {
   const d = (n: number) => new Date(Date.now() + n * 86400000).toISOString().slice(0, 10);
   const T = (id: string, title: string, p: Partial<import("../domain/tasks").Task>) => ({ id, title, assigneeId: "u-president", requestedById: "u-president", createdAt: t, updatedAt: t, ...p });

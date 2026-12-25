@@ -34,6 +34,7 @@ const GROUPS: { title: string; items: NavItem[] }[] = [
       { href: "/follow", label: "追客ボード", icon: "☎" },
       { href: "/line", label: "LINE送信", icon: "💬" },
       { href: "/after", label: "アフター", icon: "♡" },
+      { href: "/promo", label: "販促カレンダー", icon: "📣" },
     ],
   },
   {

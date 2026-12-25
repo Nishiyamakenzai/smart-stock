@@ -6,6 +6,7 @@
  * - 本番では Repository 層を Supabase 実装に差し替える（docs/DESIGN.md 参照）
  */
 import type { Task } from "../domain/tasks";
+import type { PromoEvent } from "../domain/promo";
 import { useSyncExternalStore } from "react";
 import type {
   AiUsage,
@@ -39,7 +40,7 @@ import type { AndonConfig, AndonTrack } from "../domain/andon";
 import { idb } from "./idb";
 import { nowIso, uid } from "../util/id";
 
-export const SCHEMA_VERSION = 6;
+export const SCHEMA_VERSION = 7;
 
 export interface AppState {
   schemaVersion: number;
@@ -82,6 +83,8 @@ export interface AppState {
   andonConfig: AndonConfig;
   // ── v6：タスク管理 ──
   tasks: Task[];
+  /** 販促計画カレンダー（チラシの折込・ポスティング） */
+  promos: PromoEvent[];
 }
 
 /** 古い形式の保存データを最新形式に移行する（入力済みのデータは消さない） */
@@ -127,6 +130,10 @@ async function migrate(s: AppState): Promise<AppState> {
   if (s.schemaVersion === 5) {
     s.tasks ??= [];
     s.schemaVersion = 6;
+  }
+  if (s.schemaVersion === 6) {
+    s.promos ??= [];
+    s.schemaVersion = 7;
   }
   return s;
 }

@@ -30,6 +30,7 @@ export const COLLECTIONS = [
   "mqBooks",
   "andonTracks",
   "tasks",
+  "promos",
 ] as const satisfies readonly (keyof AppState)[];
 export type CollectionKey = (typeof COLLECTIONS)[number];
 

@@ -1,0 +1,370 @@
+"use client";
+import { useMemo, useState } from "react";
+import { useAppState } from "@/lib/store/state";
+import { useMe } from "@/lib/store/selectors";
+import { Badge, Button, Callout, Card, cx, Empty, Field, Input, Modal, NumberInput, PageHeader, Textarea } from "@/components/ui";
+import { addDays, jpDate, todayIso } from "@/lib/util/id";
+import { DEFAULT_AREAS, defaultOrderBy, monthGrid, monthSummary, orderByOf, pendingOrders, PROMO_METHODS, promoAlert, shiftMonth, type PromoEvent, type PromoMethod } from "@/lib/domain/promo";
+import { addPromo, deletePromo, savePromoEvent, togglePromoOrdered, type PromoDraft } from "@/lib/store/actions-promo";
+import { bookOf, savePromo } from "@/lib/store/actions-mq";
+import { defaultPromoItem, fmt1, fyOf, monthIndexOf, r1 } from "@/lib/domain/mq";
+
+const WD = ["日", "月", "火", "水", "木", "金", "土"];
+const METHOD_CLS: Record<PromoMethod, string> = {
+  折込: "bg-sky-100 text-sky-900 border-sky-300 dark:bg-sky-900/40 dark:text-sky-100 dark:border-sky-700",
+  ポスティング: "bg-amber-100 text-amber-900 border-amber-300 dark:bg-amber-900/40 dark:text-amber-100 dark:border-amber-700",
+};
+const yen = (n: number) => `${Math.round(n || 0).toLocaleString()}円`;
+const ymLabel = (ym: string) => `${Number(ym.slice(0, 4))}年${Number(ym.slice(5, 7))}月`;
+
+export default function PromoPage() {
+  const s = useAppState()!;
+  const { can } = useMe();
+  const today = todayIso();
+  const [ym, setYm] = useState(today.slice(0, 7));
+  const [edit, setEdit] = useState<{ id?: string; date: string } | null>(null);
+  const list = useMemo(() => s.promos ?? [], [s.promos]);
+  const byDay = useMemo(() => {
+    const m = new Map<string, PromoEvent[]>();
+    for (const e of [...list].sort((a, b) => a.area.localeCompare(b.area))) m.set(e.date, [...(m.get(e.date) ?? []), e]);
+    return m;
+  }, [list]);
+  const month = list.filter((e) => e.date.startsWith(ym)).sort((a, b) => a.date.localeCompare(b.date));
+  const sum = monthSummary(list, ym);
+  const pending = pendingOrders(list, today);
+  const alerts = pending.filter((e) => promoAlert(e, today));
+
+  return (
+    <div>
+      <PageHeader
+        title="販促計画カレンダー"
+        subtitle="いつ・どのエリアに・何のチラシを・折込かポスティングで配るか、費用はいくらかを先に入れておきます。チラシ業者へ依頼したらチェックを付けてください。依頼がまだのものは、期限（配る日の10日前・変更できます）が近づくとホームにも出ます。"
+        actions={
+          <Button variant="primary" onClick={() => setEdit({ date: ym === today.slice(0, 7) ? today : `${ym}-01` })}>
+            ＋ 予定を追加
+          </Button>
+        }
+      />
+
+      {alerts.length > 0 && (
+        <div className="mb-4">
+          <Callout tone="warn" title={`チラシ業者への依頼がまだのものが ${alerts.length}件 あります`}>
+            <ul className="mt-1 space-y-1">
+              {alerts.map((e) => (
+                <li key={e.id} className="flex flex-wrap items-center gap-2">
+                  <OrderCheck e={e} />
+                  <button type="button" className="text-left underline-offset-2 hover:underline" onClick={() => setEdit({ id: e.id, date: e.date })}>
+                    {jpDate(e.date)} {e.area}「{e.flyer}」{e.method}
+                  </button>
+                  <Badge tone={promoAlert(e, today) === "overdue" ? "danger" : "warn"}>依頼期限 {jpDate(orderByOf(e))}</Badge>
+                </li>
+              ))}
+            </ul>
+          </Callout>
+        </div>
+      )}
+
+      <Card>
+        <div className="mb-3 flex flex-wrap items-center gap-2">
+          <Button size="sm" onClick={() => setYm(shiftMonth(ym, -1))} aria-label="前の月">
+            ‹
+          </Button>
+          <div className="min-w-28 text-center text-lg font-bold">{ymLabel(ym)}</div>
+          <Button size="sm" onClick={() => setYm(shiftMonth(ym, 1))} aria-label="次の月">
+            ›
+          </Button>
+          {ym !== today.slice(0, 7) && (
+            <Button size="sm" variant="ghost" onClick={() => setYm(today.slice(0, 7))}>
+              今月
+            </Button>
+          )}
+          <div className="ml-auto flex flex-wrap gap-1.5 text-xs">
+            {PROMO_METHODS.map((m) => (
+              <span key={m} className={cx("rounded-md border px-2 py-0.5", METHOD_CLS[m])}>
+                {m}
+              </span>
+            ))}
+          </div>
+        </div>
+        <div className="mb-3 grid grid-cols-2 gap-2 md:grid-cols-4">
+          <MiniStat label="この月の予定" value={`${sum.count}件`} sub={sum.qty ? `${sum.qty.toLocaleString()}枚` : undefined} />
+          <MiniStat label="この月の費用" value={yen(sum.cost)} sub={`折込 ${yen(sum.insert)}・ポスティング ${yen(sum.posting)}`} />
+          <MiniStat label="業者へ依頼まだ" value={`${sum.notOrdered}件`} tone={sum.notOrdered ? "warn" : undefined} />
+          {can("mq.view") ? <MqBudget ym={ym} cost={sum.cost} /> : <MiniStat label="依頼済み" value={`${sum.count - sum.notOrdered}件`} />}
+        </div>
+
+        <div>
+          <div className="grid grid-cols-7 gap-px overflow-hidden rounded-xl border border-line bg-line">
+            {WD.map((w, i) => (
+              <div key={w} className={cx("bg-surface-2 py-1.5 text-center text-xs font-semibold", i === 0 && "text-danger", i === 6 && "text-info")}>
+                {w}
+              </div>
+            ))}
+            {monthGrid(ym).map(({ iso, inMonth }) => {
+              const evs = byDay.get(iso) ?? [];
+              return (
+                <div
+                  key={iso}
+                  role="button"
+                  tabIndex={0}
+                  aria-label={`${jpDate(iso)}に予定を追加`}
+                  onClick={() => setEdit({ date: iso })}
+                  onKeyDown={(k) => k.key === "Enter" && setEdit({ date: iso })}
+                  className={cx("min-h-16 cursor-pointer bg-surface p-0.5 align-top sm:min-h-24 sm:p-1 transition hover:bg-surface-2", !inMonth && "opacity-45")}
+                >
+                  <div className={cx("mb-0.5 text-right text-xs", iso === today && "font-bold text-accent")}>
+                    {iso === today ? <span className="rounded-full bg-accent px-1.5 text-accent-fg">{Number(iso.slice(8))}</span> : Number(iso.slice(8))}
+                  </div>
+                  <div className="space-y-0.5">
+                    {evs.map((e) => (
+                      <button
+                        key={e.id}
+                        type="button"
+                        onClick={(x) => {
+                          x.stopPropagation();
+                          setEdit({ id: e.id, date: e.date });
+                        }}
+                        className={cx("block w-full truncate rounded-md border px-0.5 py-0.5 text-center text-[11px] leading-tight sm:px-1 sm:text-left", METHOD_CLS[e.method])}
+                        title={`${e.area}「${e.flyer}」${e.method} ${yen(e.cost)}${e.ordered ? "（依頼済み）" : "（依頼まだ）"}`}
+                      >
+                        <span className={cx("mr-0.5", e.ordered ? "text-ok" : promoAlert(e, today) ? "text-danger" : "opacity-60")}>{e.ordered ? "✓" : "○"}</span>
+                        <span className="hidden sm:inline">{e.area} {e.flyer}</span>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </div>
+        <p className="mt-2 text-xs text-muted">日付を押すとその日に予定を追加、予定を押すと直せます（スマホではしるしだけ出ます。中身は下の一覧で見られます）。✓＝業者へ依頼済み、○＝まだ（赤は依頼期限が近い・過ぎている）。</p>
+      </Card>
+
+      <Card title={`${ymLabel(ym)}の予定（${month.length}件）`} className="mt-4">
+        {month.length === 0 ? (
+          <Empty icon="📣" title="この月の予定はまだありません">「＋ 予定を追加」か、カレンダーの日付を押して入れてください。</Empty>
+        ) : (
+          <PromoTable list={month} today={today} onEdit={(e) => setEdit({ id: e.id, date: e.date })} />
+        )}
+      </Card>
+
+      {pending.length > 0 && (
+        <Card title={`業者へ依頼がまだの予定（これから配るもの・${pending.length}件）`} className="mt-4">
+          <PromoTable list={pending} today={today} onEdit={(e) => setEdit({ id: e.id, date: e.date })} />
+        </Card>
+      )}
+
+      {edit && <PromoModal id={edit.id} date={edit.date} list={list} onClose={() => setEdit(null)} />}
+    </div>
+  );
+}
+
+function MiniStat({ label, value, sub, tone }: { label: string; value: string; sub?: string; tone?: "warn" }) {
+  return (
+    <div className={cx("rounded-2xl border border-line bg-surface p-3", tone === "warn" && "border-warn/50 bg-warn/10")}>
+      <div className="text-xs text-muted">{label}</div>
+      <div className="num text-lg font-bold">{value}</div>
+      {sub && <div className="truncate text-[11px] text-muted">{sub}</div>}
+    </div>
+  );
+}
+
+/** 経営管理（販促計画）のチラシ・DM予算と比べる */
+function MqBudget({ ym, cost }: { ym: string; cost: number }) {
+  const s = useAppState()!;
+  const fy = fyOf(ym);
+  const i = monthIndexOf(ym);
+  const book = bookOf(s, fy);
+  const budget = (book.promo.monthly[i] ?? defaultPromoItem()).adFlyer || 0;
+  const man = r1(cost / 10000);
+  const apply = () => {
+    if (!confirm(`経営管理の販促計画（${ym.slice(5)}月のチラシ・DM）を ${fmt1(budget)}万 → ${fmt1(man)}万 にします。よろしいですか？`)) return;
+    const next = structuredClone(book.promo);
+    next.monthly[i] = { ...(next.monthly[i] ?? defaultPromoItem()), adFlyer: man };
+    savePromo(fy, next);
+  };
+  return (
+    <div className="rounded-2xl border border-line bg-surface p-3">
+      <div className="text-xs text-muted">経営管理のチラシ・DM予算</div>
+      <div className={cx("num text-lg font-bold", man > budget && budget > 0 && "text-danger")}>{fmt1(budget)}万</div>
+      {man !== budget && (
+        <button type="button" onClick={apply} className="text-[11px] text-accent underline">
+          予定の合計 {fmt1(man)}万 にする
+        </button>
+      )}
+    </div>
+  );
+}
+
+function OrderCheck({ e }: { e: PromoEvent }) {
+  return (
+    <label className="inline-flex cursor-pointer items-center gap-1.5 text-sm" onClick={(x) => x.stopPropagation()}>
+      <input type="checkbox" className="h-5 w-5 accent-[var(--ok)]" checked={!!e.ordered} onChange={() => togglePromoOrdered(e.id)} aria-label={`${e.flyer}を業者へ依頼済みにする`} />
+      <span className={cx("whitespace-nowrap", e.ordered ? "text-ok" : "text-muted")}>{e.ordered ? "依頼済み" : "依頼まだ"}</span>
+    </label>
+  );
+}
+
+function PromoTable({ list, today, onEdit }: { list: PromoEvent[]; today: string; onEdit: (e: PromoEvent) => void }) {
+  const s = useAppState()!;
+  const who = (id?: string) => s.users.find((u) => u.id === id)?.name;
+  return (
+    <div className="overflow-x-auto">
+      <table className="w-full min-w-[760px] text-sm">
+        <thead>
+          <tr className="border-b border-line text-left text-xs text-muted">
+            <th className="py-2 pr-2">業者へ依頼</th>
+            <th className="py-2 pr-2">配る日</th>
+            <th className="py-2 pr-2">エリア</th>
+            <th className="py-2 pr-2">チラシ</th>
+            <th className="py-2 pr-2">方法</th>
+            <th className="py-2 pr-2 text-right">枚数</th>
+            <th className="py-2 pr-2 text-right">費用</th>
+            <th className="py-2 pr-2">業者</th>
+            <th className="py-2 pr-2">依頼期限</th>
+            <th />
+          </tr>
+        </thead>
+        <tbody className="divide-y divide-line">
+          {list.map((e) => {
+            const al = promoAlert(e, today);
+            return (
+              <tr key={e.id} className={cx(e.date < today && "opacity-60")}>
+                <td className="py-2 pr-2">
+                  <OrderCheck e={e} />
+                  {e.ordered && e.orderedAt && <div className="text-[11px] text-muted">{jpDate(e.orderedAt.slice(0, 10))}{who(e.orderedBy) ? `・${who(e.orderedBy)}` : ""}</div>}
+                </td>
+                <td className="whitespace-nowrap py-2 pr-2">{jpDate(e.date)}</td>
+                <td className="py-2 pr-2">{e.area}</td>
+                <td className="py-2 pr-2 font-medium">{e.flyer}</td>
+                <td className="py-2 pr-2">
+                  <span className={cx("whitespace-nowrap rounded-md border px-1.5 py-0.5 text-xs", METHOD_CLS[e.method])}>{e.method}</span>
+                </td>
+                <td className="num py-2 pr-2 text-right">{e.qty ? e.qty.toLocaleString() : "—"}</td>
+                <td className="num py-2 pr-2 text-right">{yen(e.cost)}</td>
+                <td className="py-2 pr-2">{e.vendor || "—"}</td>
+                <td className="whitespace-nowrap py-2 pr-2">{e.ordered ? "—" : <Badge tone={al === "overdue" ? "danger" : al === "soon" ? "warn" : "neutral"}>{jpDate(orderByOf(e))}</Badge>}</td>
+                <td className="py-2 text-right">
+                  <Button size="sm" variant="ghost" className="whitespace-nowrap" onClick={() => onEdit(e)}>
+                    直す
+                  </Button>
+                </td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+    </div>
+  );
+}
+
+function PromoModal({ id, date, list, onClose }: { id?: string; date: string; list: PromoEvent[]; onClose: () => void }) {
+  const cur = id ? list.find((x) => x.id === id) : undefined;
+  const [v, setV] = useState<PromoDraft>(() =>
+    cur
+      ? { date: cur.date, area: cur.area, flyer: cur.flyer, method: cur.method, qty: cur.qty, cost: cur.cost, vendor: cur.vendor, orderBy: cur.orderBy, ordered: cur.ordered, note: cur.note }
+      : { date, area: "", flyer: "", method: "折込", qty: undefined, cost: 0, vendor: "", orderBy: undefined, ordered: false, note: "" },
+  );
+  const uniq = (xs: (string | undefined)[]) => [...new Set(xs.filter((x): x is string => !!x && !!x.trim()))];
+  const areas = uniq([...list.map((e) => e.area), ...DEFAULT_AREAS]);
+  const flyers = uniq(list.map((e) => e.flyer));
+  const vendors = uniq(list.map((e) => e.vendor));
+  const ok = !!v.date && !!v.area.trim() && !!v.flyer.trim();
+  const orderBy = v.orderBy || defaultOrderBy(v.date);
+  const unit = v.qty && v.cost ? v.cost / v.qty : 0;
+  const save = () => {
+    const d: PromoDraft = { ...v, area: v.area.trim(), flyer: v.flyer.trim(), vendor: v.vendor?.trim() || undefined, note: v.note?.trim() || undefined, qty: v.qty || undefined, cost: Math.max(0, Math.round(v.cost || 0)) };
+    if (cur) savePromoEvent(cur.id, d);
+    else addPromo(d);
+    onClose();
+  };
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={cur ? "販促の予定を直す" : "販促の予定を追加"}
+      footer={
+        <>
+          {cur && (
+            <Button
+              variant="ghost"
+              className="mr-auto text-danger"
+              onClick={() => {
+                if (confirm(`「${cur.flyer}」（${jpDate(cur.date)}）の予定を削除しますか？`)) {
+                  deletePromo(cur.id);
+                  onClose();
+                }
+              }}
+            >
+              削除
+            </Button>
+          )}
+          <Button variant="ghost" onClick={onClose}>
+            やめる
+          </Button>
+          <Button variant="primary" disabled={!ok} onClick={save}>
+            保存する
+          </Button>
+        </>
+      }
+    >
+      <div className="grid gap-3 sm:grid-cols-2">
+        <Field label="配る日">
+          <Input type="date" value={v.date} onChange={(e) => setV({ ...v, date: e.target.value })} />
+        </Field>
+        <Field label="方法">
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-surface-2 p-1">
+            {PROMO_METHODS.map((m) => (
+              <button key={m} type="button" onClick={() => setV({ ...v, method: m })} className={cx("h-9 rounded-lg text-sm font-semibold", v.method === m ? "bg-surface shadow" : "text-muted")}>
+                {m}
+              </button>
+            ))}
+          </div>
+        </Field>
+        <Field label="エリア" hint="市町村や地区（例：富士吉田市 下吉田）">
+          <Input list="promo-areas" value={v.area} onChange={(e) => setV({ ...v, area: e.target.value })} placeholder="エリア" />
+          <datalist id="promo-areas">
+            {areas.map((a) => (
+              <option key={a} value={a} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label="チラシ" hint="何のチラシか（例：冬の外壁塗装キャンペーン）">
+          <Input list="promo-flyers" value={v.flyer} onChange={(e) => setV({ ...v, flyer: e.target.value })} placeholder="チラシの名前" />
+          <datalist id="promo-flyers">
+            {flyers.map((a) => (
+              <option key={a} value={a} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label="枚数">
+          <NumberInput value={v.qty ?? null} step={100} min={0} placeholder="例：5000" onChange={(x) => setV({ ...v, qty: x ?? undefined })} />
+        </Field>
+        <Field label="費用（円）" hint={unit ? `1枚あたり 約${unit.toFixed(1)}円` : undefined}>
+          <NumberInput value={v.cost || null} step={1000} min={0} placeholder="例：30000" onChange={(x) => setV({ ...v, cost: x ?? 0 })} />
+        </Field>
+        <Field label="チラシ業者">
+          <Input list="promo-vendors" value={v.vendor ?? ""} onChange={(e) => setV({ ...v, vendor: e.target.value })} placeholder="頼む業者" />
+          <datalist id="promo-vendors">
+            {vendors.map((a) => (
+              <option key={a} value={a} />
+            ))}
+          </datalist>
+        </Field>
+        <Field label="業者へ依頼する期限" hint={v.orderBy ? undefined : "空なら配る日の10日前"}>
+          <Input type="date" value={orderBy} onChange={(e) => setV({ ...v, orderBy: e.target.value && e.target.value !== defaultOrderBy(v.date) ? e.target.value : undefined })} />
+        </Field>
+        <Field label="メモ" className="sm:col-span-2">
+          <Textarea value={v.note ?? ""} onChange={(e) => setV({ ...v, note: e.target.value })} placeholder="入稿データの場所、新聞の種類、配布の条件など" />
+        </Field>
+        <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-line p-3 sm:col-span-2">
+          <input type="checkbox" className="h-5 w-5 accent-[var(--ok)]" checked={!!v.ordered} onChange={(e) => setV({ ...v, ordered: e.target.checked })} />
+          <span className="font-semibold">チラシ業者へ依頼した</span>
+          {cur?.ordered && cur.orderedAt && <span className="text-xs text-muted">（{jpDate(cur.orderedAt.slice(0, 10))}）</span>}
+        </label>
+      </div>
+      {!v.ordered && v.date && orderBy < todayIso() && v.date >= todayIso() && <p className="mt-2 text-sm text-danger">依頼期限（{jpDate(orderBy)}）を過ぎています。早めに業者へ依頼してください。</p>}
+      {v.date && v.date < addDays(todayIso(), 0) && !cur && <p className="mt-2 text-xs text-muted">過去の日付です（実績として残す場合はこのまま保存できます）。</p>}
+    </Modal>
+  );
+}

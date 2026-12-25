@@ -234,6 +234,7 @@ function ownerEmptyState(member: Member): AppState {
     mqBooks: [],
     andonTracks: [],
     tasks: [],
+    promos: [],
     andonConfig: structuredClone(DEFAULT_ANDON_CONFIG),
   };
 }
