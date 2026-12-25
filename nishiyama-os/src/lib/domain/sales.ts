@@ -53,9 +53,12 @@ export function splitPayments(total: number, terms: { label: string; rate: numbe
 /** 契約金額（見積の金額から、契約時の値引きを引いたもの） */
 export function contractFigures(plan: EstimatePlan, settings: EstimateSettings) {
   const t = computePlanTotals(plan, settings);
-  const cd = Math.max(0, Math.min(t.net, Math.round(plan.contractDiscount ?? 0)));
+  const fixed = plan.contractTotal && plan.contractTotal > 0 ? Math.round(plan.contractTotal) : 0;
+  // 税込で手で決めた金額：税抜は割り戻し（端数は税抜側を切り捨て）、差は「調整」（＋にも－にもなる）
+  const fixedSub = fixed ? Math.round(fixed / (1 + settings.taxRate)) : 0;
+  const cd = fixed ? t.net - fixedSub : Math.max(0, Math.min(t.net, Math.round(plan.contractDiscount ?? 0)));
   const subtotal = t.net - cd;
-  const tax = cd ? roundBy(subtotal * settings.taxRate, settings.taxRounding) : t.tax;
+  const tax = fixed ? fixed - fixedSub : cd ? roundBy(subtotal * settings.taxRate, settings.taxRounding) : t.tax;
   const cost = t.costKnown ? t.cost : null;
   const profit = subtotal - t.cost;
   return {

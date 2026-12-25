@@ -16,6 +16,18 @@ describe("契約時の値引き", () => {
     expect(f.profit).toBe(900_000);
     expect(f.margin).toBeCloseTo(0.45);
   });
+  it("契約金額（税込）を手で決める：1円ずれを150万円に直す（上げることもできる）", () => {
+    const pl: EstimatePlan = { ...plan(), lines: [L({ unitPrice: 1_363_636, costUnitPrice: 400_000 })], contractTotal: 1_500_000 };
+    const f = contractFigures(pl, DEFAULT_SETTINGS);
+    expect(f.estimateTotal).toBe(1_499_999);
+    expect(f.total).toBe(1_500_000);
+    expect(f.subtotal).toBe(1_363_636);
+    expect(f.tax).toBe(136_364);
+    expect(f.profit).toBe(963_636);
+    const up = contractFigures({ ...pl, contractTotal: 1_500_001 }, DEFAULT_SETTINGS);
+    expect(up.total).toBe(1_500_001);
+    expect(up.subtotal - up.estimateNet).toBe(1);
+  });
   it("値引きなしなら見積の金額のまま", () => {
     const f = contractFigures(plan(), DEFAULT_SETTINGS);
     expect(f.total).toBe(2_255_000);

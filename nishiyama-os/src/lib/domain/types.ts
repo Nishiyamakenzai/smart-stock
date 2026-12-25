@@ -761,6 +761,8 @@ export interface EstimatePlan {
   costVendorId?: string;
   /** 契約時の値引き（税抜・円）。見積書の金額はそのままで、契約金額だけ下げる */
   contractDiscount?: number;
+  /** 契約金額（税込）を手で決めたとき（取り込んだ見積で1円ずれた時など）。税抜・消費税はここから割り戻す */
+  contractTotal?: number;
 }
 
 export type EstimateStatus = "下書き" | "承認待ち" | "承認済" | "差戻し" | "提出済" | "失効";
