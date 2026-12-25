@@ -548,8 +548,8 @@ function ActionSheet({
   const [reason, setReason] = useState("");
   const [lostReason, setLostReason] = useState("");
   const names = pending.ids.map((pid) => track.processes.find((p) => p.id === pid)?.name).filter(Boolean);
-  const required = pending.action === "skip" || (pending.lost && !lostReason);
-  const ok = pending.lost ? !!lostReason : pending.action === "skip" ? !!reason.trim() : true;
+  const required = !!pending.lost && !lostReason;
+  const ok = pending.lost ? !!lostReason : true;
   const label = pending.lost ? "失注" : ACTION_LABEL[pending.action];
   return (
     <Modal
@@ -581,7 +581,7 @@ function ActionSheet({
           </Field>
         )}
         {pending.action !== "reopen" && (
-          <Field label={pending.action === "skip" ? "不要の理由（必須）" : pending.lost ? "詳細" : pending.action === "problem" ? "問題の内容" : "コメント"}>
+          <Field label={pending.action === "skip" ? "不要の理由（任意）" : pending.lost ? "詳細" : pending.action === "problem" ? "問題の内容" : "コメント"}>
             <Textarea rows={3} value={reason} onChange={(e) => setReason(e.target.value)} placeholder={required ? "理由を入力" : "任意"} />
           </Field>
         )}
