@@ -203,6 +203,27 @@ export interface Assignment {
 
 /** 屋根塗装だけの現場の外注諸経費（現場管理費・廃材処分費 一式）の標準 */
 export const ROOF_ONLY_OVERHEAD = 5000;
+/** 雨戸・戸袋の外注単価（1枚あたり）。業者の単価表に雨戸の単価が無いときに使う */
+export const AMADO_PER_SHEET = 1000;
+const isAmadoItem = (it: VendorPriceItem) => it.rule === "keywords" && it.keywords.some((k) => /雨戸|戸袋/.test(k));
+
+/**
+ * 見積の行を拾う順の単価表：
+ * 雨戸・戸袋は付帯部一式に混ぜず、必ず別の行（1枚いくら）にする。単価表に雨戸の単価が無ければ 1枚1,000円。
+ */
+export function pickOrder(vendor: Pick<Subcontractor, "priceList">, amadoPerSheet = AMADO_PER_SHEET): VendorPriceItem[] {
+  const list = vendor.priceList;
+  const own = list.find((it) => isAmadoItem(it) && it.unitPrice > 0);
+  const amado: VendorPriceItem = own ?? { id: "amado", name: "雨戸・戸袋", rule: "keywords", keywords: ["雨戸", "戸袋"], unit: "枚", unitPrice: amadoPerSheet, mode: "sum" };
+  return [amado, ...list.filter((it) => it !== own && !isAmadoItem(it))];
+}
+
+/** 付帯部一式の名前に、見積に書いてある項目を入れる（例：付帯部一式（軒天/破風板・鼻隠し/水切り）） */
+export function lumpName(itemName: string, hit: Pick<EstimateLine, "name">[]): string {
+  const base = itemName.replace(/[（(].*$/, "").trim() || itemName;
+  const names = [...new Set(hit.map((l) => normalizeJa(l.name).replace(/(塗装|塗り替え|塗替え?)$/, "").trim()).filter(Boolean))];
+  return names.length ? `${base}（${names.join("/")}）` : itemName;
+}
 const isOverhead = (name: string) => /諸経費|管理費|廃材|処分費/.test(normalizeJa(name));
 /** 外壁の塗装がなく、屋根の塗装だけの現場か */
 export function isRoofOnly(est: Pick<EstimateLine, "name" | "category" | "spec" | "unit" | "paintId" | "qty" | "unitPrice">[]): boolean {
@@ -287,7 +308,7 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats
   const skipped: VendorDraft["skipped"] = [];
   let roofWash = 0;
   let roofPaint = false;
-  for (const item of vendor.priceList) {
+  for (const item of pickOrder(vendor)) {
     if (item.rule === "always") {
       // 諸経費は現場によって変える（屋根塗装だけなら標準 一式5,000円）。発注書の案・作成後のどちらでも直せる
       if (roofOnly && isOverhead(item.name) && roofOnlyOverhead < item.unitPrice) {
@@ -304,7 +325,7 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats
     const basis = `見積：${hit.map((l) => normalizeJa(l.name)).join("・")}`;
     if (item.rule === "roof-paint") roofPaint = true;
     if (item.mode === "lump") {
-      lines.push({ id: `sol-${item.id}`, name: item.name, qty: 1, unit: item.unit || "式", unitPrice: item.unitPrice, basis });
+      lines.push({ id: `sol-${item.id}`, name: item.rule === "accessory" ? lumpName(item.name, hit) : item.name, qty: 1, unit: item.unit || "式", unitPrice: item.unitPrice, basis });
       continue;
     }
     const counted = hit.filter((l) => l.qty !== null && sameUnit(l.unit, item.unit));
@@ -320,7 +341,7 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats
       if (roof > 0) roofWash = roof;
       if (roof > 0 && wall && !name.includes("※")) name = `${name}※内屋根面積${roof}${item.unit}`;
     }
-    lines.push({ id: `sol-${item.id}`, name, qty, unit: item.unit, unitPrice: item.unitPrice, basis });
+    lines.push({ id: `sol-${item.id}`, name, qty, unit: item.unit, unitPrice: item.unitPrice, basis: item.id === "amado" ? `${basis}（雨戸・戸袋は1枚${item.unitPrice.toLocaleString()}円・直せます）` : basis });
   }
   // 単価表にない行
   for (const l of est) {
@@ -445,8 +466,9 @@ export const DEFAULT_ORDER_NOTES = [
  * 1式の項目は「金額 ÷ 見積の数量」にして1単位あたりに直す。
  */
 export function vendorUnitCost(vendor: Subcontractor, line: EstimateLine, coats: CoatsChoice = {}, allLines?: EstimateLine[]): { unitCost: number; item: string } | null {
-  const first = (l: EstimateLine) => vendor.priceList.find((it) => it.rule !== "always" && matches(it, l, coats));
-  for (const item of vendor.priceList) {
+  const items = pickOrder(vendor);
+  const first = (l: EstimateLine) => items.find((it) => it.rule !== "always" && matches(it, l, coats));
+  for (const item of items) {
     if (item.rule === "always") continue;
     if (!matches(item, line, coats)) continue;
     const q = line.qty ?? 0;

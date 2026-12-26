@@ -132,8 +132,30 @@ describe("付帯部は一式（行ごとに原価をつけない）", () => {
   });
   it("発注書でも付帯部は1行・一式5万円", () => {
     const d = linesForVendor(v, lines);
-    const acc = d.lines.filter((l) => l.name === "付帯部一式");
+    const acc = d.lines.filter((l) => l.name.startsWith("付帯部一式"));
     expect(acc).toHaveLength(1);
-    expect(acc[0]).toMatchObject({ qty: 1, unitPrice: 50000 });
+    expect(acc[0]).toMatchObject({ name: "付帯部一式（軒天/雨樋/破風・鼻隠し/水切り）", qty: 1, unitPrice: 50000 });
+  });
+
+  it("付帯部一式の名前は見積にある項目だけ。雨戸・戸袋は単価表に無くても別の行で1枚1,000円", () => {
+    const v2 = {
+      ...vendor,
+      priceList: [{ id: "acc", name: "付帯部一式（軒天/樋/破風/水切/シャッターボックス/庇など）", rule: "accessory", keywords: [], unit: "式", unitPrice: 50000, mode: "lump" }],
+    } as unknown as Subcontractor;
+    const est = [
+      L({ name: "軒天塗装", category: "付帯塗装工事", unit: "㎡", qty: 20, unitPrice: 1200 }),
+      L({ name: "破風板・鼻隠し塗装", category: "付帯塗装工事", unit: "m", qty: 30, unitPrice: 1100 }),
+      L({ name: "水切り", category: "付帯塗装工事", unit: "m", qty: 20, unitPrice: 500 }),
+      L({ name: "雨戸・戸袋", category: "付帯塗装工事", unit: "枚", qty: 5, unitPrice: 4000 }),
+      L({ name: "スリムダクト・庇", category: "付帯塗装工事", unit: "式", qty: 1, unitPrice: 20000 }),
+    ];
+    const d = linesForVendor(v2, est);
+    expect(d.lines.find((l) => l.name.startsWith("付帯部一式"))?.name).toBe("付帯部一式（軒天/破風板・鼻隠し/水切り/スリムダクト・庇）");
+    expect(d.lines.find((l) => l.name === "雨戸・戸袋")).toMatchObject({ qty: 5, unit: "枚", unitPrice: 1000 });
+    // 見積の原価でも、雨戸は付帯部の5万円に混ざらない
+    const ctx = { paints: [] as Paint[], vendor: v2, lines: est };
+    expect(suggestLineCost(est[3], ctx).unitCost).toBe(1000);
+    const acc = [0, 1, 2, 4].reduce((n: number, i) => n + (lineCost({ ...est[i], costUnitPrice: suggestLineCost(est[i], ctx).unitCost }, "floor") ?? 0), 0);
+    expect(Math.abs(acc - 50000)).toBeLessThan(5);
   });
 });
