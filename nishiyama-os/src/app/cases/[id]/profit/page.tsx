@@ -9,6 +9,7 @@ import { bookOf, ctxOf, ensureBook, estimateToMq, mqOfCase, saveMqProject, syncM
 import { deriveFromEstimate, fyLabel, fyOf, hintsProject, monthIndexOf, MQ_STATUSES, totalV, VK, VL, WORK_TYPES, ymOf, type VKey, type WorkType } from "@/lib/domain/mq";
 import { Badge, Button, Callout, Card, Field, Input, LinkButton, Select, cx } from "@/components/ui";
 import { Hints, Man, ManInput, STATUS_COLOR } from "@/components/mq/common";
+import { recalcProfit, type RecalcResult } from "@/lib/store/actions-recalc";
 
 export default function CaseProfitPage() {
   const { id } = useParams<{ id: string }>();
@@ -67,6 +68,7 @@ export default function CaseProfitPage() {
   if (!mq) {
     return (
       <div className="space-y-4">
+        {ests.length > 0 && <RecalcBar caseId={id} />}
         <Card title="粗利の試算（契約前に確かめる）">
           <p className="mb-3 text-sm text-muted">見積の売価と原価から、経営管理と同じ計算（変動費・ロイヤリティ・手数料こみ）で粗利を出します。登録すると経営管理の「見積中」に入り、契約するとそのまま同じ案件にまとまります（ダブりません）。</p>
           {!ests.length ? (
@@ -99,6 +101,7 @@ export default function CaseProfitPage() {
   const ymCur = ymOf(mq.fy, mq.month);
   return (
     <div className="space-y-4">
+      {ests.length > 0 && <RecalcBar caseId={id} />}
       <Card
         title={
           <span className="flex flex-wrap items-center gap-2">
@@ -230,6 +233,74 @@ function CostWarn({ caseId, estId, missing }: { caseId: string; estId: string; m
       <Link href={`/cases/${caseId}/estimates/${estId}`} className="underline">
         見積で原価を入れる →
       </Link>
+    </div>
+  );
+}
+
+/** 見積から材料代・足場代などをもう一度計算し直すボタン */
+function RecalcBar({ caseId }: { caseId: string }) {
+  const [busy, setBusy] = useState(false);
+  const [res, setRes] = useState<RecalcResult | null>(null);
+  const [err, setErr] = useState("");
+  const run = async (resetManual: boolean) => {
+    if (resetManual && !confirm("手で直した原価・粗利の項目も、見積から計算した数字に戻します。よろしいですか？")) return;
+    setBusy(true);
+    setErr("");
+    setRes(null);
+    try {
+      setRes(await recalcProfit(caseId, { resetManual }));
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div className="rounded-2xl border border-line bg-surface p-3">
+      <div className="flex flex-wrap items-center gap-2">
+        <Button variant="primary" size="lg" disabled={busy} onClick={() => run(false)}>
+          {busy ? "計算し直しています…" : "🔄 見積からもう一度計算し直す"}
+        </Button>
+        <Button variant="ghost" size="sm" disabled={busy} onClick={() => run(true)}>
+          手で直した分も含めて計算し直す
+        </Button>
+        <span className="text-xs text-muted">材料代（塗料）・足場代・外注費などが入っていない・おかしいときに押してください。見積の原価を入れ直してから、粗利を計算し直します（手で直した項目はそのまま）。</span>
+      </div>
+      {err && <p className="mt-2 text-sm text-danger">{err}</p>}
+      {res && (
+        <div className="mt-2 rounded-xl bg-ok/10 p-2 text-sm" role="status">
+          <div className="font-semibold">
+            計算し直しました（{res.estimateLabel}）
+            {res.after && (
+              <>
+                ：売価 <Man v={res.after.p} /> ／ 変動費 <Man v={res.after.v} /> ／ 粗利 <Man v={res.after.p - res.after.v} />
+              </>
+            )}
+          </div>
+          <div className="mt-0.5 text-xs">
+            見積の原価を入れ直した行：{res.filled}行
+            {res.changes.length > 0 ? (
+              <>
+                ／ 変わった項目：
+                {res.changes.map((c, i) => (
+                  <span key={c.label}>
+                    {i > 0 && "、"}
+                    {c.label} <Man v={c.before} /> → <b><Man v={c.after} /></b>
+                  </span>
+                ))}
+              </>
+            ) : (
+              res.before && "／ 粗利の数字は変わりませんでした（すでに正しく入っていました）"
+            )}
+          </div>
+          {res.missing.length > 0 && (
+            <div className="mt-1 text-xs text-warn">
+              原価が分からず入れられなかった行：{res.missing.slice(0, 8).join("、")}
+              {res.missing.length > 8 ? ` ほか${res.missing.length - 8}行` : ""}。塗料マスターに仕入値を登録するか、見積の原価欄に入れてからもう一度押してください。
+            </div>
+          )}
+        </div>
+      )}
     </div>
   );
 }
