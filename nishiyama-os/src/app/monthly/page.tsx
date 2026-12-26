@@ -4,6 +4,7 @@
  * 1か月の 営業（問合せ・契約）／MQ（売上・粗利・固定費・利益）／お金（入金・未入金）／現場 を1枚にまとめる。
  * 数字はシステムの中の記録から計算する（AIの推測は入れない）。
  */
+import { PdfSaveButton } from "@/components/docs/PdfSave";
 import { useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useMe, visibleCases } from "@/lib/store/selectors";
@@ -99,8 +100,9 @@ export default function MonthlyReportPage() {
           <Input type="month" value={month} onChange={(e) => e.target.value && setMonth(e.target.value)} className="w-44" />
           <Button onClick={() => setMonth(nextMonth(month))}>次の月 ›</Button>
           <Button variant="primary" className="ml-auto" onClick={() => window.print()}>
-            印刷・PDF保存
+            印刷
           </Button>
+<PdfSaveButton name="月次経営レポート" />
         </div>
       </div>
       <div className="-mx-4 overflow-x-auto px-4 pb-2 print:m-0 print:overflow-visible print:p-0">

@@ -1,4 +1,5 @@
 "use client";
+import { BlobSaveButton, PdfSaveButton } from "@/components/docs/PdfSave";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAppState } from "@/lib/store/state";
@@ -220,8 +221,9 @@ export default function ReportPage() {
               setTimeout(() => window.print(), 600);
             }}
           >
-            PDF出力
+            PDF出力（印刷）
           </Button>
+          <PdfSaveButton name={report.title || "報告書"} prepare={() => setView("preview")} />
           <Button onClick={exportWord}>Word形式</Button>
           <Button onClick={exportJson}>データ(JSON)</Button>
         </div>
@@ -413,9 +415,7 @@ function ImportedReportView({ report, caseId, who, autoRead, onAutoRead }: { rep
         <div className="flex flex-wrap gap-2">
           <ReadFactsButton report={report} caseId={caseId} auto={autoRead} onAuto={onAutoRead} />
           {url && (
-            <a href={url} download={f.fileName} className="inline-flex h-9 items-center rounded-xl border border-line px-3">
-              ⬇ ダウンロード
-            </a>
+            <BlobSaveButton url={url} fileName={f.fileName} />
           )}
           <Button size="sm" onClick={() => setToDrive(true)}>
             🗂 OneDriveに保存

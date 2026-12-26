@@ -3,6 +3,7 @@
  * 契約・入金・発注
  * 見積プラン → 契約書（承認で締結）→ 入金予定・入金記録 → 必要材料 → 発注書案（承認後に発注）
  */
+import { PdfSaveButton } from "@/components/docs/PdfSave";
 import { useParams, useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { andonDates } from "@/lib/domain/andon-dates";
@@ -488,8 +489,9 @@ function Printable({ kind, contract: ct, caseId, onClose }: { kind: "contract" |
       <div className="no-print mb-4 flex gap-2">
         <Button onClick={onClose}>← 戻る</Button>
         <Button variant="primary" onClick={() => window.print()}>
-          印刷・PDF保存
+          印刷
         </Button>
+<PdfSaveButton name="契約書" />
       </div>
       <div className="a4-page mx-auto bg-white p-[16mm] text-[12px] leading-relaxed text-black shadow-lg" style={{ width: "210mm", minHeight: "297mm" }}>
         {kind === "contract" ? (

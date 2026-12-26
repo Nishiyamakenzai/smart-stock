@@ -4,6 +4,7 @@
  * 契約した見積プラン → 行を工種に振り分け → 工種ごとに業者を選ぶ → 業者の単価表で発注書（案）を自動作成
  * → 画面で直す → 承認 → 印刷・PDF保存 → 「発注した」
  */
+import { PdfSaveButton } from "@/components/docs/PdfSave";
 import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
@@ -92,9 +93,10 @@ export default function OrdersPage() {
         <div className="no-print mb-4 flex flex-wrap items-center gap-2">
           <Button onClick={() => setPrintIds(null)}>← 戻る</Button>
           <Button variant="primary" onClick={() => window.print()}>
-            印刷・PDF保存
+            印刷
           </Button>
-          <span className="text-sm text-muted">印刷画面で「PDFに保存」を選ぶとPDFになります（{list.length}枚）。スマホでは発注書を左右にスクロールして確認できます。</span>
+<PdfSaveButton name="発注書" />
+          <span className="text-sm text-muted">パソコンは「印刷」→「PDFに保存」、iPad・スマホは「📤 PDFを保存・共有」でPDFにできます（{list.length}枚）。スマホでは発注書を左右にスクロールして確認できます。</span>
         </div>
         <div className="print-area space-y-6">
           {list.map((o) => (

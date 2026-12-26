@@ -1,5 +1,6 @@
 "use client";
 /** 現場管理マスターシート（案件ごと）：画面で書き込み → 印刷・PDF保存 */
+import { PdfSaveButton } from "@/components/docs/PdfSave";
 import { useParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { useAppState } from "@/lib/store/state";
@@ -112,8 +113,9 @@ export default function SitePage() {
       )}
       <div className="no-print flex flex-wrap items-center gap-2">
         <Button variant="primary" onClick={() => window.print()}>
-          印刷・PDF保存（A3横）
+          印刷（A3横）
         </Button>
+<PdfSaveButton name="現場管理マスターシート" />
         <Button
           onClick={() => {
             if (confirm("契約・見積の最新の内容で、自動で入れた欄を入れ直します（手で書き換えた欄はそのまま）。よろしいですか？")) refillSiteSheet(sheet.id);

@@ -1,5 +1,6 @@
 "use client";
 /** 発注書・請求書・領収書：外部のファイルを取り込む・見る、「不要」にする（共通の部品） */
+import { BlobSaveButton } from "./PdfSave";
 import { useState, type ReactNode } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useBlobUrl } from "@/lib/store/useBlobUrl";
@@ -18,9 +19,9 @@ export function ImportedFileView({ file, title, onBack }: { file: ImportedFile; 
         <b className="text-sm">{title}</b>
         <span className="text-xs text-muted">{file.fileName}（取り込んだファイル）</span>
         {url && (
-          <a href={url} download={file.fileName} className="ml-auto inline-flex h-9 items-center rounded-xl border border-line px-3 text-sm">
-            ⬇ ダウンロード
-          </a>
+          <span className="ml-auto">
+            <BlobSaveButton url={url} fileName={file.fileName} />
+          </span>
         )}
       </div>
       {!url && <div className="p-10 text-center text-muted">読み込んでいます…</div>}

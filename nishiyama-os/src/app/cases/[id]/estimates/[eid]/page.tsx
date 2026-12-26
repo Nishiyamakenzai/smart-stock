@@ -1,4 +1,5 @@
 "use client";
+import { PdfSaveButton } from "@/components/docs/PdfSave";
 import { useParams, useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
@@ -107,8 +108,9 @@ export default function EstimateEditor() {
         <div className="no-print mb-4 flex items-center gap-2">
           <Button onClick={() => setView("edit")}>‹ 編集に戻る</Button>
           <Button variant="primary" onClick={() => window.print()}>
-            印刷 / PDF保存
+            印刷
           </Button>
+<PdfSaveButton name="見積書" />
           {(!canSubmit || est.status === "下書き") && <Badge tone="warn">承認前の見積です</Badge>}
         </div>
         <div className="overflow-x-auto rounded-2xl bg-neutral-200 py-6 dark:bg-neutral-800 print:overflow-visible print:bg-white print:p-0">

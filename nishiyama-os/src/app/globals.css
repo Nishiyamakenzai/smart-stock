@@ -166,3 +166,18 @@ body {
   }
 }
 
+
+/* 画面の書類をPDFにするとき（iPad・スマホの「PDFを保存・共有」）：印刷と同じ見た目にする */
+.pdf-mode .no-print,
+.pdf-mode .print\:hidden {
+  display: none !important;
+}
+.pdf-mode .print\:block {
+  display: block !important;
+}
+.pdf-mode .print\:shadow-none {
+  box-shadow: none !important;
+}
+.pdf-mode .print\:bg-transparent {
+  background: transparent !important;
+}

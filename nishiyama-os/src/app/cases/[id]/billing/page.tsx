@@ -5,6 +5,7 @@
  * 追加工事はここで登録すると完工金に上乗せされる。
  * お客様へは自動で送らない（PDF保存・LINE用の文面コピーまで）。
  */
+import { PdfSaveButton } from "@/components/docs/PdfSave";
 import { useParams } from "next/navigation";
 import { useState } from "react";
 import { useAppState } from "@/lib/store/state";
@@ -81,8 +82,9 @@ export default function BillingPage() {
           <div className="no-print mb-4 flex flex-wrap items-center gap-2">
             <Button onClick={() => setView(null)}>← 戻る</Button>
             <Button variant="primary" onClick={() => window.print()}>
-              印刷・PDF保存
+              印刷
             </Button>
+            <PdfSaveButton name="請求書・領収書" />
             <div className="flex overflow-hidden rounded-xl border border-line text-sm">
               <button className={cx("h-10 px-3", electronic ? "bg-brand text-white" : "bg-surface")} onClick={() => setElectronic(true)}>
                 電子領収書（LINE・メール）
@@ -110,8 +112,9 @@ export default function BillingPage() {
           <div className="no-print mb-4 flex flex-wrap items-center gap-2">
             <Button onClick={() => setView(null)}>← 戻る</Button>
             <Button variant="primary" onClick={() => window.print()}>
-              印刷・PDF保存
+              印刷
             </Button>
+            <PdfSaveButton name="請求書・領収書" />
             {view.type === "receipt" && (
               <div className="flex overflow-hidden rounded-xl border border-line text-sm">
                 <button className={cx("h-10 px-3", electronic ? "bg-brand text-white" : "bg-surface")} onClick={() => setElectronic(true)}>
