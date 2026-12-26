@@ -381,6 +381,16 @@ export interface ImportedFile {
   mimeType: string;
 }
 
+/** 取り込んだ現場シート：原本＋書き込み（あとから直せる）＋書き込みを焼き込んだPDF */
+export interface ImportedSheetFile extends ImportedFile {
+  at: ISODateTime;
+  by: ID;
+  edits?: import("./sheet-edit").SheetEdits;
+  editedBlobKey?: string;
+  editedAt?: ISODateTime;
+  editedBy?: ID;
+}
+
 /** 書類を「不要」にした記録（発注書・請求書・領収書） */
 export type DocKind = "order" | "invoice" | "receipt";
 export interface DocSkip {
@@ -1037,7 +1047,7 @@ export interface SiteSheet {
   /** 注意事項に自動で入れた「契約の特記事項」のかたまり（契約を直したら入れ替える） */
   specialBlock?: string;
   /** 外部で作った現場シートを取り込んだもの（PDF・写真。何枚でも） */
-  imported?: (ImportedFile & { at: ISODateTime; by: ID })[];
+  imported?: ImportedSheetFile[];
   /** 取り込んだシートを使う（COATEXのシートは開いたときに隠す） */
   useImported?: boolean;
   createdAt: ISODateTime;

@@ -6,8 +6,9 @@ import { useAppState } from "@/lib/store/state";
 import { ensureSiteSheet, patchSiteSheet, refillSiteSheet, setSiteSheetPlan, sourcePlan } from "@/lib/store/actions-orders";
 import { Button, Callout, Card, Empty, Modal, Select } from "@/components/ui";
 import { FilePick, ImportedFileView } from "@/components/docs/DocImport";
-import { importSiteSheetFile, removeSiteSheetFile, setUseImportedSheet } from "@/lib/store/actions-docs";
-import type { ImportedFile, SiteSheet } from "@/lib/domain/types";
+import { importSiteSheetFile, removeSiteSheetFile, saveSiteSheetEdits, setUseImportedSheet } from "@/lib/store/actions-docs";
+import { SheetEditor } from "@/components/docs/SheetEditor";
+import type { ImportedFile, ImportedSheetFile, SiteSheet } from "@/lib/domain/types";
 import { SiteSheetView } from "@/components/orders/SiteSheetView";
 import { jpDateTime } from "@/lib/util/id";
 import { applySpecialNote } from "@/lib/domain/site-sheet";
@@ -18,6 +19,7 @@ export default function SitePage() {
   const sheet = s.siteSheets.find((x) => x.caseId === id);
   const [importing, setImporting] = useState(false);
   const [viewing, setViewing] = useState<ImportedFile | null>(null);
+  const [editing, setEditing] = useState<string | null>(null);
   const [showOwn, setShowOwn] = useState(false);
   // 会社の設定の「現場責任者」を入れる（空欄か、前に自動で入れた欄だけ。手で書いた名前はそのまま）
   const mgr = s.company.siteManager?.trim();
@@ -36,6 +38,18 @@ export default function SitePage() {
     const next = applySpecialNote(sheet, note);
     if (next !== sheet) patchSiteSheet(sheet.id, (x) => void ((x.notes = next.notes), (x.specialBlock = next.specialBlock)));
   }, [sheet?.id, sheet?.notes, sheet?.specialBlock, note]);
+  const editFile = editing ? sheet?.imported?.find((f) => f.blobKey === editing) : undefined;
+  if (sheet && editFile)
+    return (
+      <SheetEditor
+        blobKey={editFile.blobKey}
+        mimeType={editFile.mimeType}
+        fileName={editFile.fileName}
+        initial={editFile.edits}
+        onSave={(edits, pdf) => saveSiteSheetEdits(sheet.id, editFile.blobKey, edits, pdf)}
+        onClose={() => setEditing(null)}
+      />
+    );
   if (viewing) return <ImportedFileView file={viewing} title="取り込んだ現場シート" onBack={() => setViewing(null)} />;
   if (!sheet) {
     return (
@@ -64,13 +78,13 @@ export default function SitePage() {
   const curKey = cur.est && cur.plan ? `${cur.est.id}|${cur.plan.id}` : "";
   return (
     <div className="space-y-3">
-      <ImportedSheets sheet={sheet} onView={setViewing} onImport={() => setImporting(true)} />
+      <ImportedSheets sheet={sheet} onView={setViewing} onEdit={setEditing} onImport={() => setImporting(true)} />
       {importing && <ImportSheetModal caseId={id} onClose={() => setImporting(false)} />}
       {hideOwn ? (
         <div className="no-print rounded-2xl border border-dashed border-line p-4 text-center text-sm text-muted">
-          取り込んだ現場シートを使っています。COATEXの現場シート（自動入力）は隠しています。{" "}
+          取り込んだ現場シートを使っています（上の「✏ 書き込む・直す」で編集できます）。COATEXの現場シートは隠しています。{" "}
           <Button size="sm" variant="ghost" onClick={() => setShowOwn(true)}>
-            COATEXのシートも開く
+            COATEXのシートも開いて編集する
           </Button>
         </div>
       ) : (
@@ -113,7 +127,7 @@ export default function SitePage() {
         </span>
       </div>
       <div className="no-print">
-        <Callout tone="info">全部を埋める必要はありません。現場で手書きする欄は空欄のまま印刷できます。画面で書き込んだ内容は自動で保存されます。</Callout>
+        <Callout tone="info">シートのマス（枠の中）をタップすると、そのまま書き込み・書き直しができます（自動入力の欄も直せます）。書いた内容は自動で保存されます。行が足りないときは「＋」で増やせます。全部を埋める必要はなく、現場で手書きする欄は空欄のまま印刷できます。</Callout>
       </div>
       <div className="print-area overflow-x-auto rounded-2xl bg-surface-2 p-2 print:overflow-visible print:bg-white print:p-0">
         <SiteSheetView sheet={sheet} />
@@ -124,7 +138,7 @@ export default function SitePage() {
   );
 }
 
-function ImportedSheets({ sheet, onView, onImport }: { sheet: SiteSheet; onView: (f: ImportedFile) => void; onImport: () => void }) {
+function ImportedSheets({ sheet, onView, onEdit, onImport }: { sheet: SiteSheet; onView: (f: ImportedFile) => void; onEdit: (blobKey: string) => void; onImport: () => void }) {
   const s = useAppState()!;
   const files = sheet.imported ?? [];
   if (!files.length)
@@ -151,10 +165,23 @@ function ImportedSheets({ sheet, onView, onImport }: { sheet: SiteSheet; onView:
               <span className="min-w-0 flex-1 truncate font-medium">{f.fileName}</span>
               <span className="text-xs text-muted">
                 {jpDateTime(f.at)}・{s.users.find((u) => u.id === f.by)?.name ?? ""}
+                {f.editedAt && (
+                  <span className="ml-1 rounded bg-accent/10 px-1 text-accent">
+                    書き込みあり {jpDateTime(f.editedAt)}・{s.users.find((u) => u.id === f.editedBy)?.name ?? ""}
+                  </span>
+                )}
               </span>
-              <Button size="sm" variant="primary" onClick={() => onView(f)}>
+              <Button size="sm" variant="primary" onClick={() => onEdit(f.blobKey)}>
+                ✏ 書き込む・直す
+              </Button>
+              <Button size="sm" onClick={() => onView(viewFile(f))}>
                 見る・印刷
               </Button>
+              {f.editedBlobKey && (
+                <Button size="sm" variant="ghost" onClick={() => onView(f)}>
+                  原本
+                </Button>
+              )}
               <Button size="sm" variant="ghost" className="text-danger" onClick={() => confirm(`「${f.fileName}」を外しますか？`) && removeSiteSheetFile(sheet.id, f.blobKey)}>
                 外す
               </Button>
@@ -207,4 +234,9 @@ function ImportSheetModal({ caseId, onClose }: { caseId: string; onClose: () => 
       {err && <p className="mt-2 text-sm text-danger">{err}</p>}
     </Modal>
   );
+}
+
+/** 書き込みがあれば、書き込みを焼き込んだPDFを見せる */
+function viewFile(f: ImportedSheetFile): ImportedFile {
+  return f.editedBlobKey ? { blobKey: f.editedBlobKey, mimeType: "application/pdf", fileName: f.fileName.replace(/\.[^.]+$/, "") + "（書き込み）.pdf" } : f;
 }

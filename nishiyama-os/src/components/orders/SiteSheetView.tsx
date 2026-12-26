@@ -241,6 +241,18 @@ export function SiteSheetView({ sheet }: { sheet: SiteSheet }) {
               {sheet.extraSteps.map((st, i) => stepRow(st, i, true))}
             </tbody>
           </table>
+          <button
+            className="no-print mt-0.5 text-[9px] text-accent"
+            onClick={() =>
+              set((s) => {
+                const last = s.extraSteps.at(-1)?.no ?? "@";
+                const no = /^[A-Z]$/.test(last) && last < "Z" ? String.fromCharCode(last.charCodeAt(0) + 1) : String(s.extraSteps.length + 1);
+                s.extraSteps.push({ no, group: "", name: "", excluded: false, photo: [false, false, false], ok: false, fix: false, checker: "", note: "" });
+              })
+            }
+          >
+            ＋ 追加工程を増やす
+          </button>
           <div className="mt-0.5 text-[7.5px] text-black/70">□に✓／対象外は予定日〜備考を斜線1本で消す／是正は備考に内容を書き、手直し後にOKへ✓／写真は現場ポケットに保存してから✓</div>
         </div>
 
@@ -321,8 +333,10 @@ export function SiteSheetView({ sheet }: { sheet: SiteSheet }) {
                 {sheet.paints.map((p, i) => {
                   const a = auto(`paint:${p.part}`);
                   return (
-                    <tr key={p.part} className="h-[7mm]">
-                      <td className={cx(B, "text-center text-[8px]")}>{p.part}</td>
+                    <tr key={i} className="h-[7mm]">
+                      <td className={B}>
+                        <A v={p.part} on={(v) => set((s) => void (s.paints[i].part = v))} rows={1} className="text-center text-[8px]" />
+                      </td>
                       <td className={B}>
                         <A v={p.product} on={(v) => set((s) => void (s.paints[i].product = v))} auto={a} className="text-[8.5px]" />
                       </td>
@@ -346,6 +360,9 @@ export function SiteSheetView({ sheet }: { sheet: SiteSheet }) {
                 })}
               </tbody>
             </table>
+            <button className="no-print mt-0.5 text-[9px] text-accent" onClick={() => set((s) => void s.paints.push({ part: "", product: "", cans: "", delivered: "", empties: "", lot: "", checker: "" }))}>
+              ＋ 塗料を追加
+            </button>
           </div>
           <div className={cx(B, "flex-1 p-1")}>
             <H>④ 追加指示・申し送り（日付｜指示者｜内容｜受けた人のサイン）</H>
@@ -354,6 +371,9 @@ export function SiteSheetView({ sheet }: { sheet: SiteSheet }) {
                 <T v={h} on={(v) => set((s) => void (s.handover[i] = v))} placeholder=" /" />
               </div>
             ))}
+            <button className="no-print mt-0.5 text-[9px] text-accent" onClick={() => set((s) => void s.handover.push(""))}>
+              ＋ 行を追加
+            </button>
           </div>
           <div className="text-[7.5px] text-black/70">※②で工程が増えたら左の追加工程A〜Gにも転記／ロットが複数ならすべて記入</div>
         </div>

@@ -8,6 +8,7 @@ import { patchContract } from "./actions-sales";
 import { ensureSiteSheet } from "./actions-orders";
 import { nextSubOrderNumber } from "../domain/suborder";
 import type { DocKind, ImportedFile, Invoice, Receipt } from "../domain/types";
+import type { SheetEdits } from "../domain/sheet-edit";
 import { nowIso, todayIso, uid } from "../util/id";
 
 const SKIP_PROCS: Record<DocKind, string[]> = { order: ["発注書作成"], invoice: ["着手金請求書", "完工金請求書"], receipt: ["領収書"] };
@@ -50,6 +51,31 @@ export function removeSiteSheetFile(sheetId: string, blobKey: string) {
       x.updatedAt = nowIso();
     },
     { action: "取り込んだ現場シートを外した", entity: "siteSheet", entityId: sheetId, detail: f?.fileName },
+  );
+}
+
+/** 取り込んだ現場シートへの書き込みを保存（原本は残す。書き込みを焼き込んだPDFも作っておく） */
+export async function saveSiteSheetEdits(sheetId: string, blobKey: string, edits: SheetEdits, pdf: Blob | null) {
+  const editedBlobKey = pdf ? `blob-${uid("sfe")}` : undefined;
+  if (pdf && editedBlobKey) await idb.putBlob(editedBlobKey, pdf);
+  const sh = getState().siteSheets.find((x) => x.id === sheetId);
+  const f = sh?.imported?.find((x) => x.blobKey === blobKey);
+  update(
+    (d) => {
+      const x = d.siteSheets.find((y) => y.id === sheetId);
+      const g = x?.imported?.find((y) => y.blobKey === blobKey);
+      if (!x || !g) return;
+      const t = nowIso();
+      if (pdf) Object.assign(g, { edits, editedBlobKey, editedAt: t, editedBy: d.currentUserId });
+      else {
+        delete g.edits;
+        delete g.editedBlobKey;
+        delete g.editedAt;
+        delete g.editedBy;
+      }
+      x.updatedAt = t;
+    },
+    { action: pdf ? "取り込んだ現場シートに書き込み" : "取り込んだ現場シートの書き込みを消した", entity: "siteSheet", entityId: sheetId, detail: f?.fileName },
   );
 }
 
