@@ -4,7 +4,7 @@ import { useAppState } from "@/lib/store/state";
 import { useMe } from "@/lib/store/selectors";
 import { Badge, Button, Callout, Card, cx, Empty, Field, Input, Modal, NumberInput, PageHeader, Textarea } from "@/components/ui";
 import { addDays, jpDate, todayIso } from "@/lib/util/id";
-import { DEFAULT_AREAS, defaultOrderBy, monthGrid, monthSummary, orderByOf, pendingOrders, PROMO_METHODS, promoAlert, shiftMonth, type PromoEvent, type PromoMethod } from "@/lib/domain/promo";
+import { areasOf, DEFAULT_AREAS, joinAreas, defaultOrderBy, monthGrid, monthSummary, orderByOf, pendingOrders, PROMO_METHODS, promoAlert, shiftMonth, type PromoEvent, type PromoMethod } from "@/lib/domain/promo";
 import { addPromo, deletePromo, savePromoEvent, togglePromoOrdered, type PromoDraft } from "@/lib/store/actions-promo";
 import { bookOf, savePromo } from "@/lib/store/actions-mq";
 import { defaultPromoItem, fmt1, fyOf, monthIndexOf, r1 } from "@/lib/domain/mq";
@@ -128,7 +128,7 @@ export default function PromoPage() {
                         title={`${e.area}「${e.flyer}」${e.method} ${yen(e.cost)}${e.ordered ? "（依頼済み）" : "（依頼まだ）"}`}
                       >
                         <span className={cx("mr-0.5", e.ordered ? "text-ok" : promoAlert(e, today) ? "text-danger" : "opacity-60")}>{e.ordered ? "✓" : "○"}</span>
-                        <span className="hidden sm:inline">{e.area} {e.flyer}</span>
+                        <span className="hidden sm:inline">{areasOf(e).length > 1 ? `${areasOf(e)[0]}ほか${areasOf(e).length - 1}` : e.area} {e.flyer}</span>
                       </button>
                     ))}
                   </div>
@@ -262,18 +262,27 @@ function PromoModal({ id, date, list, onClose }: { id?: string; date: string; li
   const cur = id ? list.find((x) => x.id === id) : undefined;
   const [v, setV] = useState<PromoDraft>(() =>
     cur
-      ? { date: cur.date, area: cur.area, flyer: cur.flyer, method: cur.method, qty: cur.qty, cost: cur.cost, vendor: cur.vendor, orderBy: cur.orderBy, ordered: cur.ordered, note: cur.note }
-      : { date, area: "", flyer: "", method: "折込", qty: undefined, cost: 0, vendor: "", orderBy: undefined, ordered: false, note: "" },
+      ? { date: cur.date, area: cur.area, areas: areasOf(cur), flyer: cur.flyer, method: cur.method, qty: cur.qty, cost: cur.cost, vendor: cur.vendor, orderBy: cur.orderBy, ordered: cur.ordered, note: cur.note }
+      : { date, area: "", areas: [], flyer: "", method: "折込", qty: undefined, cost: 0, vendor: "", orderBy: undefined, ordered: false, note: "" },
   );
   const uniq = (xs: (string | undefined)[]) => [...new Set(xs.filter((x): x is string => !!x && !!x.trim()))];
-  const areas = uniq([...list.map((e) => e.area), ...DEFAULT_AREAS]);
+  const sel = v.areas ?? [];
+  const areas = uniq([...DEFAULT_AREAS, ...list.flatMap((e) => areasOf(e)), ...sel]);
+  const [newArea, setNewArea] = useState("");
+  const toggleArea = (a: string) => setV({ ...v, areas: sel.includes(a) ? sel.filter((x) => x !== a) : [...sel, a] });
+  const addArea = () => {
+    const a = newArea.trim();
+    if (a && !sel.includes(a)) setV({ ...v, areas: [...sel, a] });
+    setNewArea("");
+  };
   const flyers = uniq(list.map((e) => e.flyer));
   const vendors = uniq(list.map((e) => e.vendor));
-  const ok = !!v.date && !!v.area.trim() && !!v.flyer.trim();
+  const ok = !!v.date && (sel.length > 0 || !!newArea.trim()) && !!v.flyer.trim();
   const orderBy = v.orderBy || defaultOrderBy(v.date);
   const unit = v.qty && v.cost ? v.cost / v.qty : 0;
   const save = () => {
-    const d: PromoDraft = { ...v, area: v.area.trim(), flyer: v.flyer.trim(), vendor: v.vendor?.trim() || undefined, note: v.note?.trim() || undefined, qty: v.qty || undefined, cost: Math.max(0, Math.round(v.cost || 0)) };
+    const all = uniq([...sel, newArea.trim()]).map((a) => a.trim());
+    const d: PromoDraft = { ...v, areas: all, area: joinAreas(all), flyer: v.flyer.trim(), vendor: v.vendor?.trim() || undefined, note: v.note?.trim() || undefined, qty: v.qty || undefined, cost: Math.max(0, Math.round(v.cost || 0)) };
     if (cur) savePromoEvent(cur.id, d);
     else addPromo(d);
     onClose();
@@ -321,14 +330,37 @@ function PromoModal({ id, date, list, onClose }: { id?: string; date: string; li
             ))}
           </div>
         </Field>
-        <Field label="エリア" hint="市町村や地区（例：富士吉田市 下吉田）">
-          <Input list="promo-areas" value={v.area} onChange={(e) => setV({ ...v, area: e.target.value })} placeholder="エリア" />
-          <datalist id="promo-areas">
-            {areas.map((a) => (
-              <option key={a} value={a} />
-            ))}
-          </datalist>
-        </Field>
+        <div className="sm:col-span-2">
+          <span className="mb-1 block text-[13px] font-medium text-muted">配布エリア（いくつでも選べます{sel.length ? `・${sel.length}か所` : ""}）</span>
+          <div className="flex flex-wrap gap-1.5" role="group" aria-label="配布エリア">
+            {areas.map((a) => {
+              const on = sel.includes(a);
+              return (
+                <button key={a} type="button" aria-pressed={on} onClick={() => toggleArea(a)} className={cx("h-9 rounded-full border px-3 text-sm", on ? "border-accent bg-accent font-semibold text-accent-fg" : "border-line bg-surface text-fg hover:bg-surface-2")}>
+                  {on ? "✓ " : ""}
+                  {a}
+                </button>
+              );
+            })}
+          </div>
+          <div className="mt-2 flex gap-2">
+            <Input
+              value={newArea}
+              onChange={(e) => setNewArea(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  addArea();
+                }
+              }}
+              placeholder="ほかのエリア（例：富士吉田市 下吉田）"
+            />
+            <Button type="button" className="shrink-0" disabled={!newArea.trim()} onClick={addArea}>
+              追加
+            </Button>
+          </div>
+          <span className="mt-1 block text-xs text-muted">押すと選ぶ／もう一度押すと外れます。候補にないエリアは欄に入れて「追加」。</span>
+        </div>
         <Field label="チラシ" hint="何のチラシか（例：冬の外壁塗装キャンペーン）">
           <Input list="promo-flyers" value={v.flyer} onChange={(e) => setV({ ...v, flyer: e.target.value })} placeholder="チラシの名前" />
           <datalist id="promo-flyers">

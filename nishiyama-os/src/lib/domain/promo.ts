@@ -12,8 +12,10 @@ export interface PromoEvent {
   id: string;
   /** 配る日（YYYY-MM-DD） */
   date: string;
-  /** エリア（例：富士吉田市 下吉田） */
+  /** エリア（表示用。複数のときは「・」でつないだもの） */
   area: string;
+  /** 配布エリア（複数） */
+  areas?: string[];
   /** チラシの名前（例：冬の外壁塗装キャンペーン） */
   flyer: string;
   method: PromoMethod;
@@ -38,6 +40,11 @@ export interface PromoEvent {
 export const DEFAULT_LEAD_DAYS = 10;
 export const defaultOrderBy = (date: string) => addDays(date, -DEFAULT_LEAD_DAYS);
 export const orderByOf = (e: PromoEvent) => e.orderBy || defaultOrderBy(e.date);
+
+export const AREA_SEP = "・";
+/** 配布エリアの一覧（前の形式の1エリアだけのものにも対応） */
+export const areasOf = (e: Pick<PromoEvent, "area" | "areas">): string[] => (e.areas?.length ? e.areas : e.area ? [e.area] : []);
+export const joinAreas = (xs: string[]) => xs.join(AREA_SEP);
 
 /** よく使うエリア（新しく入れたエリアも候補に出る） */
 export const DEFAULT_AREAS = ["富士吉田市", "富士河口湖町", "都留市", "大月市", "西桂町", "忍野村", "山中湖村", "鳴沢村"];

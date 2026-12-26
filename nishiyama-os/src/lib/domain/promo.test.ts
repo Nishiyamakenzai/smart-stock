@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { monthGrid, monthSummary, pendingOrders, promoAlert, shiftMonth, type PromoEvent } from "./promo";
+import { areasOf, joinAreas, monthGrid, monthSummary, pendingOrders, promoAlert, shiftMonth, type PromoEvent } from "./promo";
 
 const ev = (p: Partial<PromoEvent>): PromoEvent => ({ id: "p", date: "2027-01-20", area: "架空市", flyer: "架空チラシ", method: "折込", cost: 30000, createdAt: "", updatedAt: "", ...p });
 
@@ -26,5 +26,10 @@ describe("販促計画カレンダー", () => {
     const m = monthSummary(xs, "2027-01");
     expect(m).toMatchObject({ count: 2, cost: 50000, insert: 30000, posting: 20000, notOrdered: 1 });
     expect(pendingOrders(xs, "2027-01-01").map((e) => e.id)).toEqual(["a", "c"]);
+  });
+  it("配布エリアは複数（前の1エリアだけの形式も読める）", () => {
+    expect(areasOf(ev({ area: "架空市" }))).toEqual(["架空市"]);
+    expect(areasOf(ev({ area: "A・B", areas: ["A", "B"] }))).toEqual(["A", "B"]);
+    expect(joinAreas(["A", "B"])).toBe("A・B");
   });
 });
