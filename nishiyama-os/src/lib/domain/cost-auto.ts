@@ -65,7 +65,7 @@ export interface CostContext {
 }
 
 /** 塗料の行か（取り込んだ見積は paintId がないので、名前・単位で見る） */
-const looksPaint = (line: EstimateLine) => line.unit === "缶" || line.unit === "kg" || /^アステックペイント|アステック|塗料代|材料費/.test(normalizeJa(line.name));
+export const looksPaint = (line: Pick<EstimateLine, "unit" | "name">) => line.unit === "缶" || line.unit === "kg" || /^アステックペイント|アステック|塗料代|材料費/.test(normalizeJa(line.name));
 /** 荷姿（15kg など）。書いてなければ undefined */
 export const kgOfLine = (line: Pick<EstimateLine, "name" | "spec">) => {
   const m = normalizeJa(`${line.name} ${line.spec.join(" ")}`).match(/(\d+(?:\.\d+)?)\s*kg(?!\/)/i);

@@ -5,7 +5,7 @@ import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useMe } from "@/lib/store/selectors";
-import { bookOf, ensureBook, estimateToMq, mqOfCase, saveMqProject, syncMqFromContracts } from "@/lib/store/actions-mq";
+import { bookOf, ctxOf, ensureBook, estimateToMq, mqOfCase, saveMqProject, syncMqFromContracts } from "@/lib/store/actions-mq";
 import { deriveFromEstimate, fyLabel, fyOf, hintsProject, monthIndexOf, MQ_STATUSES, totalV, VK, VL, WORK_TYPES, ymOf, type VKey, type WorkType } from "@/lib/domain/mq";
 import { Badge, Button, Callout, Card, Field, Input, LinkButton, Select, cx } from "@/components/ui";
 import { Hints, Man, ManInput, STATUS_COLOR } from "@/components/mq/common";
@@ -37,7 +37,7 @@ export default function CaseProfitPage() {
   if (!can("mq.view")) return <Callout tone="warn">粗利（経営管理）は社長・管理者だけが見られます。</Callout>;
 
   const book = bookOf(s, mq?.fy ?? fyOf(`${ym}-01`));
-  const preview = est ? deriveFromEstimate(est, plan?.id, { cases: s.cases, contracts: s.contracts, estimates: s.estimates, subOrders: s.subOrders, properties: s.properties, customers: s.customers, paints: s.paints, settings: s.settings }, book.rules) : null;
+  const preview = est ? deriveFromEstimate(est, plan?.id, ctxOf(s), book.rules) : null;
 
   const picker = ests.length > 0 && (
     <div className="flex flex-wrap items-end gap-2">
@@ -77,7 +77,7 @@ export default function CaseProfitPage() {
             <div className="space-y-3">
               {picker}
               {preview && <Summary p={preview.p} v={totalV(preview.v)} target={book.targets.mRate} />}
-              {preview && !preview.costKnown && <CostWarn caseId={id} estId={est!.id} />}
+              {preview && (!preview.costKnown || preview.materialMissing.length > 0) && <CostWarn caseId={id} estId={est!.id} missing={preview.materialMissing} />}
               <div className="flex flex-wrap items-end gap-2">
                 <Field label="売上の予定月（完工予定）">
                   <Input type="month" value={ym} onChange={(e) => setYm(e.target.value)} className="w-44" />
@@ -165,7 +165,7 @@ export default function CaseProfitPage() {
               この見積だと：売価 <Man v={preview.p} /> ／ 変動費 <Man v={totalV(preview.v)} /> ／ 粗利 <Man v={preview.p - totalV(preview.v)} />
             </div>
           )}
-          {preview && !preview.costKnown && <CostWarn caseId={id} estId={est!.id} />}
+          {preview && (!preview.costKnown || preview.materialMissing.length > 0) && <CostWarn caseId={id} estId={est!.id} missing={preview.materialMissing} />}
           <div className="mt-3 flex flex-wrap gap-2">
             <Button variant="primary" onClick={() => estimateToMq(id, est!.id, plan?.id)}>
               見積の数字で入れ直す
@@ -217,9 +217,15 @@ function Summary({ p, v, target, big }: { p: number; v: number; target: number; 
   );
 }
 
-function CostWarn({ caseId, estId }: { caseId: string; estId: string }) {
+function CostWarn({ caseId, estId, missing }: { caseId: string; estId: string; missing: string[] }) {
   return (
     <div className="mt-2 rounded-xl bg-warn/10 px-3 py-2 text-sm text-warn">
+      {missing.length > 0 && (
+        <div className="mb-1 font-semibold">
+          塗料の仕入値が分からない行があります（塗料代に入っていません）：{missing.slice(0, 5).join("、")}
+          {missing.length > 5 ? ` ほか${missing.length - 5}行` : ""}。塗料マスターに仕入値を登録するか、見積の原価欄に入れてください。
+        </div>
+      )}
       見積に原価が入っていない行があります。粗利が実際より多く出ています。{" "}
       <Link href={`/cases/${caseId}/estimates/${estId}`} className="underline">
         見積で原価を入れる →

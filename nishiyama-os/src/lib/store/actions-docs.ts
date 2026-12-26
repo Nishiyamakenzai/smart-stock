@@ -5,6 +5,7 @@
 import { getState, update } from "./state";
 import { idb } from "./idb";
 import { patchContract } from "./actions-sales";
+import { ensureSiteSheet } from "./actions-orders";
 import { nextSubOrderNumber } from "../domain/suborder";
 import type { DocKind, ImportedFile, Invoice, Receipt } from "../domain/types";
 import { nowIso, todayIso, uid } from "../util/id";
@@ -16,6 +17,47 @@ async function saveFile(prefix: string, file: File): Promise<ImportedFile> {
   const blobKey = `blob-${uid(prefix)}`;
   await idb.putBlob(blobKey, file);
   return { blobKey, fileName: file.name, mimeType: file.type || "application/pdf" };
+}
+
+/** 外部で作った現場シートを取り込む（シートがまだ無ければ作ってから付ける） */
+export async function importSiteSheetFile(caseId: string, file: File): Promise<string> {
+  const imported = await saveFile("sf", file);
+  const sheetId = ensureSiteSheet(caseId);
+  const t = nowIso();
+  update(
+    (d) => {
+      const sh = d.siteSheets.find((x) => x.id === sheetId);
+      if (!sh) return;
+      const first = !sh.imported?.length;
+      sh.imported = [...(sh.imported ?? []), { ...imported, at: t, by: d.currentUserId }];
+      if (first) sh.useImported = true;
+      sh.updatedAt = t;
+    },
+    { action: "現場シートを取り込み", entity: "siteSheet", entityId: sheetId, detail: file.name },
+  );
+  return sheetId;
+}
+
+export function removeSiteSheetFile(sheetId: string, blobKey: string) {
+  const sh = getState().siteSheets.find((x) => x.id === sheetId);
+  const f = sh?.imported?.find((x) => x.blobKey === blobKey);
+  update(
+    (d) => {
+      const x = d.siteSheets.find((y) => y.id === sheetId);
+      if (!x) return;
+      x.imported = (x.imported ?? []).filter((y) => y.blobKey !== blobKey);
+      if (!x.imported.length) x.useImported = false;
+      x.updatedAt = nowIso();
+    },
+    { action: "取り込んだ現場シートを外した", entity: "siteSheet", entityId: sheetId, detail: f?.fileName },
+  );
+}
+
+export function setUseImportedSheet(sheetId: string, on: boolean) {
+  update((d) => {
+    const x = d.siteSheets.find((y) => y.id === sheetId);
+    if (x) Object.assign(x, { useImported: on, updatedAt: nowIso() });
+  });
 }
 
 /** この案件では作らない（不要）にする／戻す。ANDONの工程も不要として進む */

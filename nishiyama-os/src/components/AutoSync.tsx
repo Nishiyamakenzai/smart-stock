@@ -10,12 +10,17 @@ import { useAppState } from "@/lib/store/state";
 import { syncAndon } from "@/lib/store/actions-andon";
 import { canMq, syncMqFromContracts } from "@/lib/store/actions-mq";
 import { startExtSync } from "@/lib/store/extsync";
+import { warmApRows } from "@/components/orders/VendorSeed";
 import { update } from "@/lib/store/state";
 
 export function AutoSync() {
   const s = useAppState();
   // スマートストック・COATEX・ANDON との双方向連携（連携がオンのときだけ動く）
   useEffect(() => startExtSync(), []);
+  // AP ONLINE の価格表が読めたら、塗料代を入れ直す
+  useEffect(() => {
+    void warmApRows().then((changed) => changed && canMq() && syncMqFromContracts());
+  }, []);
   useEffect(() => {
     if (!s) return;
     const h = setTimeout(() => {
@@ -23,7 +28,7 @@ export function AutoSync() {
       if (canMq()) syncMqFromContracts();
     }, 300);
     return () => clearTimeout(h);
-  }, [s?.cases, s?.surveys, s?.reports, s?.estimates, s?.contracts, s?.subOrders, s?.orders, s?.siteSheets, s?.properties, s?.andonConfig, s?.currentUserId, !!s]);
+  }, [s?.cases, s?.surveys, s?.reports, s?.estimates, s?.contracts, s?.subOrders, s?.orders, s?.siteSheets, s?.properties, s?.paints, s?.settings, s?.andonConfig, s?.currentUserId, !!s]);
   // 会社のロゴ・代表印・原価の標準値（HOME SHIELD など）を本番の設定から入れる（管理者・版ごとに1回。すでに入っている画像は上書きしない）
   const admin = !!s && can(s.users.find((u) => u.id === s.currentUserId)?.role, "settings.edit");
   useEffect(() => {

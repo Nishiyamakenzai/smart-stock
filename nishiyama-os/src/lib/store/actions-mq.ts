@@ -3,6 +3,7 @@
  * 経営管理（MQ会計）の操作
  * 契約（締結済）→ MQ案件への自動計上と、固定費・目標・B/S・販促計画の保存。
  */
+import { apRowsNow } from "@/components/orders/VendorSeed";
 import { getState, update, type AppState } from "./state";
 import { currentUser } from "./actions";
 import { can } from "../domain/permissions";
@@ -36,7 +37,7 @@ export function canMq() {
   return can(currentUser().role, "mq.view");
 }
 
-function ctxOf(s: AppState): LinkContext {
+export function ctxOf(s: AppState): LinkContext {
   return {
     cases: s.cases,
     contracts: s.contracts,
@@ -46,6 +47,7 @@ function ctxOf(s: AppState): LinkContext {
     customers: s.customers,
     paints: s.paints,
     settings: s.settings,
+    apRows: apRowsNow(),
   };
 }
 

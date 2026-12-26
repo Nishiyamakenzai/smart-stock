@@ -1036,6 +1036,10 @@ export interface SiteSheet {
   auto: string[];
   /** 注意事項に自動で入れた「契約の特記事項」のかたまり（契約を直したら入れ替える） */
   specialBlock?: string;
+  /** 外部で作った現場シートを取り込んだもの（PDF・写真。何枚でも） */
+  imported?: (ImportedFile & { at: ISODateTime; by: ID })[];
+  /** 取り込んだシートを使う（COATEXのシートは開いたときに隠す） */
+  useImported?: boolean;
   createdAt: ISODateTime;
   updatedAt: ISODateTime;
 }

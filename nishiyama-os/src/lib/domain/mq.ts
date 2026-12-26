@@ -10,6 +10,7 @@
 import type { Case, Contract, Estimate, EstimateSettings, Paint, Property, SubOrder } from "./types";
 import { contractFigures, materialsFromPlan } from "./sales";
 import { lineCost } from "./estimate-calc";
+import { looksPaint, suggestLineCost, type ApRow } from "./cost-auto";
 import { subOrderTotals } from "./suborder";
 
 // ───────── 型 ─────────
@@ -493,6 +494,13 @@ export interface LinkContext {
   customers: { id: string; name: string }[];
   paints: Paint[];
   settings: EstimateSettings;
+  /** AP ONLINE の価格表（塗料マスターにも見積の原価にも無い塗料の原価に使う） */
+  apRows?: ApRow[];
+}
+
+/** 粗利に入れる発注書：取消でなく、金額が入っているもの（作った時点・取り込んだ時点ですぐ反映） */
+export function countsOrder(o: Pick<SubOrder, "status" | "lines">): boolean {
+  return o.status !== "取消" && o.lines.some((l) => (l.unitPrice ?? 0) * (l.qty ?? 0) > 0);
 }
 
 /** 発注書の工種から、どのVに入れるか */
@@ -520,24 +528,51 @@ const isM2 = (u: string) => ["㎡", "m2", "m²", "平米"].includes(String(u).tr
  * - いえかるて：見積のどこかに「いえかるて」があれば一式（標準6,500円）→「その他」
  * - 残り：見積の原価から上の分を引いたもの（発注書ができるまでの仮の外注費）
  */
-export function estimateCostParts(plan: Estimate["plans"][number], ctx: Pick<LinkContext, "paints" | "settings">, prop?: Pick<Property, "quantities">, fallbackCost?: number | null) {
+export function estimateCostParts(plan: Estimate["plans"][number], ctx: Pick<LinkContext, "paints" | "settings" | "apRows">, prop?: Pick<Property, "quantities">, fallbackCost?: number | null) {
   const d = ctx.settings.costDefaults;
   const perM2 = d?.scaffoldPerM2 ?? 550;
   const iekarteYen = d?.iekarte ?? 6500;
   const byId = new Map(ctx.paints.map((x) => [x.id, x]));
+  const rounding = ctx.settings.lineRounding;
+  const isIekarte = (l: { name: string; spec?: string[] }) => /いえかるて|家カルテ|家かるて|イエカルテ/.test(lineText(l));
+  // 塗料（材料）の行：見積の金額があるもの（値引・サービス行は除く）
+  const paintLines = plan.lines.filter((l) => (l.paintId || looksPaint(l)) && !isScaffoldLine(l) && !isIekarte(l) && (l.qty ?? 0) > 0);
   let material = 0;
-  for (const m of materialsFromPlan(plan, ctx.paints)) material += m.orderCans * (byId.get(m.paintId)?.costPerCan ?? 0);
-  for (const l of plan.lines) if (!l.paintId && l.unit === "缶") material += lineCost(l, ctx.settings.lineRounding) ?? 0;
+  const materialMissing: string[] = [];
+  // ① 塗料マスターに仕入値がある塗料：ロス込みで缶数を切り上げ × 1缶の仕入値
+  const priced = new Set<string>();
+  for (const m of materialsFromPlan(plan, ctx.paints)) {
+    const cost = byId.get(m.paintId)?.costPerCan ?? 0;
+    if (cost > 0) {
+      material += m.orderCans * cost;
+      priced.add(m.paintId);
+    }
+  }
+  // ② それ以外の塗料の行：見積の原価 → 無ければ 塗料マスター・AP ONLINE から求める
+  for (const l of paintLines) {
+    if (l.paintId && priced.has(l.paintId) && l.unit === "缶") continue;
+    const known = lineCost(l, rounding);
+    if (known != null) {
+      material += known;
+      continue;
+    }
+    const sg = suggestLineCost(l, { paints: ctx.paints, apRows: ctx.apRows, lines: plan.lines });
+    if (sg.unitCost != null && l.qty != null) material += Math.ceil(l.qty - 1e-9) * sg.unitCost;
+    else materialMissing.push(l.name);
+  }
+  material = Math.round(material);
   const iekarte = plan.lines.some((l) => /いえかるて|家カルテ|家かるて|イエカルテ/.test(lineText(l))) ? iekarteYen : 0;
   let area = plan.lines.filter((l) => /足場/.test(l.name) && isM2(l.unit)).reduce((n, l) => n + (l.qty ?? 0), 0);
   if (!area) area = prop?.quantities?.scaffoldArea?.value ?? 0;
   const scaffold = Math.round(area * perM2);
-  // 見積の原価のうち、足場・いえかるての行の分（上で別に入れるので引く）
-  const already = plan.lines.filter((l) => isScaffoldLine(l) || /いえかるて|家カルテ/.test(l.name)).reduce((n, l) => n + (lineCost(l, ctx.settings.lineRounding) ?? 0), 0);
+  // 施工など（塗料・足場・いえかるて以外）の行の原価 ＝ 外注するまでの仮の塗装工事
+  const paintIds = new Set(paintLines.map((l) => l.id));
+  const others = plan.lines.filter((l) => !paintIds.has(l.id) && !isScaffoldLine(l) && !isIekarte(l));
+  let rest = others.reduce((n, l) => n + (lineCost(l, rounding) ?? 0), 0);
   const f = contractFigures(plan, ctx.settings);
-  const cost = f.cost ?? (fallbackCost != null && fallbackCost > f.costPartial ? fallbackCost : f.costPartial);
-  const rest = Math.max(0, cost - Math.min(material, cost) - already);
-  return { material, scaffold, iekarte, rest, costKnown: f.costKnown };
+  // 見積に原価が1つも入っていないときは、契約の原価から塗料などを引いた分
+  if (!f.costPartial && fallbackCost != null && fallbackCost > 0) rest = Math.max(0, fallbackCost - material - scaffold - iekarte);
+  return { material, scaffold, iekarte, rest: Math.max(0, Math.round(rest)), costKnown: f.costKnown, materialMissing };
 }
 
 /** 契約1件から、MQ案件の自動の値を求める */
@@ -552,8 +587,8 @@ export function deriveFromContract(ct: Contract, ctx: LinkContext, rules: AutoRu
 
   if (legacy) return legacyDerive(ct, ctx, rules);
   const v = newV();
-  // 発注済みの発注書だけ数える（足場だけの発注書は足場代、ほかは塗装工事）
-  const orders = ctx.subOrders.filter((o) => o.caseId === ct.caseId && o.status === "発注済" && (!o.contractId || o.contractId === ct.id));
+  // 作った・取り込んだ発注書を数える（取消は除く。金額の無い下書きは数えない）。足場だけの発注書は足場代、ほかは塗装工事
+  const orders = ctx.subOrders.filter((o) => o.caseId === ct.caseId && countsOrder(o) && (!o.contractId || o.contractId === ct.id));
   for (const o of orders) v[vKeyOfOrder(o)] += subOrderTotals(o.lines, ctx.settings.taxRate).subtotal;
   const hasScaffoldOrder = orders.some((o) => vKeyOfOrder(o) === "scaffold");
   const hasWorkOrder = orders.some((o) => vKeyOfOrder(o) !== "scaffold");
@@ -643,12 +678,14 @@ export function deriveFromEstimate(est: Estimate, planId: string | undefined, ct
   const v = newV();
   let p = 0;
   let costKnown = true;
+  let materialMissing: string[] = [];
   if (plan) {
     p = man(contractFigures(plan, ctx.settings).subtotal);
     const parts = estimateCostParts(plan, ctx, prop);
     costKnown = parts.costKnown;
+    materialMissing = parts.materialMissing;
     // 発注済みの発注書があれば、その金額を塗装工事に（契約前に発注することはまず無いが念のため）
-    const orders = ctx.subOrders.filter((o) => o.caseId === est.caseId && o.status === "発注済");
+    const orders = ctx.subOrders.filter((o) => o.caseId === est.caseId && countsOrder(o) && (!o.estimateId || o.estimateId === est.id));
     for (const o of orders) v[vKeyOfOrder(o)] += subOrderTotals(o.lines, ctx.settings.taxRate).subtotal;
     v.material += parts.material;
     v.other += parts.iekarte;
@@ -663,7 +700,7 @@ export function deriveFromEstimate(est: Estimate, planId: string | undefined, ct
   v.fixRoy = ROYALTY_WORK_TYPES.has(wt) ? r1(rules.fixRoy) : 0;
   v.varRoy = royaltyOf(p, wt, rules.varRoyRate);
   const name = `${cust?.name ?? cs?.title ?? "お客様"}様邸 ${wt}`.replace("様様", "様");
-  return { name, p, v, workType: wt, area: areaFromAddress(prop?.address), caseId: est.caseId, planId: plan?.id, planName: plan?.name, costKnown };
+  return { name, p, v, workType: wt, area: areaFromAddress(prop?.address), caseId: est.caseId, planId: plan?.id, planName: plan?.name, costKnown, materialMissing };
 }
 
 /**

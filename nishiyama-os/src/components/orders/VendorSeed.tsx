@@ -23,6 +23,16 @@ const norm = (x: string) => x.replace(/[\s　]+/g, "").replace(/株式会社|有
 export type SeedChange = { version: number; prices?: { rule: string; keyword?: string; unitPrice: number; name?: string }[]; vendors?: string[] };
 type Seed = { vendors: VendorFileEntry[]; version: number; changes?: SeedChange[]; paintCosts?: { fetchedAt?: string; rows?: ApRow[] }; costDefaults?: { version: number; values: Record<string, number | string> } };
 let cache: Promise<Seed> | null = null;
+let apRowsLoaded: ApRow[] = [];
+/** 読み込み済みの AP ONLINE の価格表（粗利の塗料代の計算に使う） */
+export const apRowsNow = (): ApRow[] => apRowsLoaded;
+/** AP ONLINE の価格表を読み込む（読めたら true） */
+export async function warmApRows(): Promise<boolean> {
+  const rows = (await loadSeed()).paintCosts?.rows ?? [];
+  const changed = rows.length !== apRowsLoaded.length;
+  apRowsLoaded = rows;
+  return changed;
+}
 function loadSeed(): Promise<Seed> {
   cache ??= (async () => {
     await sessionReady();

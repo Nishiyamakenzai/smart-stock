@@ -264,10 +264,31 @@ describe("契約からの自動計上", () => {
     expect(p.v).toMatchObject({ scaffold: 18, paint: 47, sub: 0 });
   });
 
-  it("発注済みになる前の発注書は数えない", () => {
-    const r = syncProjects([], ctx({ subOrders: [order("o1", ["塗装"], 420_000, "承認待ち")] }), () => rules, T, id);
-    expect(r.projects[0]).toMatchObject({ provisional: true });
-    expect(r.projects[0].v.paint).toBe(70);
+  it("発注書は作った時点ですぐ数える（取消・金額なしの下書きは数えない）", () => {
+    const r = syncProjects([], ctx({ subOrders: [order("o1", ["塗装"], 420_000, "案")] }), () => rules, T, id);
+    expect(r.projects[0]).toMatchObject({ provisional: false });
+    expect(r.projects[0].v.paint).toBe(42);
+    const r2 = syncProjects([], ctx({ subOrders: [order("o1", ["塗装"], 420_000, "取消"), order("o2", ["塗装"], 0, "案")] }), () => rules, T, id);
+    expect(r2.projects[0]).toMatchObject({ provisional: true });
+    expect(r2.projects[0].v.paint).toBe(70);
+  });
+
+  it("塗料代：見積に原価が無い塗料の行も、塗料マスター・AP ONLINE から必ず入れる", () => {
+    const L = (o: Partial<EstimateLine>): EstimateLine => ({ id: o.name ?? "x", category: "外壁工事", name: "", spec: [], qty: 1, unit: "式", unitPrice: 1000, costUnitPrice: null, origin: "外部取込", confirmed: true, ...o }) as EstimateLine;
+    const lines = [
+      L({ id: "w", name: "外壁塗装 施工費", qty: 100, unit: "㎡", unitPrice: 3000, costUnitPrice: 1500 }),
+      // 塗料マスターにある（仕入値は0）が、見積の行に原価が入っている
+      L({ id: "p1", name: "架空塗料A 15kg", qty: 2, unit: "缶", unitPrice: 40000, costUnitPrice: 20000, paintId: "pa" }),
+      // 原価が空。AP ONLINE の価格表から
+      L({ id: "p2", name: "アステックペイント 架空シリコン 15kg", qty: 3, unit: "缶", unitPrice: 30000, costUnitPrice: null }),
+    ];
+    const est2 = { ...est, plans: [{ ...est.plans[0], lines }] } as Estimate;
+    const paints = [{ id: "pa", maker: "架空", name: "架空塗料A", canKg: 15, coverageMin: 0.1, lossRate: 0, costPerCan: 0 }] as unknown as LinkContext["paints"];
+    const apRows: LinkContext["apRows"] = [["架空シリコン", "外壁", "15kg", "", 12000]];
+    const r = syncProjects([], ctx({ estimates: [est2], paints, apRows, subOrders: [order("o1", ["塗装"], 200_000)] }), () => rules, T, id);
+    const v = r.projects[0].v;
+    expect(v.material).toBe(7.6); // 4万 ＋ 3缶×1.2万
+    expect(v.paint).toBe(20); // 発注書の金額（塗料代は消えない）
   });
 
   it("いえかるてがあれば「その他」に0.65、足場は㎡×550円、ポータルは手数料8%", () => {
