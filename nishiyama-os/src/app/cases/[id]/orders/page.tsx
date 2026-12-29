@@ -9,8 +9,8 @@ import { useParams } from "next/navigation";
 import { useEffect, useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useCaseBundle, useMe } from "@/lib/store/selectors";
-import { approveSubOrder, createSubOrders, deleteSubOrder, ensureSiteSheet, patchSubOrder, chooseEstimatePlan } from "@/lib/store/actions-orders";
-import { PAINT_ORDER_TRADES, SPECIAL_WORK, buildDrafts, classifyLine, initialAssignment, normalizeJa, subLineAmount, subOrderTotals, type Assignment } from "@/lib/domain/suborder";
+import { approveSubOrder, createSubOrders, deleteSubOrder, ensureSiteSheet, patchSubOrder, chooseEstimatePlan, orderSource, refreshSubOrder } from "@/lib/store/actions-orders";
+import { PAINT_ORDER_TRADES, SPECIAL_WORK, refreshOrderLines, buildDrafts, classifyLine, initialAssignment, normalizeJa, subLineAmount, subOrderTotals, type Assignment } from "@/lib/domain/suborder";
 import { lineAmount, yen } from "@/lib/domain/estimate-calc";
 import { TRADES, type SubOrder, type Trade } from "@/lib/domain/types";
 import { Badge, Button, Callout, Card, Empty, Field, Input, LinkButton, Modal, NumberInput, Select, Textarea, Toggle, cx } from "@/components/ui";
@@ -549,8 +549,10 @@ function OrderCard({ o, editing, onEdit, onPrint, taxRate, canApprove }: { o: Su
   const t = subOrderTotals(o.lines, taxRate);
   const locked = o.status === "発注済" || o.status === "取消";
   const set = (fn: (x: SubOrder) => void) => patchSubOrder(o.id, fn);
+  const [refresh, setRefresh] = useState(false);
   return (
     <div className="rounded-2xl border border-line p-3">
+      {refresh && <RefreshModal o={o} onClose={() => setRefresh(false)} />}
       <div className="flex flex-wrap items-center gap-2">
         <span className="font-semibold">{o.subcontractorName}</span>
         <Badge tone={TONE[o.status]}>{o.status}</Badge>
@@ -573,6 +575,11 @@ function OrderCard({ o, editing, onEdit, onPrint, taxRate, canApprove }: { o: Su
           </Button>
         )}
         {!locked && <Button size="sm" onClick={onEdit}>{editing ? "編集を閉じる" : "内容を直す"}</Button>}
+        {!o.imported && o.estimateId && o.status !== "取消" && (
+          <Button size="sm" onClick={() => setRefresh(true)}>
+            🔄 見積から取り込み直す
+          </Button>
+        )}
         {locked && !o.imported && (
           <Button
             size="sm"
@@ -810,6 +817,77 @@ function ImportOrderModal({ caseId, onClose }: { caseId: string; onClose: () => 
       </div>
       <p className="mt-2 text-xs text-muted">取り込んだ発注書は「発注済」になり、ANDONの「発注書作成」「{scaffold ? "足場手配" : "協力業者手配"}」も完了になります。ファイルは社内だけで見られる場所に保存します。</p>
       {err && <p className="mt-2 text-sm text-danger">{err}</p>}
+    </Modal>
+  );
+}
+
+/** 見積から取り込み直す前に、何が変わるかを見せる */
+function RefreshModal({ o, onClose }: { o: SubOrder; onClose: () => void }) {
+  const s = useAppState()!;
+  const [keep, setKeep] = useState(true);
+  const [err, setErr] = useState("");
+  const src = orderSource(o.id);
+  const d = s.settings.costDefaults;
+  const pv = src.plan && src.vendor ? refreshOrderLines(o, src.plan, src.vendor, { keepManual: keep, roofOnlyOverhead: d?.roofOnlyOverhead, amadoPerSheet: d?.amadoPerSheet }) : null;
+  const before = subOrderTotals(o.lines, s.settings.taxRate).total;
+  const after = pv ? subOrderTotals(pv.lines, s.settings.taxRate).total : 0;
+  const same = pv && !pv.added.length && !pv.removed.length && !pv.changed.length;
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title={`見積から取り込み直す（${o.subcontractorName} No.${o.number}）`}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            やめる
+          </Button>
+          <Button
+            variant="primary"
+            disabled={!pv}
+            onClick={() => {
+              try {
+                refreshSubOrder(o.id, keep);
+                onClose();
+              } catch (e) {
+                setErr(e instanceof Error ? e.message : String(e));
+              }
+            }}
+          >
+            この内容で更新する
+          </Button>
+        </>
+      }
+    >
+      <div className="space-y-2 text-sm">
+        <p className="text-muted">
+          見積{src.est ? `（${src.est.number} ${src.plan?.name ?? ""}）` : ""}の今の内容と、{o.subcontractorName}の今の単価表で発注書の行を作り直します。見積を途中で直したときや、単価・きまり（雨戸・戸袋は1枚{(d?.amadoPerSheet ?? 1000).toLocaleString()}円など）が変わったときに使ってください。
+        </p>
+        {!src.plan && <Callout tone="warn">この発注書の元の見積が見つかりません。</Callout>}
+        {!src.vendor && <Callout tone="warn">発注先の業者が協力業者に登録されていません。</Callout>}
+        {pv && (
+          <>
+            <div className="rounded-xl bg-surface-2 p-2">
+              合計（税込）：¥{yen(before)} → <b>¥{yen(after)}</b>
+            </div>
+            {same && <p>変わるところはありません。</p>}
+            {pv.added.length > 0 && <p className="text-ok">増える行：{pv.added.join("、")}</p>}
+            {pv.removed.length > 0 && <p className="text-danger">なくなる行：{pv.removed.join("、")}</p>}
+            {pv.changed.length > 0 && (
+              <ul className="list-disc pl-5">
+                {pv.changed.map((c) => (
+                  <li key={c.name}>
+                    {c.name}：{c.from} → <b>{c.to}</b>
+                  </li>
+                ))}
+              </ul>
+            )}
+            <Toggle checked={keep} onChange={setKeep} label="発注書で手で足した行は残す" />
+            <p className="text-xs text-muted">発注書で直した数量・単価は、見積の内容で入れ直されます（あとでまた直せます）。注意事項はそのまま残します。{o.status !== "案" ? `「${o.status}」の発注書は「案」に戻るので、もう一度承認してください（発注No.はそのまま）。` : ""}</p>
+          </>
+        )}
+        {err && <p className="text-danger">{err}</p>}
+      </div>
     </Modal>
   );
 }

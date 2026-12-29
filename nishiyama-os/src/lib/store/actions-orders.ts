@@ -9,7 +9,7 @@ import { addMediaFiles, advanceCase, createCustomerWithCase, currentUser } from 
 import { approveContract, createContract, submitContract } from "./actions-sales";
 import { can } from "../domain/permissions";
 import { autoFillSiteSheet, blankSiteSheet, type SiteContext } from "../domain/site-sheet";
-import { defaultWorkName, nextSubOrderNumber, normalizeJa, type VendorDraft } from "../domain/suborder";
+import { defaultWorkName, nextSubOrderNumber, normalizeJa, refreshOrderLines, type OrderRefresh, type VendorDraft } from "../domain/suborder";
 import type { ImportedDoc } from "../domain/doc-import";
 import { UNITS, type Estimate, type EstimateLine, type EstimatePlan, type SiteSheet, type Subcontractor, type SubOrder, type Unit } from "../domain/types";
 import { addDays, nowIso, todayIso, uid } from "../util/id";
@@ -382,4 +382,40 @@ export function refillSiteSheet(id: string) {
     },
     { action: "現場管理シートを自動で入れ直し", entity: "siteSheet", entityId: id },
   );
+}
+
+/** 発注書の元の見積・業者（見積から取り込み直すときに使う） */
+export function orderSource(orderId: string) {
+  const s = getState();
+  const o = s.subOrders.find((x) => x.id === orderId);
+  const est = s.estimates.find((e) => e.id === o?.estimateId);
+  const plan = est?.plans.find((p) => p.id === o?.planId) ?? est?.plans.find((p) => p.id === est.chosenPlanId) ?? est?.plans[0];
+  const vendor = s.subcontractors.find((v) => v.id === o?.subcontractorId) ?? s.subcontractors.find((v) => v.name === o?.subcontractorName);
+  return { o, est, plan, vendor };
+}
+
+/** 見積から取り込み直す：見積の今の内容・業者の今の単価表で行を作り直す（承認済・発注済は「案」に戻す） */
+export function refreshSubOrder(orderId: string, keepManual: boolean): OrderRefresh {
+  const s = getState();
+  const { o, plan, vendor } = orderSource(orderId);
+  if (!o) throw new Error("発注書が見つかりません");
+  if (!plan) throw new Error("この発注書の元の見積が見つかりません（外部から取り込んだ発注書は取り込み直せません）");
+  if (!vendor) throw new Error("発注先の業者が協力業者に登録されていません");
+  const d = s.settings.costDefaults;
+  const r = refreshOrderLines(o, plan, vendor, { keepManual, roofOnlyOverhead: d?.roofOnlyOverhead, amadoPerSheet: d?.amadoPerSheet });
+  patchSubOrder(
+    orderId,
+    (x) => {
+      x.lines = r.lines;
+      x.notes = r.notes;
+      if (x.status !== "案") {
+        x.status = "案";
+        x.approvedBy = undefined;
+        x.approvedAt = undefined;
+        x.orderedAt = undefined;
+      }
+    },
+    `発注書を見積から取り込み直し（追加${r.added.length}・削除${r.removed.length}・変更${r.changed.length}）`,
+  );
+  return r;
 }

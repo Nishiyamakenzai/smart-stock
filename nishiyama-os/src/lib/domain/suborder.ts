@@ -8,7 +8,7 @@
  * 4. 単価表にない行は、業者の掛け率（販売単価×掛け率）で仮に載せて「要確認」にする
  * 金額はすべてプログラムで計算する。発注の確定には必ず人の承認を通す。
  */
-import type { EstimateLine, EstimatePlan, MatchRule, Subcontractor, SubOrderLine, Trade, VendorPriceItem } from "./types";
+import type { EstimateLine, EstimatePlan, MatchRule, Subcontractor, SubOrder, SubOrderLine, Trade, VendorPriceItem } from "./types";
 
 export function normalizeJa(s: string): string {
   return s.normalize("NFKC").replace(/[\s　]+/g, " ").trim();
@@ -491,4 +491,54 @@ export function vendorUnitCost(vendor: Subcontractor, line: EstimateLine, coats:
 /** 業者の「毎回載せる」項目（諸経費など）の合計 */
 export function vendorAlwaysTotal(vendor: Subcontractor, roofOnly = false, roofOnlyOverhead = ROOF_ONLY_OVERHEAD): number {
   return vendor.priceList.filter((p) => p.rule === "always").reduce((s, p) => s + (roofOnly && isOverhead(p.name) ? Math.min(p.unitPrice, roofOnlyOverhead) : p.unitPrice), 0);
+}
+
+export interface OrderRefresh {
+  lines: SubOrderLine[];
+  notes: string[];
+  added: string[];
+  removed: string[];
+  changed: { name: string; from: string; to: string }[];
+}
+
+/**
+ * 作った発注書を、見積の今の内容と業者の今の単価表（雨戸・戸袋の単価など今のきまり）で作り直す。
+ * - その発注書の工種（塗装・シーリング・防水など）に入る見積の行だけを使う
+ * - 塗り回数は、発注書で選んだ回数（「外壁塗装（2回塗り）」などの行の名前）を引き継ぐ
+ * - keepManual のときは、発注書で手で足した行を残す。注意事項は今のものを残し、足りない標準の注意事項だけ足す
+ */
+export function refreshOrderLines(
+  order: Pick<SubOrder, "lines" | "notes" | "trades">,
+  plan: EstimatePlan,
+  vendor: Subcontractor,
+  opts: { keepManual?: boolean; roofOnlyOverhead?: number; amadoPerSheet?: number } = {},
+): OrderRefresh {
+  const trades = order.trades.length ? order.trades : PAINT_ORDER_TRADES;
+  const est = plan.lines.filter((l) => {
+    const c = classifyLine(l);
+    return !c.material && !!c.trade && trades.includes(c.trade);
+  });
+  const coats: CoatsChoice = {};
+  for (const l of order.lines) {
+    const n = normalizeJa(l.name);
+    const c = coatsOf({ name: n, spec: [] }) as 2 | 3 | 4;
+    if (/^外壁塗装/.test(n) && /回塗|中塗/.test(n)) coats.wall = c;
+    if (/^屋根塗装/.test(n) && /回塗|中塗/.test(n)) coats.roof = c;
+  }
+  const draft = linesForVendor(vendor, est, coats, opts.roofOnlyOverhead ?? ROOF_ONLY_OVERHEAD, opts.amadoPerSheet ?? AMADO_PER_SHEET);
+  const lines = structuredClone(draft.lines);
+  if (opts.keepManual) for (const l of order.lines) if (l.basis === "手入力" && l.name.trim() && !lines.some((x) => normalizeJa(x.name) === normalizeJa(l.name))) lines.push(structuredClone(l));
+  const key = (l: SubOrderLine) => normalizeJa(l.name);
+  const show = (l: SubOrderLine) => `${l.qty ?? "—"}${l.unit} × ${l.unitPrice == null ? "—" : `${l.unitPrice.toLocaleString()}円`}`;
+  const before = new Map(order.lines.map((l) => [key(l), l]));
+  const after = new Map(lines.map((l) => [key(l), l]));
+  const added = lines.filter((l) => !before.has(key(l))).map((l) => normalizeJa(l.name));
+  const removed = order.lines.filter((l) => !after.has(key(l))).map((l) => normalizeJa(l.name));
+  const changed = lines.flatMap((l) => {
+    const o = before.get(key(l));
+    return o && (o.qty !== l.qty || o.unitPrice !== l.unitPrice || o.unit !== l.unit) ? [{ name: normalizeJa(l.name), from: show(o), to: show(l) }] : [];
+  });
+  const notes = [...order.notes];
+  for (const n of draft.notes) if (!notes.some((x) => x.trim() === n.trim())) notes.push(n);
+  return { lines, notes, added, removed, changed };
 }

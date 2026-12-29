@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { apCostFor, sealMaterial, suggestLineCost, type ApRow } from "./cost-auto";
 import { lineCost } from "./estimate-calc";
-import { linesForVendor, classifyLine } from "./suborder";
+import { linesForVendor, classifyLine, refreshOrderLines } from "./suborder";
 import type { EstimateLine, Paint, Subcontractor } from "./types";
 
 const L = (p: Partial<EstimateLine>): EstimateLine => ({ id: Math.random().toString(36), category: "外壁工事", name: "", spec: [], qty: 1, unit: "式", unitPrice: 1000, costUnitPrice: null, origin: "手入力", confirmed: true, ...p });
@@ -148,6 +148,18 @@ describe("付帯部は一式（行ごとに原価をつけない）", () => {
     expect(d.lines.find((l) => l.name.startsWith("付帯部一式"))?.name).toBe("付帯部一式（軒天）");
     // 設定で単価を変えたとき
     expect(linesForVendor(v, est, {}, undefined, 1200).lines.find((l) => l.name === "雨戸・戸袋")?.unitPrice).toBe(1200);
+  });
+
+  it("見積から取り込み直す：見積を直したあとの行で作り直し、手で足した行は残す・変わったところが分かる", () => {
+    const old = [L({ name: "軒天塗装", category: "付帯塗装工事", unit: "㎡", qty: 20, unitPrice: 1500 })];
+    const first = linesForVendor(v, old);
+    const order = { trades: ["塗装" as const], notes: first.notes, lines: [...first.lines, { id: "m1", name: "追加の手間", qty: 1, unit: "式" as const, unitPrice: 3000, basis: "手入力" }] };
+    const plan = { id: "p", name: "A", lines: [...old, L({ name: "雨戸", category: "付帯塗装工事", unit: "枚", qty: 3, unitPrice: 4000 })] } as never;
+    const r = refreshOrderLines(order, plan, v, { keepManual: true });
+    expect(r.lines.find((l) => l.name === "雨戸・戸袋")).toMatchObject({ qty: 3, unitPrice: 1000 });
+    expect(r.lines.some((l) => l.name === "追加の手間")).toBe(true);
+    expect(r.added).toContain("雨戸・戸袋");
+    expect(refreshOrderLines(order, plan, v, { keepManual: false }).lines.some((l) => l.name === "追加の手間")).toBe(false);
   });
 
   it("付帯部一式の名前は見積にある項目だけ。雨戸・戸袋は単価表に無くても別の行で1枚1,000円", () => {
