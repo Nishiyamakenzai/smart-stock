@@ -8,10 +8,11 @@
  * 4. 単価表にない行は、業者の掛け率（販売単価×掛け率）で仮に載せて「要確認」にする
  * 金額はすべてプログラムで計算する。発注の確定には必ず人の承認を通す。
  */
+import { nfkcJa } from "../util/ja";
 import type { EstimateLine, EstimatePlan, MatchRule, Subcontractor, SubOrder, SubOrderLine, Trade, VendorPriceItem } from "./types";
 
 export function normalizeJa(s: string): string {
-  return s.normalize("NFKC").replace(/[\s　]+/g, " ").trim();
+  return nfkcJa(s).replace(/[\s　]+/g, " ").trim();
 }
 
 const has = (s: string, re: RegExp) => re.test(s);
@@ -274,7 +275,11 @@ export function buildDrafts(plan: EstimatePlan, a: Assignment, subs: Subcontract
   const unassigned = new Map<Trade, EstimateLine[]>();
   const excluded: DraftResult["excluded"] = [];
   for (const l of plan.lines) {
-    const trade = a.lineTrade[l.id] ?? null;
+    // 見積を途中で直して増えた行（振り分けがまだ無い行）は、行の中身から工種を決める
+    const trade = l.id in a.lineTrade ? a.lineTrade[l.id] : (() => {
+      const c = classifyLine(l);
+      return c.material ? null : c.trade;
+    })();
     if (!trade) {
       excluded.push({ line: l, reason: classifyLine(l).reason });
       continue;

@@ -150,6 +150,16 @@ describe("付帯部は一式（行ごとに原価をつけない）", () => {
     expect(linesForVendor(v, est, {}, undefined, 1200).lines.find((l) => l.name === "雨戸・戸袋")?.unitPrice).toBe(1200);
   });
 
+  it("PDFの部首の文字（⼾袋）でも雨戸・戸袋として付帯部一式と分ける", () => {
+    const est = [
+      L({ name: "軒天塗装", category: "付帯塗装工事", unit: "㎡", qty: 20, unitPrice: 1500 }),
+      L({ name: "\u2f3e袋", category: "付帯塗装工事", unit: "枚", qty: 2, unitPrice: 4000 }),
+    ];
+    const d = linesForVendor(v, est);
+    expect(d.lines.find((l) => l.name === "雨戸・戸袋")).toMatchObject({ qty: 2, unitPrice: 1000 });
+    expect(d.lines.find((l) => l.name.startsWith("付帯部一式"))?.name).toBe("付帯部一式（軒天）");
+  });
+
   it("見積から取り込み直す：見積を直したあとの行で作り直し、手で足した行は残す・変わったところが分かる", () => {
     const old = [L({ name: "軒天塗装", category: "付帯塗装工事", unit: "㎡", qty: 20, unitPrice: 1500 })];
     const first = linesForVendor(v, old);

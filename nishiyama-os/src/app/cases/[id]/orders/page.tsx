@@ -388,9 +388,22 @@ function Builder({
             <span className="pb-2 text-xs text-muted">選んだ回数の単価（業者の単価表）に自動で入れ替わります。金額は発注書をつくった後にその場で直せます。</span>
           </div>
         )}
-        <button className="mt-2 text-sm text-accent underline" onClick={() => setOpen(!open)}>
-          {open ? "見積の行の振り分けを閉じる" : "見積の行の振り分けを確認・変更する"}
-        </button>
+        <div className="mt-2 flex flex-wrap items-center gap-3">
+          <button className="text-sm text-accent underline" onClick={() => setOpen(!open)}>
+            {open ? "見積の行の振り分けを閉じる" : "見積の行の振り分けを確認・変更する"}
+          </button>
+          <Button
+            size="sm"
+            onClick={() => {
+              // 見積の今の行で振り分けをやり直す（選んだ業者・塗り回数・作らない工種はそのまま）
+              const fresh = initialAssignment(plan, subs);
+              setA((cur) => ({ ...fresh, tradeVendor: { ...fresh.tradeVendor, ...cur.tradeVendor }, noOrder: cur.noOrder ?? fresh.noOrder, coats: cur.coats }));
+            }}
+          >
+            🔄 見積から取り込み直す
+          </Button>
+          <span className="text-xs text-muted">見積を直したあとに押すと、今の見積の行と今のきまり（雨戸・戸袋は1枚{(amadoPerSheet ?? 1000).toLocaleString()}円など）で下の案を作り直します。</span>
+        </div>
         {open && (
           <div className="mt-2 overflow-x-auto">
             <table className="w-full min-w-[620px] text-sm">

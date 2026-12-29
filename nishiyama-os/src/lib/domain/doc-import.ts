@@ -8,6 +8,7 @@
  * - 読めない文字（外字など）は「〓」にして、画面で直してもらう
  */
 import type { WorkCategory } from "./types";
+import { nfkcJa } from "../util/ja";
 
 export interface PosItem {
   page: number;
@@ -58,10 +59,7 @@ export interface ImportedDoc {
 export const UNREADABLE = "〓";
 
 export function cleanText(s: string): string {
-  return s
-    .replace(/[\u0000-\u0008\u000b-\u001f\ufffd]/g, UNREADABLE)
-    .normalize("NFKC")
-    .replace(/[\u00a0\u3000]/g, " ");
+  return nfkcJa(s.replace(/[\u0000-\u0008\u000b-\u001f\ufffd]/g, UNREADABLE)).replace(/[\u00a0\u3000]/g, " ");
 }
 
 /** 単位の表記ゆれをそろえる */
