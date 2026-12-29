@@ -199,24 +199,26 @@ export interface Assignment {
   coats?: CoatsChoice;
   /** 屋根塗装だけの現場の外注諸経費（一式）。未指定なら ROOF_ONLY_OVERHEAD */
   roofOnlyOverhead?: number;
+  /** 雨戸・戸袋の外注単価（1枚あたり）。未指定なら AMADO_PER_SHEET */
+  amadoPerSheet?: number;
 }
 
 /** 屋根塗装だけの現場の外注諸経費（現場管理費・廃材処分費 一式）の標準 */
 export const ROOF_ONLY_OVERHEAD = 5000;
-/** 雨戸・戸袋の外注単価（1枚あたり）。業者の単価表に雨戸の単価が無いときに使う */
+/** 雨戸・戸袋の外注単価（1枚あたり）。業者の単価表に関係なくこの単価（設定で変えられる） */
 export const AMADO_PER_SHEET = 1000;
 const isAmadoItem = (it: VendorPriceItem) => it.rule === "keywords" && it.keywords.some((k) => /雨戸|戸袋/.test(k));
 
 /**
  * 見積の行を拾う順の単価表：
- * 雨戸・戸袋は付帯部一式に混ぜず、必ず別の行（1枚いくら）にする。単価表に雨戸の単価が無ければ 1枚1,000円。
+ * 雨戸・戸袋は付帯部一式に混ぜず、必ず別の行で 1枚あたりの単価（標準1,000円）にする。業者の単価表の雨戸の単価は使わない。
  */
 export function pickOrder(vendor: Pick<Subcontractor, "priceList">, amadoPerSheet = AMADO_PER_SHEET): VendorPriceItem[] {
-  const list = vendor.priceList;
-  const own = list.find((it) => isAmadoItem(it) && it.unitPrice > 0);
-  const amado: VendorPriceItem = own ?? { id: "amado", name: "雨戸・戸袋", rule: "keywords", keywords: ["雨戸", "戸袋"], unit: "枚", unitPrice: amadoPerSheet, mode: "sum" };
-  return [amado, ...list.filter((it) => it !== own && !isAmadoItem(it))];
+  const amado: VendorPriceItem = { id: "amado", name: "雨戸・戸袋", rule: "keywords", keywords: ["雨戸", "戸袋"], unit: "枚", unitPrice: amadoPerSheet > 0 ? amadoPerSheet : AMADO_PER_SHEET, mode: "sum" };
+  return [amado, ...vendor.priceList.filter((it) => !isAmadoItem(it))];
 }
+/** 雨戸・戸袋は「枚」のほか、箇所・本・面・セットで数えた見積も枚数として扱う */
+const AMADO_UNITS = /^(枚|箇所|ヶ所|カ所|か所|本|面|セット|組|個|台)$/;
 
 /** 付帯部一式の名前に、見積に書いてある項目を入れる（例：付帯部一式（軒天/破風板・鼻隠し/水切り）） */
 export function lumpName(itemName: string, hit: Pick<EstimateLine, "name">[]): string {
@@ -294,13 +296,13 @@ export function buildDrafts(plan: EstimatePlan, a: Assignment, subs: Subcontract
   const drafts: VendorDraft[] = [];
   for (const [vid, g] of byVendor) {
     const vendor = subs.find((s) => s.id === vid)!;
-    drafts.push({ vendor, trades: g.trades, ...linesForVendor(vendor, g.lines, a.coats, a.roofOnlyOverhead ?? ROOF_ONLY_OVERHEAD) });
+    drafts.push({ vendor, trades: g.trades, ...linesForVendor(vendor, g.lines, a.coats, a.roofOnlyOverhead ?? ROOF_ONLY_OVERHEAD, a.amadoPerSheet ?? AMADO_PER_SHEET) });
   }
   drafts.sort((x, y) => x.vendor.sortOrder - y.vendor.sortOrder);
   return { drafts, unassigned: [...unassigned].map(([trade, lines]) => ({ trade, lines })), excluded };
 }
 
-export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats: CoatsChoice = {}, roofOnlyOverhead = ROOF_ONLY_OVERHEAD): Omit<VendorDraft, "vendor" | "trades"> {
+export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats: CoatsChoice = {}, roofOnlyOverhead = ROOF_ONLY_OVERHEAD, amadoPerSheet = AMADO_PER_SHEET): Omit<VendorDraft, "vendor" | "trades"> {
   const roofOnly = isRoofOnly(est);
   const used = new Set<string>();
   const lines: SubOrderLine[] = [];
@@ -308,7 +310,7 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats
   const skipped: VendorDraft["skipped"] = [];
   let roofWash = 0;
   let roofPaint = false;
-  for (const item of pickOrder(vendor)) {
+  for (const item of pickOrder(vendor, amadoPerSheet)) {
     if (item.rule === "always") {
       // 諸経費は現場によって変える（屋根塗装だけなら標準 一式5,000円）。発注書の案・作成後のどちらでも直せる
       if (roofOnly && isOverhead(item.name) && roofOnlyOverhead < item.unitPrice) {
@@ -328,7 +330,7 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats
       lines.push({ id: `sol-${item.id}`, name: item.rule === "accessory" ? lumpName(item.name, hit) : item.name, qty: 1, unit: item.unit || "式", unitPrice: item.unitPrice, basis });
       continue;
     }
-    const counted = hit.filter((l) => l.qty !== null && sameUnit(l.unit, item.unit));
+    const counted = hit.filter((l) => l.qty !== null && (sameUnit(l.unit, item.unit) || (item.id === "amado" && AMADO_UNITS.test(normalizeJa(l.unit)))));
     const qty = round2(counted.reduce((s, l) => s + (l.qty ?? 0), 0));
     if (!counted.length) {
       lines.push({ id: `sol-${item.id}`, name: item.name, qty: null, unit: item.unit, unitPrice: item.unitPrice, basis: `${basis}（単位が合わないため数量を入れてください）`, needsCheck: true });
@@ -465,8 +467,8 @@ export const DEFAULT_ORDER_NOTES = [
  * 見積の1行を、この業者に出したときの原価（1単位あたり）。単価表で拾えなければ null。
  * 1式の項目は「金額 ÷ 見積の数量」にして1単位あたりに直す。
  */
-export function vendorUnitCost(vendor: Subcontractor, line: EstimateLine, coats: CoatsChoice = {}, allLines?: EstimateLine[]): { unitCost: number; item: string } | null {
-  const items = pickOrder(vendor);
+export function vendorUnitCost(vendor: Subcontractor, line: EstimateLine, coats: CoatsChoice = {}, allLines?: EstimateLine[], amadoPerSheet = AMADO_PER_SHEET): { unitCost: number; item: string } | null {
+  const items = pickOrder(vendor, amadoPerSheet);
   const first = (l: EstimateLine) => items.find((it) => it.rule !== "always" && matches(it, l, coats));
   for (const item of items) {
     if (item.rule === "always") continue;
@@ -481,8 +483,8 @@ export function vendorUnitCost(vendor: Subcontractor, line: EstimateLine, coats:
       const share = group.length <= 1 ? 1 : sum > 0 ? amt(line) / sum : 1 / group.length;
       return { unitCost: Math.round(((item.unitPrice * share) / q) * 100) / 100, item: group.length > 1 ? `${item.name}（${group.length}行で${item.unitPrice.toLocaleString()}円を割り振り）` : item.name };
     }
-    if (!sameUnit(line.unit, item.unit)) return null;
-    return { unitCost: item.unitPrice, item: item.name };
+    if (!sameUnit(line.unit, item.unit) && !(item.id === "amado" && AMADO_UNITS.test(normalizeJa(line.unit)))) return null;
+    return { unitCost: item.unitPrice, item: item.id === "amado" ? `雨戸・戸袋 1枚${item.unitPrice.toLocaleString()}円` : item.name };
   }
   return null;
 }

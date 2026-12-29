@@ -122,12 +122,12 @@ describe("付帯部は一式（行ごとに原価をつけない）", () => {
     L({ name: "雨戸塗装", category: "付帯塗装工事", unit: "枚", qty: 4, unitPrice: 5000 }),
     L({ name: "基礎塗装", category: "付帯塗装工事", unit: "m", qty: 30, unitPrice: 1000 }),
   ];
-  it("標準の付帯部（軒天・雨樋・破風・水切）は合わせて5万円、雨戸は枚数×4,000円、基礎は別", () => {
+  it("標準の付帯部（軒天・雨樋・破風・水切）は合わせて5万円、雨戸は業者の単価表に関係なく枚数×1,000円、基礎は別", () => {
     const ctx = { paints: [] as Paint[], vendor: v, lines };
     const cost = (i: number) => lineCost({ ...lines[i], costUnitPrice: suggestLineCost(lines[i], ctx).unitCost }, "floor") ?? 0;
     const acc = [0, 1, 2, 3].reduce((n: number, i) => n + cost(i), 0);
     expect(Math.abs(acc - 50000)).toBeLessThan(5);
-    expect(cost(4)).toBe(16000);
+    expect(cost(4)).toBe(4000);
     expect(cost(5)).toBe(20000);
   });
   it("発注書でも付帯部は1行・一式5万円", () => {
@@ -135,6 +135,19 @@ describe("付帯部は一式（行ごとに原価をつけない）", () => {
     const acc = d.lines.filter((l) => l.name.startsWith("付帯部一式"));
     expect(acc).toHaveLength(1);
     expect(acc[0]).toMatchObject({ name: "付帯部一式（軒天/雨樋/破風・鼻隠し/水切り）", qty: 1, unitPrice: 50000 });
+  });
+
+  it("発注書でも雨戸・戸袋は付帯部一式と分けて1枚1,000円（業者の単価表の4,000円は使わない・ヶ所で数えた見積も枚数に）", () => {
+    const est = [
+      L({ name: "軒天塗装", category: "付帯塗装工事", unit: "㎡", qty: 20, unitPrice: 1500 }),
+      L({ name: "雨戸", category: "付帯塗装工事", unit: "枚", qty: 4, unitPrice: 4000 }),
+      L({ name: "戸袋", category: "付帯塗装工事", unit: "ヶ所", qty: 2, unitPrice: 4000 }),
+    ];
+    const d = linesForVendor(v, est);
+    expect(d.lines.find((l) => l.name === "雨戸・戸袋")).toMatchObject({ qty: 6, unit: "枚", unitPrice: 1000 });
+    expect(d.lines.find((l) => l.name.startsWith("付帯部一式"))?.name).toBe("付帯部一式（軒天）");
+    // 設定で単価を変えたとき
+    expect(linesForVendor(v, est, {}, undefined, 1200).lines.find((l) => l.name === "雨戸・戸袋")?.unitPrice).toBe(1200);
   });
 
   it("付帯部一式の名前は見積にある項目だけ。雨戸・戸袋は単価表に無くても別の行で1枚1,000円", () => {

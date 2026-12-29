@@ -197,7 +197,8 @@ function Builder({
   const [start, setStart] = useState(contract?.startDate ?? "");
   const [end, setEnd] = useState(contract?.endDate ?? "");
   const roofOnlyOverhead = s.settings.costDefaults?.roofOnlyOverhead;
-  const raw = useMemo(() => buildDrafts(plan, { ...a, roofOnlyOverhead }, subs), [plan, a, subs, roofOnlyOverhead]);
+  const amadoPerSheet = s.settings.costDefaults?.amadoPerSheet;
+  const raw = useMemo(() => buildDrafts(plan, { ...a, roofOnlyOverhead, amadoPerSheet }, subs), [plan, a, subs, roofOnlyOverhead, amadoPerSheet]);
   // 下書きの段階で直した単価・数量（業者ID|行ID → 値）。業者を変えても同じ業者に戻れば残る
   // lump：「一式」にした行（金額は lumpPrice。未入力なら 数量×単価 の金額）
   type Ov = { qty?: number | null; unitPrice?: number | null; lump?: boolean; lumpPrice?: number | null };

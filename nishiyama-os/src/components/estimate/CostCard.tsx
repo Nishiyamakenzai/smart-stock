@@ -98,6 +98,9 @@ export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locke
               <Field label="光触媒の材料 1現場（円）">
                 <NumberInput value={defaults.photocat} onChange={(v) => setDef("photocat", v)} />
               </Field>
+              <Field label="雨戸・戸袋の外注 1枚あたり（円）">
+                <NumberInput value={defaults.amadoPerSheet} onChange={(v) => setDef("amadoPerSheet", v)} />
+              </Field>
               <Field label="屋根塗装のみの外注諸経費（円）">
                 <NumberInput value={defaults.roofOnlyOverhead} onChange={(v) => setDef("roofOnlyOverhead", v)} />
               </Field>
