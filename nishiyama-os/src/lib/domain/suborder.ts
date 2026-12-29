@@ -257,6 +257,23 @@ export function isRoofOnly(est: Pick<EstimateLine, "name" | "category" | "spec" 
   return roof && !wall;
 }
 
+/**
+ * 高圧洗浄の行の名前を現場に合わせる：
+ * 屋根の工事が無い現場は「（外壁）」、屋根の塗装だけの現場は「（屋根）」。両方あれば単価表の名前のまま（屋根/外壁）
+ */
+export function washName(name: string, est: Pick<EstimateLine, "name" | "category" | "spec" | "unit" | "paintId" | "qty" | "unitPrice">[]): string {
+  const re = /[（(]\s*(屋根\s*[/／・、]\s*外壁|外壁\s*[/／・、]\s*屋根)\s*[）)]/;
+  if (!re.test(name)) return name;
+  const paid = est.filter((l) => (l.unitPrice ?? 0) > 0 && (l.qty ?? 0) > 0);
+  if (isRoofOnly(est)) return name.replace(re, "（屋根）");
+  const roofWork = paid.some((l) => {
+    const n = normalizeJa(l.name);
+    // 洗浄の行は「屋根工事」の区分のときだけ屋根の工事とみなす（「高圧洗浄（屋根/外壁）」の名前だけでは数えない）
+    return l.category === "屋根工事" || (!MATCH_RULES.wash.test(n, l as EstimateLine) && /屋根/.test(n));
+  });
+  return roofWork ? name : name.replace(re, "（外壁）");
+}
+
 export function initialAssignment(plan: EstimatePlan, subs: Subcontractor[]): Assignment {
   const lineTrade: Record<string, Trade | null> = {};
   const tradeVendor: Partial<Record<Trade, string>> = {};
@@ -364,6 +381,7 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats
     }
     let name = item.name;
     if (item.rule === "wash") {
+      name = washName(name, est);
       const roof = round2(counted.filter((l) => l.category === "屋根工事").reduce((s, l) => s + (l.qty ?? 0), 0));
       const wall = counted.some((l) => l.category !== "屋根工事");
       if (roof > 0) roofWash = roof;
@@ -553,6 +571,11 @@ export function refreshOrderLines(
   }
   const draft = linesForVendor(vendor, est, coats, opts.roofOnlyOverhead ?? ROOF_ONLY_OVERHEAD, { amadoPerSheet: opts.amadoPerSheet, wallPrepPerM2: opts.wallPrepPerM2 });
   const lines = structuredClone(draft.lines);
+  // 備考は同じ名前の行に引き継ぐ
+  for (const l of lines) {
+    const old = order.lines.find((o) => normalizeJa(o.name) === normalizeJa(l.name) && o.remark);
+    if (old) l.remark = old.remark;
+  }
   if (opts.keepManual) for (const l of order.lines) if (l.basis === "手入力" && l.name.trim() && !lines.some((x) => normalizeJa(x.name) === normalizeJa(l.name))) lines.push(structuredClone(l));
   const key = (l: SubOrderLine) => normalizeJa(l.name);
   const show = (l: SubOrderLine) => `${l.qty ?? "—"}${l.unit} × ${l.unitPrice == null ? "—" : `${l.unitPrice.toLocaleString()}円`}`;

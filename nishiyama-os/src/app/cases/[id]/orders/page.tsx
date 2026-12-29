@@ -673,7 +673,7 @@ function OrderCard({ o, editing, onEdit, onPrint, taxRate, canApprove }: { o: Su
             </div>
           </div>
           <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px] text-sm">
+            <table className="w-full min-w-[860px] text-sm">
               <thead className="text-xs text-muted">
                 <tr>
                   <th className="text-left font-normal">品名・工事内容</th>
@@ -681,6 +681,7 @@ function OrderCard({ o, editing, onEdit, onPrint, taxRate, canApprove }: { o: Su
                   <th className="w-20 font-normal">単位</th>
                   <th className="w-28 text-right font-normal">単価</th>
                   <th className="w-28 text-right font-normal">金額</th>
+                  <th className="w-56 pl-2 text-left font-normal">備考（発注書の右の欄）</th>
                   <th className="w-10" />
                 </tr>
               </thead>
@@ -719,6 +720,9 @@ function OrderCard({ o, editing, onEdit, onPrint, taxRate, canApprove }: { o: Su
                       <NumberInput className="h-9 text-right text-sm" value={l.unitPrice} onChange={(v) => set((x) => void ((x.lines[i].unitPrice = v), (x.lines[i].needsCheck = false), (x.status = "案")))} />
                     </td>
                     <td className="num text-right">{subLineAmount(l) === null ? "—" : yen(subLineAmount(l))}</td>
+                    <td className="pl-2">
+                      <Input className="h-9 text-sm" placeholder="例：2回塗り・色番号など" value={l.remark ?? ""} onChange={(e) => set((x) => void ((x.lines[i].remark = e.target.value || undefined), (x.status = "案")))} />
+                    </td>
                     <td className="text-center">
                       <button className="text-muted hover:text-danger" aria-label="行を削除" onClick={() => set((x) => void (x.lines.splice(i, 1), (x.status = "案")))}>
                         ×

@@ -141,12 +141,13 @@ export function SubOrderDocument({ order, company, taxRate }: { order: SubOrder;
         <table className="mt-4 w-full border-collapse text-[11px]" style={{ border: `1.5px solid ${NAVY}` }}>
           <thead>
             <tr className="text-white" style={{ background: NAVY }}>
-              <th className="w-[9mm] py-1.5">No.</th>
+              <th className="w-[8mm] py-1.5">No.</th>
               <th className="py-1.5">品名・工事内容</th>
-              <th className="w-[19mm] py-1.5">数量</th>
-              <th className="w-[15mm] py-1.5">単位</th>
-              <th className="w-[30mm] py-1.5">単価（円）</th>
-              <th className="w-[40mm] py-1.5">金額（円）</th>
+              <th className="w-[14mm] py-1.5">数量</th>
+              <th className="w-[10mm] py-1.5">単位</th>
+              <th className="w-[19mm] py-1.5">単価</th>
+              <th className="w-[23mm] py-1.5">金額</th>
+              <th className="w-[44mm] py-1.5">備考</th>
             </tr>
           </thead>
           <tbody>
@@ -157,10 +158,11 @@ export function SubOrderDocument({ order, company, taxRate }: { order: SubOrder;
                 <tr key={i} className="h-[6.4mm] border-b border-gray-300" style={{ background: i % 2 ? "#f6f7fb" : "#fff" }}>
                   <td className="border-r border-gray-300 text-center text-[10px] text-gray-500">{i + 1}</td>
                   <td className="border-r border-gray-300 px-2">{l?.name}</td>
-                  <td className="num border-r border-gray-300 px-2 text-right">{l ? qtyText(l.qty) : ""}</td>
+                  <td className="num border-r border-gray-300 px-1 text-right">{l ? qtyText(l.qty) : ""}</td>
                   <td className="border-r border-gray-300 text-center">{l?.unit}</td>
-                  <td className="num border-r border-gray-300 px-2 text-right">{l && l.unitPrice !== null ? yen(l.unitPrice) : ""}</td>
-                  <td className="num px-2 text-right">{amt !== null && l ? yen(amt) : ""}</td>
+                  <td className="num border-r border-gray-300 px-1 text-right">{l && l.unitPrice !== null ? yen(l.unitPrice) : ""}</td>
+                  <td className="num border-r border-gray-300 px-1 text-right">{amt !== null && l ? yen(amt) : ""}</td>
+                  <td className="px-1.5 py-0.5 text-[9px] leading-tight whitespace-pre-wrap">{l?.remark ?? ""}</td>
                 </tr>
               );
             })}

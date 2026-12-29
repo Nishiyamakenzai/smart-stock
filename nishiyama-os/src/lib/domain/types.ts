@@ -944,6 +944,8 @@ export interface SubOrderLine {
   needsCheck?: boolean;
   /** 「一式」に切り替える前の数量・単位・単価（戻すとき用） */
   lumpFrom?: { qty: number | null; unit: string; unitPrice: number | null };
+  /** 備考（発注書の右の欄に出す。注意事項など） */
+  remark?: string;
 }
 
 export type SubOrderStatus = "案" | "承認待ち" | "承認済" | "発注済" | "取消";

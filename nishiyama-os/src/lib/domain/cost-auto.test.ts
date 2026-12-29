@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { apCostFor, sealMaterial, suggestLineCost, type ApRow } from "./cost-auto";
 import { lineCost } from "./estimate-calc";
-import { linesForVendor, classifyLine, refreshOrderLines } from "./suborder";
+import { linesForVendor, classifyLine, refreshOrderLines, washName } from "./suborder";
 import type { EstimateLine, Paint, Subcontractor } from "./types";
 
 const L = (p: Partial<EstimateLine>): EstimateLine => ({ id: Math.random().toString(36), category: "外壁工事", name: "", spec: [], qty: 1, unit: "式", unitPrice: 1000, costUnitPrice: null, origin: "手入力", confirmed: true, ...p });
@@ -148,6 +148,17 @@ describe("付帯部は一式（行ごとに原価をつけない）", () => {
     expect(d.lines.find((l) => l.name.startsWith("付帯部一式"))?.name).toBe("付帯部一式（軒天）");
     // 設定で単価を変えたとき
     expect(linesForVendor(v, est, {}, undefined, 1200).lines.find((l) => l.name === "雨戸・戸袋")?.unitPrice).toBe(1200);
+  });
+
+  it("高圧洗浄の名前：屋根の工事が無ければ（外壁）、屋根の塗装だけなら（屋根）、両方なら（屋根/外壁）", () => {
+    const wash = L({ name: "高圧洗浄", category: "外壁工事", unit: "㎡", qty: 150, unitPrice: 200 });
+    const wall = L({ name: "外壁塗装 3回塗り", category: "外壁工事", unit: "㎡", qty: 150, unitPrice: 3000 });
+    const roof = L({ name: "屋根塗装 3回塗り", category: "屋根工事", unit: "㎡", qty: 80, unitPrice: 3000 });
+    const n = "高圧洗浄（屋根/外壁）";
+    expect(washName(n, [wash, wall])).toBe("高圧洗浄（外壁）");
+    expect(washName(n, [wash, roof])).toBe("高圧洗浄（屋根）");
+    expect(washName(n, [wash, wall, roof])).toBe(n);
+    expect(washName("高圧洗浄", [wash, wall])).toBe("高圧洗浄");
   });
 
   it("外壁下地処理は業者の単価表に関係なく全社で1㎡50円（設定で変えられる）", () => {
