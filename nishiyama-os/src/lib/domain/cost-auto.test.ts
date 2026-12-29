@@ -150,6 +150,14 @@ describe("付帯部は一式（行ごとに原価をつけない）", () => {
     expect(linesForVendor(v, est, {}, undefined, 1200).lines.find((l) => l.name === "雨戸・戸袋")?.unitPrice).toBe(1200);
   });
 
+  it("外壁下地処理は業者の単価表に関係なく全社で1㎡50円（設定で変えられる）", () => {
+    const est = [L({ name: "外壁下地処理（養生含む）", category: "外壁工事", unit: "㎡", qty: 150, unitPrice: 300 })];
+    expect(linesForVendor(v, est).lines.find((l) => l.name.startsWith("外壁下地処理"))).toMatchObject({ qty: 150, unitPrice: 50 });
+    expect(linesForVendor(v, est, {}, undefined, { wallPrepPerM2: 60 }).lines.find((l) => l.name.startsWith("外壁下地処理"))?.unitPrice).toBe(60);
+    const noPrep = { ...v, priceList: v.priceList.filter((p) => p.rule !== "wall-prep") };
+    expect(linesForVendor(noPrep, est).lines.find((l) => l.name.startsWith("外壁下地処理"))).toMatchObject({ qty: 150, unitPrice: 50 });
+  });
+
   it("PDFの部首の文字（⼾袋）でも雨戸・戸袋として付帯部一式と分ける", () => {
     const est = [
       L({ name: "軒天塗装", category: "付帯塗装工事", unit: "㎡", qty: 20, unitPrice: 1500 }),

@@ -12,7 +12,7 @@
  * 実在の価格はプログラムに入れない（AP ONLINEの価格は本番の設定から塗料マスターへ入れる）。
  */
 import type { EstimateLine, EstimatePlan, Paint, Subcontractor } from "./types";
-import { AMADO_PER_SHEET, ROOF_ONLY_OVERHEAD, coatsOf, isRoofOnly, normalizeJa, vendorAlwaysTotal, vendorUnitCost } from "./suborder";
+import { AMADO_PER_SHEET, WALL_PREP_PER_M2, ROOF_ONLY_OVERHEAD, coatsOf, isRoofOnly, normalizeJa, vendorAlwaysTotal, vendorUnitCost } from "./suborder";
 
 export interface CostDefaults {
   /** いえかるて 一式の原価 */
@@ -29,12 +29,14 @@ export interface CostDefaults {
   roofOnlyOverhead?: number;
   /** 雨戸・戸袋の外注単価（1枚あたり） */
   amadoPerSheet?: number;
+  /** 外壁下地処理の外注単価（1㎡あたり） */
+  wallPrepPerM2?: number;
   /** シール材の商品名（表示用） */
   sealLabel?: string;
   /** HOME SHIELD 一式の原価（0＝未設定） */
   homeShield?: number;
 }
-export const COST_DEFAULTS: Required<CostDefaults> = { iekarte: 6500, scaffoldPerM2: 550, photocat: 15000, sealBox: 16000, sealMPerBox: 80, roofOnlyOverhead: ROOF_ONLY_OVERHEAD, sealLabel: "", homeShield: 0, amadoPerSheet: AMADO_PER_SHEET };
+export const COST_DEFAULTS: Required<CostDefaults> = { iekarte: 6500, scaffoldPerM2: 550, photocat: 15000, sealBox: 16000, sealMPerBox: 80, roofOnlyOverhead: ROOF_ONLY_OVERHEAD, sealLabel: "", homeShield: 0, amadoPerSheet: AMADO_PER_SHEET, wallPrepPerM2: WALL_PREP_PER_M2 };
 export const withDefaults = (d?: CostDefaults): Required<CostDefaults> => ({ ...COST_DEFAULTS, ...(d ?? {}) });
 
 const isSealing = (n: string) => /シーリング|コーキング|ｼｰﾘﾝｸﾞ/.test(n.normalize("NFKC"));
@@ -133,7 +135,7 @@ export function suggestLineCost(line: EstimateLine, ctx: CostContext): CostSugge
   }
   if (ctx.vendor) {
     const coats = { wall: coatsOf(line) as 2 | 3 | 4, roof: coatsOf(line) as 2 | 3 | 4 };
-    const v = vendorUnitCost(ctx.vendor, line, coats, ctx.lines, d.amadoPerSheet);
+    const v = vendorUnitCost(ctx.vendor, line, coats, ctx.lines, { amadoPerSheet: d.amadoPerSheet, wallPrepPerM2: d.wallPrepPerM2 });
     if (v) return out(v.unitCost, `外注費（${ctx.vendor.name}：${v.item}）`);
   }
   return out(null, "原価の決め方が分かりません");

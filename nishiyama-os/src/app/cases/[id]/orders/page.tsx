@@ -198,7 +198,8 @@ function Builder({
   const [end, setEnd] = useState(contract?.endDate ?? "");
   const roofOnlyOverhead = s.settings.costDefaults?.roofOnlyOverhead;
   const amadoPerSheet = s.settings.costDefaults?.amadoPerSheet;
-  const raw = useMemo(() => buildDrafts(plan, { ...a, roofOnlyOverhead, amadoPerSheet }, subs), [plan, a, subs, roofOnlyOverhead, amadoPerSheet]);
+  const wallPrepPerM2 = s.settings.costDefaults?.wallPrepPerM2;
+  const raw = useMemo(() => buildDrafts(plan, { ...a, roofOnlyOverhead, amadoPerSheet, wallPrepPerM2 }, subs), [plan, a, subs, roofOnlyOverhead, amadoPerSheet, wallPrepPerM2]);
   // 下書きの段階で直した単価・数量（業者ID|行ID → 値）。業者を変えても同じ業者に戻れば残る
   // lump：「一式」にした行（金額は lumpPrice。未入力なら 数量×単価 の金額）
   type Ov = { qty?: number | null; unitPrice?: number | null; lump?: boolean; lumpPrice?: number | null };
@@ -402,7 +403,7 @@ function Builder({
           >
             🔄 見積から取り込み直す
           </Button>
-          <span className="text-xs text-muted">見積を直したあとに押すと、今の見積の行と今のきまり（雨戸・戸袋は1枚{(amadoPerSheet ?? 1000).toLocaleString()}円など）で下の案を作り直します。</span>
+          <span className="text-xs text-muted">見積を直したあとに押すと、今の見積の行と今のきまり（雨戸・戸袋は1枚{(amadoPerSheet ?? 1000).toLocaleString()}円、外壁下地処理は1㎡{wallPrepPerM2 ?? 50}円など）で下の案を作り直します。</span>
         </div>
         {open && (
           <div className="mt-2 overflow-x-auto">
@@ -841,7 +842,7 @@ function RefreshModal({ o, onClose }: { o: SubOrder; onClose: () => void }) {
   const [err, setErr] = useState("");
   const src = orderSource(o.id);
   const d = s.settings.costDefaults;
-  const pv = src.plan && src.vendor ? refreshOrderLines(o, src.plan, src.vendor, { keepManual: keep, roofOnlyOverhead: d?.roofOnlyOverhead, amadoPerSheet: d?.amadoPerSheet }) : null;
+  const pv = src.plan && src.vendor ? refreshOrderLines(o, src.plan, src.vendor, { keepManual: keep, roofOnlyOverhead: d?.roofOnlyOverhead, amadoPerSheet: d?.amadoPerSheet, wallPrepPerM2: d?.wallPrepPerM2 }) : null;
   const before = subOrderTotals(o.lines, s.settings.taxRate).total;
   const after = pv ? subOrderTotals(pv.lines, s.settings.taxRate).total : 0;
   const same = pv && !pv.added.length && !pv.removed.length && !pv.changed.length;
@@ -874,7 +875,7 @@ function RefreshModal({ o, onClose }: { o: SubOrder; onClose: () => void }) {
     >
       <div className="space-y-2 text-sm">
         <p className="text-muted">
-          見積{src.est ? `（${src.est.number} ${src.plan?.name ?? ""}）` : ""}の今の内容と、{o.subcontractorName}の今の単価表で発注書の行を作り直します。見積を途中で直したときや、単価・きまり（雨戸・戸袋は1枚{(d?.amadoPerSheet ?? 1000).toLocaleString()}円など）が変わったときに使ってください。
+          見積{src.est ? `（${src.est.number} ${src.plan?.name ?? ""}）` : ""}の今の内容と、{o.subcontractorName}の今の単価表で発注書の行を作り直します。見積を途中で直したときや、単価・きまり（雨戸・戸袋は1枚{(d?.amadoPerSheet ?? 1000).toLocaleString()}円、外壁下地処理は1㎡{d?.wallPrepPerM2 ?? 50}円など）が変わったときに使ってください。
         </p>
         {!src.plan && <Callout tone="warn">この発注書の元の見積が見つかりません。</Callout>}
         {!src.vendor && <Callout tone="warn">発注先の業者が協力業者に登録されていません。</Callout>}

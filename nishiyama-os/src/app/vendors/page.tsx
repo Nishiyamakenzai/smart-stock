@@ -251,6 +251,8 @@ function VendorEditor({ v, onCopy }: { v: Subcontractor; onCopy: () => void }) {
                   </td>
                   <td className="pr-1">
                     <NumberInput className="h-9 text-right text-sm" value={p.unitPrice} onChange={(n) => set((x) => void (x.priceList[i].unitPrice = n ?? 0))} />
+                    {p.rule === "wall-prep" && <div className="text-[11px] text-muted">発注書は全社の単価（見積の原価の設定）を使います</div>}
+                    {p.rule === "keywords" && p.keywords.some((k) => /雨戸|戸袋/.test(k)) && <div className="text-[11px] text-muted">発注書は全社の1枚単価を使います</div>}
                   </td>
                   <td className="pr-1">
                     <Select className="h-9 text-sm" value={p.mode} disabled={p.rule === "always"} onChange={(e) => set((x) => void (x.priceList[i].mode = e.target.value as "sum" | "lump"))}>

@@ -402,7 +402,7 @@ export function refreshSubOrder(orderId: string, keepManual: boolean): OrderRefr
   if (!plan) throw new Error("この発注書の元の見積が見つかりません（外部から取り込んだ発注書は取り込み直せません）");
   if (!vendor) throw new Error("発注先の業者が協力業者に登録されていません");
   const d = s.settings.costDefaults;
-  const r = refreshOrderLines(o, plan, vendor, { keepManual, roofOnlyOverhead: d?.roofOnlyOverhead, amadoPerSheet: d?.amadoPerSheet });
+  const r = refreshOrderLines(o, plan, vendor, { keepManual, roofOnlyOverhead: d?.roofOnlyOverhead, amadoPerSheet: d?.amadoPerSheet, wallPrepPerM2: d?.wallPrepPerM2 });
   patchSubOrder(
     orderId,
     (x) => {

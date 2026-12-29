@@ -202,21 +202,42 @@ export interface Assignment {
   roofOnlyOverhead?: number;
   /** 雨戸・戸袋の外注単価（1枚あたり）。未指定なら AMADO_PER_SHEET */
   amadoPerSheet?: number;
+  /** 外壁下地処理（養生含む）の外注単価（1㎡あたり）。未指定なら WALL_PREP_PER_M2 */
+  wallPrepPerM2?: number;
 }
 
 /** 屋根塗装だけの現場の外注諸経費（現場管理費・廃材処分費 一式）の標準 */
 export const ROOF_ONLY_OVERHEAD = 5000;
 /** 雨戸・戸袋の外注単価（1枚あたり）。業者の単価表に関係なくこの単価（設定で変えられる） */
 export const AMADO_PER_SHEET = 1000;
+/** 外壁下地処理（養生含む）の外注単価（1㎡あたり）。全社で業者の単価表に関係なくこの単価（設定で変えられる） */
+export const WALL_PREP_PER_M2 = 50;
+/** 業者に関係なく全社で決めている外注単価 */
+export interface FixedPrices {
+  amadoPerSheet?: number;
+  wallPrepPerM2?: number;
+}
+const fixedOf = (f: FixedPrices | number = {}): Required<FixedPrices> => {
+  const o = typeof f === "number" ? { amadoPerSheet: f } : f;
+  return { amadoPerSheet: (o.amadoPerSheet ?? 0) > 0 ? o.amadoPerSheet! : AMADO_PER_SHEET, wallPrepPerM2: o.wallPrepPerM2 != null && o.wallPrepPerM2 >= 0 ? o.wallPrepPerM2 : WALL_PREP_PER_M2 };
+};
 const isAmadoItem = (it: VendorPriceItem) => it.rule === "keywords" && it.keywords.some((k) => /雨戸|戸袋/.test(k));
 
 /**
  * 見積の行を拾う順の単価表：
  * 雨戸・戸袋は付帯部一式に混ぜず、必ず別の行で 1枚あたりの単価（標準1,000円）にする。業者の単価表の雨戸の単価は使わない。
  */
-export function pickOrder(vendor: Pick<Subcontractor, "priceList">, amadoPerSheet = AMADO_PER_SHEET): VendorPriceItem[] {
-  const amado: VendorPriceItem = { id: "amado", name: "雨戸・戸袋", rule: "keywords", keywords: ["雨戸", "戸袋"], unit: "枚", unitPrice: amadoPerSheet > 0 ? amadoPerSheet : AMADO_PER_SHEET, mode: "sum" };
-  return [amado, ...vendor.priceList.filter((it) => !isAmadoItem(it))];
+export function pickOrder(vendor: Pick<Subcontractor, "priceList">, fixed: FixedPrices | number = {}): VendorPriceItem[] {
+  const f = fixedOf(fixed);
+  const amado: VendorPriceItem = { id: "amado", name: "雨戸・戸袋", rule: "keywords", keywords: ["雨戸", "戸袋"], unit: "枚", unitPrice: f.amadoPerSheet, mode: "sum" };
+  // 外壁下地処理は全社で1㎡いくら（業者の単価表の値段は使わない。単価表に無い業者にも足す）
+  const list = vendor.priceList.filter((it) => !isAmadoItem(it)).map((it) => (it.rule === "wall-prep" ? { ...it, unitPrice: f.wallPrepPerM2, mode: "sum" as const } : it));
+  if (!list.some((it) => it.rule === "wall-prep")) {
+    const at = list.findIndex((it) => it.rule === "wall-paint");
+    const prep: VendorPriceItem = { id: "wall-prep", name: "外壁下地処理（養生含む）", rule: "wall-prep", keywords: [], unit: "㎡", unitPrice: f.wallPrepPerM2, mode: "sum" };
+    list.splice(at < 0 ? list.length : at, 0, prep);
+  }
+  return [amado, ...list];
 }
 /** 雨戸・戸袋は「枚」のほか、箇所・本・面・セットで数えた見積も枚数として扱う */
 const AMADO_UNITS = /^(枚|箇所|ヶ所|カ所|か所|本|面|セット|組|個|台)$/;
@@ -301,13 +322,13 @@ export function buildDrafts(plan: EstimatePlan, a: Assignment, subs: Subcontract
   const drafts: VendorDraft[] = [];
   for (const [vid, g] of byVendor) {
     const vendor = subs.find((s) => s.id === vid)!;
-    drafts.push({ vendor, trades: g.trades, ...linesForVendor(vendor, g.lines, a.coats, a.roofOnlyOverhead ?? ROOF_ONLY_OVERHEAD, a.amadoPerSheet ?? AMADO_PER_SHEET) });
+    drafts.push({ vendor, trades: g.trades, ...linesForVendor(vendor, g.lines, a.coats, a.roofOnlyOverhead ?? ROOF_ONLY_OVERHEAD, { amadoPerSheet: a.amadoPerSheet, wallPrepPerM2: a.wallPrepPerM2 }) });
   }
   drafts.sort((x, y) => x.vendor.sortOrder - y.vendor.sortOrder);
   return { drafts, unassigned: [...unassigned].map(([trade, lines]) => ({ trade, lines })), excluded };
 }
 
-export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats: CoatsChoice = {}, roofOnlyOverhead = ROOF_ONLY_OVERHEAD, amadoPerSheet = AMADO_PER_SHEET): Omit<VendorDraft, "vendor" | "trades"> {
+export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats: CoatsChoice = {}, roofOnlyOverhead = ROOF_ONLY_OVERHEAD, fixed: FixedPrices | number = {}): Omit<VendorDraft, "vendor" | "trades"> {
   const roofOnly = isRoofOnly(est);
   const used = new Set<string>();
   const lines: SubOrderLine[] = [];
@@ -315,7 +336,7 @@ export function linesForVendor(vendor: Subcontractor, est: EstimateLine[], coats
   const skipped: VendorDraft["skipped"] = [];
   let roofWash = 0;
   let roofPaint = false;
-  for (const item of pickOrder(vendor, amadoPerSheet)) {
+  for (const item of pickOrder(vendor, fixed)) {
     if (item.rule === "always") {
       // 諸経費は現場によって変える（屋根塗装だけなら標準 一式5,000円）。発注書の案・作成後のどちらでも直せる
       if (roofOnly && isOverhead(item.name) && roofOnlyOverhead < item.unitPrice) {
@@ -472,8 +493,8 @@ export const DEFAULT_ORDER_NOTES = [
  * 見積の1行を、この業者に出したときの原価（1単位あたり）。単価表で拾えなければ null。
  * 1式の項目は「金額 ÷ 見積の数量」にして1単位あたりに直す。
  */
-export function vendorUnitCost(vendor: Subcontractor, line: EstimateLine, coats: CoatsChoice = {}, allLines?: EstimateLine[], amadoPerSheet = AMADO_PER_SHEET): { unitCost: number; item: string } | null {
-  const items = pickOrder(vendor, amadoPerSheet);
+export function vendorUnitCost(vendor: Subcontractor, line: EstimateLine, coats: CoatsChoice = {}, allLines?: EstimateLine[], fixed: FixedPrices | number = {}): { unitCost: number; item: string } | null {
+  const items = pickOrder(vendor, fixed);
   const first = (l: EstimateLine) => items.find((it) => it.rule !== "always" && matches(it, l, coats));
   for (const item of items) {
     if (item.rule === "always") continue;
@@ -516,7 +537,7 @@ export function refreshOrderLines(
   order: Pick<SubOrder, "lines" | "notes" | "trades">,
   plan: EstimatePlan,
   vendor: Subcontractor,
-  opts: { keepManual?: boolean; roofOnlyOverhead?: number; amadoPerSheet?: number } = {},
+  opts: { keepManual?: boolean; roofOnlyOverhead?: number; amadoPerSheet?: number; wallPrepPerM2?: number } = {},
 ): OrderRefresh {
   const trades = order.trades.length ? order.trades : PAINT_ORDER_TRADES;
   const est = plan.lines.filter((l) => {
@@ -530,7 +551,7 @@ export function refreshOrderLines(
     if (/^外壁塗装/.test(n) && /回塗|中塗/.test(n)) coats.wall = c;
     if (/^屋根塗装/.test(n) && /回塗|中塗/.test(n)) coats.roof = c;
   }
-  const draft = linesForVendor(vendor, est, coats, opts.roofOnlyOverhead ?? ROOF_ONLY_OVERHEAD, opts.amadoPerSheet ?? AMADO_PER_SHEET);
+  const draft = linesForVendor(vendor, est, coats, opts.roofOnlyOverhead ?? ROOF_ONLY_OVERHEAD, { amadoPerSheet: opts.amadoPerSheet, wallPrepPerM2: opts.wallPrepPerM2 });
   const lines = structuredClone(draft.lines);
   if (opts.keepManual) for (const l of order.lines) if (l.basis === "手入力" && l.name.trim() && !lines.some((x) => normalizeJa(x.name) === normalizeJa(l.name))) lines.push(structuredClone(l));
   const key = (l: SubOrderLine) => normalizeJa(l.name);
