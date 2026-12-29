@@ -23,6 +23,10 @@ export interface PromoEvent {
   qty?: number;
   /** 費用（円・税込でも税抜でも社内で決めた方で） */
   cost: number;
+  /** エリアの部数・単価から費用を自動で出す */
+  autoCost?: boolean;
+  /** エリアごとの部数（標準の部数から変えたとき） */
+  areaQty?: Record<string, number>;
   /** 頼むチラシ業者 */
   vendor?: string;
   /** 業者へ依頼する期限（YYYY-MM-DD） */
@@ -47,7 +51,7 @@ export const areasOf = (e: Pick<PromoEvent, "area" | "areas">): string[] => (e.a
 export const joinAreas = (xs: string[]) => xs.join(AREA_SEP);
 
 /** よく使うエリア（新しく入れたエリアも候補に出る） */
-export const DEFAULT_AREAS = ["富士吉田市", "富士河口湖町", "都留市", "大月市", "西桂町", "忍野村", "山中湖村", "鳴沢村"];
+export const DEFAULT_AREAS = ["富士吉田市", "富士河口湖町", "都留市", "大月市", "上野原市", "西桂町", "忍野村", "山中湖村", "鳴沢村"];
 
 export type PromoAlert = "overdue" | "soon";
 /** 依頼がまだで、期限切れ（overdue）または期限まで7日以内（soon） */
@@ -97,4 +101,74 @@ export function monthSummary(list: PromoEvent[], ym: string) {
     posting: by("ポスティング").reduce((n, e) => n + (e.cost || 0), 0),
     notOrdered: xs.filter((e) => !e.ordered).length,
   };
+}
+
+// ───── エリアごとの部数・単価（折込代・ポスティング代・印刷代）─────
+export interface PromoAreaRate {
+  area: string;
+  /** 折込の部数・1部あたりの折込代 */
+  insertQty: number;
+  insertUnit: number;
+  /** ポスティング（戸建てのみ）の部数・1部あたりの配布代 */
+  postingQty: number;
+  postingUnit: number;
+}
+export interface PromoRates {
+  version?: number;
+  /** いつも頼むチラシ業者 */
+  vendor?: string;
+  /** 印刷代（1枚あたり） */
+  printPerSheet: number;
+  /** 2つ折り加工代（1枚あたり・ポスティングのときだけ） */
+  foldPerSheet: number;
+  areas: PromoAreaRate[];
+}
+
+export interface PromoCostRow {
+  area: string;
+  qty: number;
+  /** 1部あたりの配布代（分からないエリアは null） */
+  unit: number | null;
+  delivery: number;
+  print: number;
+  fold: number;
+}
+export interface PromoCost {
+  rows: PromoCostRow[];
+  qty: number;
+  delivery: number;
+  print: number;
+  fold: number;
+  total: number;
+  /** 単価が登録されていないエリア */
+  unknown: string[];
+}
+
+const r2 = (n: number) => Math.round(n * 100) / 100;
+export const rateOf = (rates: PromoRates | undefined, area: string) => rates?.areas.find((a) => a.area === area.trim());
+
+/** エリアごとの部数 × 単価で、配布代（折込・ポスティング）＋印刷代（＋ポスティングは2つ折り加工代）を出す */
+export function promoCost(method: PromoMethod, areas: string[], areaQty: Record<string, number> | undefined, rates: PromoRates | undefined): PromoCost {
+  const rows: PromoCostRow[] = [];
+  const unknown: string[] = [];
+  for (const a of areas) {
+    const r = rateOf(rates, a);
+    const std = r ? (method === "折込" ? r.insertQty : r.postingQty) : 0;
+    const qty = Math.max(0, areaQty?.[a] ?? std);
+    const unit = r ? (method === "折込" ? r.insertUnit : r.postingUnit) : null;
+    if (unit === null) unknown.push(a);
+    rows.push({
+      area: a,
+      qty,
+      unit,
+      delivery: r2(qty * (unit ?? 0)),
+      print: r2(qty * (rates?.printPerSheet ?? 0)),
+      fold: method === "ポスティング" ? r2(qty * (rates?.foldPerSheet ?? 0)) : 0,
+    });
+  }
+  const sum = (k: "qty" | "delivery" | "print" | "fold") => r2(rows.reduce((s, x) => s + x[k], 0));
+  const delivery = sum("delivery");
+  const print = sum("print");
+  const fold = sum("fold");
+  return { rows, qty: sum("qty"), delivery, print, fold, total: Math.round(delivery + print + fold), unknown };
 }

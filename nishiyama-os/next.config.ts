@@ -7,7 +7,7 @@ const nextConfig: NextConfig = {
   turbopack: { root: path.resolve(__dirname) },
   poweredByHeader: false,
   // 会社のロゴ・代表印（private-assets はリポジトリに入れず、本番デプロイにだけ含める）
-  outputFileTracingIncludes: { "/api/company-seed": ["./private-assets/**/*"] },
+  outputFileTracingIncludes: { "/api/company-seed": ["./private-assets/company-seed.json"], "/api/promo-rates": ["./private-assets/promo-rates.json"] },
   async headers() {
     return [
       {

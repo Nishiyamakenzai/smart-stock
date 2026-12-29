@@ -700,6 +700,8 @@ export interface EstimateSettings {
   stockLinks?: Record<string, { paintId?: string; ignore?: boolean }>;
   /** 在庫の区分をこちらで直したもの（品目ID → 区分名）。スマートストック側の区分は変えない */
   stockGroups?: Record<string, string>;
+  /** 販促：エリアごとの部数・単価（折込・ポスティング）と印刷代 */
+  promoRates?: import("./promo").PromoRates;
   /** 本番に置いた協力業者の単価表を自動で登録した日時（2回目からは自動で入れない） */
   vendorSeedAt?: string;
   /** 自動で取り込んだ単価表の版（新しい版が来たら、足りない業者・単価の行だけ足す） */

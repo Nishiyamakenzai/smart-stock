@@ -1,11 +1,11 @@
 "use client";
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useAppState } from "@/lib/store/state";
 import { useMe } from "@/lib/store/selectors";
 import { Badge, Button, Callout, Card, cx, Empty, Field, Input, Modal, NumberInput, PageHeader, Textarea } from "@/components/ui";
 import { addDays, jpDate, todayIso } from "@/lib/util/id";
-import { areasOf, DEFAULT_AREAS, joinAreas, defaultOrderBy, monthGrid, monthSummary, orderByOf, pendingOrders, PROMO_METHODS, promoAlert, shiftMonth, type PromoEvent, type PromoMethod } from "@/lib/domain/promo";
-import { addPromo, deletePromo, savePromoEvent, togglePromoOrdered, type PromoDraft } from "@/lib/store/actions-promo";
+import { areasOf, DEFAULT_AREAS, joinAreas, defaultOrderBy, monthGrid, monthSummary, orderByOf, pendingOrders, PROMO_METHODS, promoAlert, promoCost, rateOf, shiftMonth, type PromoEvent, type PromoMethod, type PromoRates } from "@/lib/domain/promo";
+import { addPromo, deletePromo, savePromoEvent, setPromoRates, togglePromoOrdered, type PromoDraft } from "@/lib/store/actions-promo";
 import { bookOf, savePromo } from "@/lib/store/actions-mq";
 import { defaultPromoItem, fmt1, fyOf, monthIndexOf, r1 } from "@/lib/domain/mq";
 
@@ -33,6 +33,19 @@ export default function PromoPage() {
   const sum = monthSummary(list, ym);
   const pending = pendingOrders(list, today);
   const alerts = pending.filter((e) => promoAlert(e, today));
+  const [ratesOpen, setRatesOpen] = useState(false);
+  // 本番に置いたエリアの部数・単価を、まだ入っていない（または新しい版が来た）ときだけ設定へ入れる
+  const ratesVer = s.settings.promoRates?.version ?? 0;
+  useEffect(() => {
+    let off = false;
+    fetch("/api/promo-rates", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : {}))
+      .then((j: { rates?: PromoRates }) => {
+        if (!off && j.rates?.areas?.length && (j.rates.version ?? 1) > ratesVer) setPromoRates(j.rates, "販促のエリア部数・単価を本番の設定から登録");
+      })
+      .catch(() => {});
+    return () => void (off = true);
+  }, [ratesVer]);
 
   return (
     <div>
@@ -40,9 +53,12 @@ export default function PromoPage() {
         title="販促計画カレンダー"
         subtitle="いつ・どのエリアに・何のチラシを・折込かポスティングで配るか、費用はいくらかを先に入れておきます。チラシ業者へ依頼したらチェックを付けてください。依頼がまだのものは、期限（配る日の10日前・変更できます）が近づくとホームにも出ます。"
         actions={
-          <Button variant="primary" onClick={() => setEdit({ date: ym === today.slice(0, 7) ? today : `${ym}-01` })}>
-            ＋ 予定を追加
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button onClick={() => setRatesOpen(true)}>エリアの部数・単価</Button>
+            <Button variant="primary" onClick={() => setEdit({ date: ym === today.slice(0, 7) ? today : `${ym}-01` })}>
+              ＋ 予定を追加
+            </Button>
+          </div>
         }
       />
 
@@ -155,6 +171,7 @@ export default function PromoPage() {
       )}
 
       {edit && <PromoModal id={edit.id} date={edit.date} list={list} onClose={() => setEdit(null)} />}
+      {ratesOpen && <RatesModal rates={s.settings.promoRates} canEdit={can("settings.edit")} onClose={() => setRatesOpen(false)} />}
     </div>
   );
 }
@@ -260,10 +277,11 @@ function PromoTable({ list, today, onEdit }: { list: PromoEvent[]; today: string
 
 function PromoModal({ id, date, list, onClose }: { id?: string; date: string; list: PromoEvent[]; onClose: () => void }) {
   const cur = id ? list.find((x) => x.id === id) : undefined;
+  const rates = useAppState()!.settings.promoRates;
   const [v, setV] = useState<PromoDraft>(() =>
     cur
-      ? { date: cur.date, area: cur.area, areas: areasOf(cur), flyer: cur.flyer, method: cur.method, qty: cur.qty, cost: cur.cost, vendor: cur.vendor, orderBy: cur.orderBy, ordered: cur.ordered, note: cur.note }
-      : { date, area: "", areas: [], flyer: "", method: "折込", qty: undefined, cost: 0, vendor: "", orderBy: undefined, ordered: false, note: "" },
+      ? { date: cur.date, area: cur.area, areas: areasOf(cur), flyer: cur.flyer, method: cur.method, qty: cur.qty, cost: cur.cost, autoCost: cur.autoCost, areaQty: cur.areaQty, vendor: cur.vendor, orderBy: cur.orderBy, ordered: cur.ordered, note: cur.note }
+      : { date, area: "", areas: [], flyer: "", method: "折込", qty: undefined, cost: 0, autoCost: !!rates?.areas.length, vendor: rates?.vendor ?? "", orderBy: undefined, ordered: false, note: "" },
   );
   const uniq = (xs: (string | undefined)[]) => [...new Set(xs.filter((x): x is string => !!x && !!x.trim()))];
   const sel = v.areas ?? [];
@@ -279,10 +297,34 @@ function PromoModal({ id, date, list, onClose }: { id?: string; date: string; li
   const vendors = uniq(list.map((e) => e.vendor));
   const ok = !!v.date && (sel.length > 0 || !!newArea.trim()) && !!v.flyer.trim();
   const orderBy = v.orderBy || defaultOrderBy(v.date);
-  const unit = v.qty && v.cost ? v.cost / v.qty : 0;
+  const calc = promoCost(v.method, sel, v.areaQty, rates);
+  const auto = !!v.autoCost;
+  const shownQty = auto ? calc.qty : v.qty;
+  const shownCost = auto ? calc.total : v.cost;
+  const unit = shownQty && shownCost ? shownCost / shownQty : 0;
+  const setAreaQty = (a: string, q: number | null) => {
+    const next = { ...(v.areaQty ?? {}) };
+    const r = rateOf(rates, a);
+    const std = r ? (v.method === "折込" ? r.insertQty : r.postingQty) : undefined;
+    if (q === null || q === std) delete next[a];
+    else next[a] = q;
+    setV({ ...v, areaQty: Object.keys(next).length ? next : undefined });
+  };
   const save = () => {
     const all = uniq([...sel, newArea.trim()]).map((a) => a.trim());
-    const d: PromoDraft = { ...v, areas: all, area: joinAreas(all), flyer: v.flyer.trim(), vendor: v.vendor?.trim() || undefined, note: v.note?.trim() || undefined, qty: v.qty || undefined, cost: Math.max(0, Math.round(v.cost || 0)) };
+    const c = auto ? promoCost(v.method, all, v.areaQty, rates) : null;
+    const d: PromoDraft = {
+      ...v,
+      areas: all,
+      area: joinAreas(all),
+      flyer: v.flyer.trim(),
+      vendor: v.vendor?.trim() || undefined,
+      note: v.note?.trim() || undefined,
+      qty: (c ? c.qty : v.qty) || undefined,
+      cost: Math.max(0, Math.round((c ? c.total : v.cost) || 0)),
+      autoCost: auto || undefined,
+      areaQty: auto ? v.areaQty : undefined,
+    };
     if (cur) savePromoEvent(cur.id, d);
     else addPromo(d);
     onClose();
@@ -369,11 +411,71 @@ function PromoModal({ id, date, list, onClose }: { id?: string; date: string; li
             ))}
           </datalist>
         </Field>
-        <Field label="枚数">
-          <NumberInput value={v.qty ?? null} step={100} min={0} placeholder="例：5000" onChange={(x) => setV({ ...v, qty: x ?? undefined })} />
+        <div className="sm:col-span-2 rounded-xl border border-line p-3">
+          <label className="flex cursor-pointer items-center gap-2 text-sm font-semibold">
+            <input type="checkbox" className="h-5 w-5" checked={auto} onChange={(e) => setV({ ...v, autoCost: e.target.checked, vendor: e.target.checked && !v.vendor?.trim() && rates?.vendor ? rates.vendor : v.vendor })} />
+            エリアの部数・単価から費用を自動で計算する
+          </label>
+          {auto && !rates?.areas.length && <p className="mt-1 text-xs text-warn">エリアの部数・単価がまだ登録されていません（上の「エリアの部数・単価」から入れられます）。</p>}
+          {auto && sel.length > 0 && (
+            <div className="mt-2 overflow-x-auto">
+              <table className="w-full min-w-[440px] text-sm">
+                <thead className="text-xs text-muted">
+                  <tr>
+                    <th className="text-left font-normal">エリア</th>
+                    <th className="w-24 text-right font-normal">部数</th>
+                    <th className="text-right font-normal">{v.method === "折込" ? "折込代" : "ポスティング代"}</th>
+                    <th className="text-right font-normal">印刷代</th>
+                    {v.method === "ポスティング" && <th className="text-right font-normal">2つ折り</th>}
+                  </tr>
+                </thead>
+                <tbody>
+                  {calc.rows.map((r) => (
+                    <tr key={r.area} className="border-t border-line">
+                      <td className="py-1">
+                        {r.area}
+                        {r.unit === null && <span className="ml-1 text-xs text-warn">（単価なし）</span>}
+                      </td>
+                      <td className="py-1 pl-2">
+                        <NumberInput className="h-8 text-right text-sm" value={r.qty || null} step={50} min={0} onChange={(x) => setAreaQty(r.area, x)} />
+                      </td>
+                      <td className="num text-right">
+                        {yen(r.delivery)}
+                        {r.unit !== null && <div className="text-[11px] text-muted">@{r.unit}円</div>}
+                      </td>
+                      <td className="num text-right">
+                        {yen(r.print)}
+                        <div className="text-[11px] text-muted">@{rates?.printPerSheet ?? 0}円</div>
+                      </td>
+                      {v.method === "ポスティング" && (
+                        <td className="num text-right">
+                          {yen(r.fold)}
+                          <div className="text-[11px] text-muted">@{rates?.foldPerSheet ?? 0}円</div>
+                        </td>
+                      )}
+                    </tr>
+                  ))}
+                  <tr className="border-t-2 border-line font-semibold">
+                    <td className="py-1">合計</td>
+                    <td className="num pr-2 text-right">{calc.qty.toLocaleString()}部</td>
+                    <td className="num text-right">{yen(calc.delivery)}</td>
+                    <td className="num text-right">{yen(calc.print)}</td>
+                    {v.method === "ポスティング" && <td className="num text-right">{yen(calc.fold)}</td>}
+                  </tr>
+                </tbody>
+              </table>
+              <p className="mt-1 text-xs text-muted">
+                部数はエリアごとの標準（{v.method === "ポスティング" ? "ポスティングは戸建てのみ" : "折込"}）が入ります。変えるときは部数を直してください。{v.method === "ポスティング" ? "ポスティングは印刷代に2つ折り加工代を足しています。" : ""}
+              </p>
+              {calc.unknown.length > 0 && <p className="text-xs text-warn">{calc.unknown.join("・")}は単価が登録されていないため、配布代が入っていません。</p>}
+            </div>
+          )}
+        </div>
+        <Field label="枚数" hint={auto ? "エリアごとの部数の合計" : undefined}>
+          <NumberInput value={shownQty ?? null} step={100} min={0} placeholder="例：5000" disabled={auto} onChange={(x) => setV({ ...v, qty: x ?? undefined })} />
         </Field>
-        <Field label="費用（円）" hint={unit ? `1枚あたり 約${unit.toFixed(1)}円` : undefined}>
-          <NumberInput value={v.cost || null} step={1000} min={0} placeholder="例：30000" onChange={(x) => setV({ ...v, cost: x ?? 0 })} />
+        <Field label="費用（円）" hint={auto ? `配布代＋印刷代${v.method === "ポスティング" ? "＋2つ折り加工代" : ""}（自動）${unit ? `・1枚あたり 約${unit.toFixed(2)}円` : ""}` : unit ? `1枚あたり 約${unit.toFixed(1)}円` : undefined}>
+          <NumberInput value={shownCost || null} step={1000} min={0} placeholder="例：30000" disabled={auto} onChange={(x) => setV({ ...v, cost: x ?? 0 })} />
         </Field>
         <Field label="チラシ業者">
           <Input list="promo-vendors" value={v.vendor ?? ""} onChange={(e) => setV({ ...v, vendor: e.target.value })} placeholder="頼む業者" />
@@ -397,6 +499,95 @@ function PromoModal({ id, date, list, onClose }: { id?: string; date: string; li
       </div>
       {!v.ordered && v.date && orderBy < todayIso() && v.date >= todayIso() && <p className="mt-2 text-sm text-danger">依頼期限（{jpDate(orderBy)}）を過ぎています。早めに業者へ依頼してください。</p>}
       {v.date && v.date < addDays(todayIso(), 0) && !cur && <p className="mt-2 text-xs text-muted">過去の日付です（実績として残す場合はこのまま保存できます）。</p>}
+    </Modal>
+  );
+}
+
+/** エリアの部数・単価（折込・ポスティング）と印刷代・2つ折り加工代、いつものチラシ業者 */
+function RatesModal({ rates, canEdit, onClose }: { rates?: PromoRates; canEdit: boolean; onClose: () => void }) {
+  const [r, setR] = useState<PromoRates>(() => structuredClone(rates ?? { printPerSheet: 0, foldPerSheet: 0, areas: [] }));
+  const setArea = (i: number, k: "area" | "insertQty" | "insertUnit" | "postingQty" | "postingUnit", val: string | number) =>
+    setR({ ...r, areas: r.areas.map((a, j) => (j === i ? { ...a, [k]: val } : a)) });
+  return (
+    <Modal
+      open
+      onClose={onClose}
+      title="エリアの部数・単価"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>
+            {canEdit ? "やめる" : "閉じる"}
+          </Button>
+          {canEdit && (
+            <Button
+              variant="primary"
+              onClick={() => {
+                setPromoRates({ ...r, areas: r.areas.filter((a) => a.area.trim()).map((a) => ({ ...a, area: a.area.trim() })) });
+                onClose();
+              }}
+            >
+              保存する
+            </Button>
+          )}
+        </>
+      }
+    >
+      <div className="space-y-3 text-sm">
+        <div className="grid gap-2 sm:grid-cols-3">
+          <Field label="チラシ業者（自動で入る）">
+            <Input value={r.vendor ?? ""} disabled={!canEdit} onChange={(e) => setR({ ...r, vendor: e.target.value })} />
+          </Field>
+          <Field label="印刷代（1枚・円）">
+            <NumberInput value={r.printPerSheet} step={0.01} min={0} disabled={!canEdit} onChange={(x) => setR({ ...r, printPerSheet: x ?? 0 })} />
+          </Field>
+          <Field label="2つ折り加工代（1枚・円・ポスティング）">
+            <NumberInput value={r.foldPerSheet} step={0.01} min={0} disabled={!canEdit} onChange={(x) => setR({ ...r, foldPerSheet: x ?? 0 })} />
+          </Field>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[600px]">
+            <thead className="text-xs text-muted">
+              <tr>
+                <th className="text-left font-normal">エリア</th>
+                <th className="font-normal">折込 部数</th>
+                <th className="font-normal">折込 単価</th>
+                <th className="font-normal">ポスティング 部数（戸建て）</th>
+                <th className="font-normal">ポスティング 単価</th>
+                <th className="w-8" />
+              </tr>
+            </thead>
+            <tbody>
+              {r.areas.map((a, i) => (
+                <tr key={i}>
+                  <td className="py-1 pr-1">
+                    <Input className="h-9 text-sm" value={a.area} disabled={!canEdit} onChange={(e) => setArea(i, "area", e.target.value)} />
+                  </td>
+                  {(["insertQty", "insertUnit", "postingQty", "postingUnit"] as const).map((k) => (
+                    <td key={k} className="pr-1">
+                      <NumberInput className="h-9 text-right text-sm" value={a[k]} step={k.endsWith("Unit") ? 0.01 : 50} min={0} disabled={!canEdit} onChange={(x) => setArea(i, k, x ?? 0)} />
+                    </td>
+                  ))}
+                  <td className="text-center">
+                    {canEdit && (
+                      <button className="text-muted hover:text-danger" aria-label="エリアを削除" onClick={() => setR({ ...r, areas: r.areas.filter((_, j) => j !== i) })}>
+                        ×
+                      </button>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {canEdit ? (
+          <Button size="sm" onClick={() => setR({ ...r, areas: [...r.areas, { area: "", insertQty: 0, insertUnit: 0, postingQty: 0, postingUnit: 0 }] })}>
+            ＋ エリアを追加
+          </Button>
+        ) : (
+          <p className="text-xs text-muted">直せるのは管理者だけです。</p>
+        )}
+        <p className="text-xs text-muted">単価は1部（1枚）あたりの円です。予定を入れるときにエリアを選ぶと、部数と費用（配布代＋印刷代、ポスティングは＋2つ折り加工代）が自動で入ります。</p>
+      </div>
     </Modal>
   );
 }

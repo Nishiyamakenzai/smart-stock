@@ -50,3 +50,8 @@ export function deletePromo(id: string) {
   const cur = getState().promos?.find((x) => x.id === id);
   update((d) => void (d.promos = d.promos.filter((x) => x.id !== id)), { action: "販促の予定を削除", entity: "promo", entityId: id, detail: cur ? label(cur) : undefined });
 }
+
+/** エリアの部数・単価を入れる（本番の設定から自動で・または管理者が直す） */
+export function setPromoRates(r: import("../domain/promo").PromoRates, audit = "販促のエリア部数・単価を更新") {
+  update((d) => void (d.settings.promoRates = r), { action: audit, entity: "settings" });
+}

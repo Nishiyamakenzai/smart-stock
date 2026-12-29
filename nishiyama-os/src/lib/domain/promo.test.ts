@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { areasOf, joinAreas, monthGrid, monthSummary, pendingOrders, promoAlert, shiftMonth, type PromoEvent } from "./promo";
+import { areasOf, joinAreas, monthGrid, monthSummary, pendingOrders, promoAlert, promoCost, shiftMonth, type PromoEvent } from "./promo";
 
 const ev = (p: Partial<PromoEvent>): PromoEvent => ({ id: "p", date: "2027-01-20", area: "架空市", flyer: "架空チラシ", method: "折込", cost: 30000, createdAt: "", updatedAt: "", ...p });
 
@@ -31,5 +31,31 @@ describe("販促計画カレンダー", () => {
     expect(areasOf(ev({ area: "架空市" }))).toEqual(["架空市"]);
     expect(areasOf(ev({ area: "A・B", areas: ["A", "B"] }))).toEqual(["A", "B"]);
     expect(joinAreas(["A", "B"])).toBe("A・B");
+  });
+});
+
+describe("エリアの部数・単価から費用を出す", () => {
+  // 架空の単価
+  const rates = { printPerSheet: 3, foldPerSheet: 1, areas: [{ area: "A市", insertQty: 1000, insertUnit: 4, postingQty: 800, postingUnit: 10 }, { area: "B町", insertQty: 500, insertUnit: 4, postingQty: 400, postingUnit: 12 }] };
+  it("折込：部数×折込代＋部数×印刷代", () => {
+    const c = promoCost("折込", ["A市", "B町"], undefined, rates);
+    expect(c.qty).toBe(1500);
+    expect(c.delivery).toBe(6000);
+    expect(c.print).toBe(4500);
+    expect(c.fold).toBe(0);
+    expect(c.total).toBe(10500);
+  });
+  it("ポスティング：戸建ての部数×配布代＋印刷代＋2つ折り加工代、部数を直したらその部数で", () => {
+    const c = promoCost("ポスティング", ["A市", "B町"], { "B町": 300 }, rates);
+    expect(c.qty).toBe(1100);
+    expect(c.delivery).toBe(8000 + 3600);
+    expect(c.print).toBe(3300);
+    expect(c.fold).toBe(1100);
+    expect(c.total).toBe(16000);
+  });
+  it("単価が無いエリアは配布代0で知らせる", () => {
+    const c = promoCost("折込", ["C村"], { "C村": 100 }, rates);
+    expect(c.unknown).toEqual(["C村"]);
+    expect(c.total).toBe(300);
   });
 });
