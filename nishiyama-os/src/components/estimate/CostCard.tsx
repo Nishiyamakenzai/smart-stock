@@ -13,6 +13,7 @@ import { yen } from "@/lib/domain/estimate-calc";
 import type { EstimatePlan } from "@/lib/domain/types";
 import { Button, Card, Field, NumberInput, Select, Toggle } from "@/components/ui";
 import { useApRows } from "@/components/orders/VendorSeed";
+import { paintUseFromLines } from "@/lib/domain/paint-usage";
 
 export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locked: boolean; onChange: (fn: (p: EstimatePlan) => void, audit?: string) => void }) {
   const s = useAppState()!;
@@ -61,6 +62,7 @@ export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locke
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [locked, fillable, first, plan.id]);
 
+  const use = useMemo(() => paintUseFromLines(plan.lines, s.paints, apRows), [plan.lines, s.paints, apRows]);
   const missing = plan.lines.filter((l) => (l.unitPrice ?? 0) > 0 && l.qty !== null && l.costUnitPrice === null);
   const hasOverhead = plan.lines.some((l) => l.category === "諸経費" && /諸経費|管理費/.test(normalizeJa(l.name)));
   const roofOnly = isRoofOnly(plan.lines);
@@ -118,6 +120,28 @@ export function CostCard({ plan, locked, onChange }: { plan: EstimatePlan; locke
             ) : (
               <span className="text-muted">この現場はシール材を業者が用意（外注費だけで計算）</span>
             )}
+          </div>
+        )}
+        {(use.items.length > 0 || use.missing.length > 0) && (
+          <div className="rounded-xl border border-line p-2 text-xs">
+            <div className="font-semibold">
+              屋根・付帯部の塗料（説明の「塗料名 ◯回塗り」「錆止め」から計算）：{yen(use.total)}円
+            </div>
+            <ul className="mt-1 space-y-0.5">
+              {use.items.map((i) => (
+                <li key={i.label}>
+                  {i.label}：計{i.area}㎡・約{i.kg}kg → {i.cans}缶（{i.canKg}kg）× {yen(i.pricePerCan)}円 = <b>{yen(i.cost)}円</b>
+                </li>
+              ))}
+            </ul>
+            {use.missing.length > 0 && (
+              <ul className="mt-1 list-disc pl-4 text-warn">
+                {use.missing.map((m) => (
+                  <li key={m}>{m}</li>
+                ))}
+              </ul>
+            )}
+            <p className="mt-1 text-muted">この塗料代は明細の原価（外注費）とは別に、粗利の「材料代」に入ります。</p>
           </div>
         )}
         {vendorOverhead > 0 && (

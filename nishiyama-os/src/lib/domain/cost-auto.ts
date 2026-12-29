@@ -65,7 +65,10 @@ export interface CostContext {
 }
 
 /** 塗料の行か（取り込んだ見積は paintId がないので、名前・単位で見る） */
-export const looksPaint = (line: Pick<EstimateLine, "unit" | "name">) => line.unit === "缶" || line.unit === "kg" || /^アステックペイント|アステック|塗料代|材料費/.test(normalizeJa(line.name));
+/** 単位が塗料の数え方か（缶・セット・kg。取り込みで「⽸」などの字が来ても同じに見る） */
+export const paintUnit = (u: string) => /^(缶|セット|缶セット|kg|ｋｇ|KG|set)$/i.test(normalizeJa(u ?? ""));
+export const looksPaint = (line: Pick<EstimateLine, "unit" | "name">) =>
+  paintUnit(line.unit) || (/^アステックペイント|^アステック(?!シール)|塗料代|材料費/.test(normalizeJa(line.name)) && !/^(㎡|m2|平米|m|ｍ)$/i.test(normalizeJa(line.unit ?? "")));
 /** 荷姿（15kg など）。書いてなければ undefined */
 export const kgOfLine = (line: Pick<EstimateLine, "name" | "spec">) => {
   const m = normalizeJa(`${line.name} ${line.spec.join(" ")}`).match(/(\d+(?:\.\d+)?)\s*kg(?!\/)/i);
@@ -101,11 +104,11 @@ export function suggestLineCost(line: EstimateLine, ctx: CostContext): CostSugge
     if (paint && paint.costPerCan > 0) {
       // 1缶の大きさが違う（例：見積は16kgセット、マスターは15kg）ときは kg 割りで
       const kg = kgOfLine(line);
-      const per = kg && paint.canKg > 0 && Math.abs(kg - paint.canKg) > 0.01 && line.unit === "缶" ? Math.round((paint.costPerCan / paint.canKg) * kg) : paint.costPerCan;
-      return out(line.unit === "kg" && paint.canKg > 0 ? Math.round((paint.costPerCan / paint.canKg) * 100) / 100 : per, `塗料の仕入原価（${line.paintId ? "" : "塗料マスターの「" + normalizeJa(paint.name) + "」・"}AP ONLINE参考）・缶数は切り上げ`);
+      const per = kg && paint.canKg > 0 && Math.abs(kg - paint.canKg) > 0.01 && !/kg/i.test(normalizeJa(line.unit)) ? Math.round((paint.costPerCan / paint.canKg) * kg) : paint.costPerCan;
+      return out(/^kg$/i.test(normalizeJa(line.unit)) && paint.canKg > 0 ? Math.round((paint.costPerCan / paint.canKg) * 100) / 100 : per, `塗料の仕入原価（${line.paintId ? "" : "塗料マスターの「" + normalizeJa(paint.name) + "」・"}AP ONLINE参考）・缶数は切り上げ`);
     }
     const kg = kgOfLine(line) ?? (paint?.canKg || undefined);
-    if (ctx.apRows?.length && line.unit === "缶") {
+    if (ctx.apRows?.length && paintUnit(line.unit) && !/kg/i.test(normalizeJa(line.unit))) {
       const hit = apCostFor({ name: line.name, canKg: kg ?? 15 }, ctx.apRows);
       if (hit) return out(hit.price, `塗料の仕入原価（AP ONLINE：${hit.label}）・缶数は切り上げ`);
     }
@@ -146,6 +149,7 @@ export function missingCostLines(plan: EstimatePlan): EstimateLine[] {
 
 /** 塗料マスターの商品名を AP ONLINE の価格表と突き合わせる（1缶あたり税抜） */
 export type ApRow = [name: string, category: string, size: string, gloss: string, price: number];
+export const productBase = (s: string) => base(s);
 const base = (s: string) =>
   s
     .normalize("NFKC")
@@ -153,6 +157,7 @@ const base = (s: string) =>
     .replace(/[(（][^)）]*[)）]/g, "")
     .replace(/[\s・]/g, "")
     .toLowerCase();
+export const glossOfText = (s: string) => glossOf(s);
 const glossOf = (s: string) => {
   const t = s.normalize("NFKC");
   if (/艶有|艶あり/.test(t)) return "艶有";

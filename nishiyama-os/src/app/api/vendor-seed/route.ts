@@ -8,6 +8,7 @@ import { NextResponse } from "next/server";
 import { cloudEnabled, OWNER_STORE } from "@/lib/server/db";
 import { httpError, requireStaff } from "@/lib/server/auth";
 import { can } from "@/lib/domain/permissions";
+import { withOverrides } from "@/lib/domain/paint-overrides";
 
 export const dynamic = "force-dynamic";
 
@@ -23,9 +24,11 @@ export async function GET() {
     if (m.store_id !== OWNER_STORE) return NextResponse.json({ vendors: [] });
     const j = JSON.parse(gunzipSync(Buffer.from(raw, "base64")).toString("utf8")) as { kind?: string; version?: number; vendors?: unknown[]; changes?: unknown[]; paintCosts?: { fetchedAt?: string; rows?: unknown[] }; costDefaults?: unknown };
     if (j.kind !== "nishiyama-os/vendors" || !Array.isArray(j.vendors)) return NextResponse.json({ vendors: [] });
-    // 塗料の仕入価格（AP ONLINE）は原価を見られる人だけ
-    return NextResponse.json({ vendors: orders ? j.vendors : [], version: j.version ?? 1, changes: orders ? j.changes : undefined, paintCosts: costs ? j.paintCosts : undefined, costDefaults: costs ? j.costDefaults : undefined }, { headers: { "cache-control": "no-store" } });
+    // 塗料の仕入価格（AP ONLINE）は原価を見られる人だけ。社長から聞いた仕入値（NOS_PAINT_COST_OVERRIDES）で上書きする
+    const paintCosts = costs ? withOverrides(j.paintCosts) : undefined;
+    return NextResponse.json({ vendors: orders ? j.vendors : [], version: j.version ?? 1, changes: orders ? j.changes : undefined, paintCosts, costDefaults: costs ? j.costDefaults : undefined }, { headers: { "cache-control": "no-store" } });
   } catch (e) {
     return httpError(e);
   }
 }
+

@@ -9,7 +9,7 @@ import { bookOf, ctxOf, ensureBook, estimateToMq, mqOfCase, saveMqProject, syncM
 import { deriveFromEstimate, fyLabel, fyOf, hintsProject, monthIndexOf, MQ_STATUSES, totalV, VK, VL, WORK_TYPES, ymOf, type VKey, type WorkType } from "@/lib/domain/mq";
 import { Badge, Button, Callout, Card, Field, Input, LinkButton, Select, cx } from "@/components/ui";
 import { Hints, Man, ManInput, STATUS_COLOR } from "@/components/mq/common";
-import { recalcProfit, type RecalcResult } from "@/lib/store/actions-recalc";
+import { recalcProfit, sourceOf, type RecalcResult } from "@/lib/store/actions-recalc";
 
 export default function CaseProfitPage() {
   const { id } = useParams<{ id: string }>();
@@ -79,6 +79,7 @@ export default function CaseProfitPage() {
             <div className="space-y-3">
               {picker}
               {preview && <Summary p={preview.p} v={totalV(preview.v)} target={book.targets.mRate} />}
+              {preview && <BreakdownList items={preview.materialItems} missing={preview.materialMissing} />}
               {preview && (!preview.costKnown || preview.materialMissing.length > 0) && <CostWarn caseId={id} estId={est!.id} missing={preview.materialMissing} />}
               <div className="flex flex-wrap items-end gap-2">
                 <Field label="売上の予定月（完工予定）">
@@ -157,6 +158,7 @@ export default function CaseProfitPage() {
           ))}
         </div>
         <Hints items={hintsProject(mq, book.targets.mRate)} className="mt-3" />
+        <MaterialBreakdown caseId={id} />
       </Card>
 
       {!mq.contractId && ests.length > 0 && (
@@ -302,5 +304,48 @@ function RecalcBar({ caseId }: { caseId: string }) {
         </div>
       )}
     </div>
+  );
+}
+
+/** 材料代（塗料代）の内訳：見積のどの行から、何缶・いくらで入れたか */
+function MaterialBreakdown({ caseId }: { caseId: string }) {
+  const s = useAppState()!;
+  const { est, plan } = sourceOf(caseId);
+  if (!est || !plan) return null;
+  const mq = mqOfCase(s, caseId);
+  const d = deriveFromEstimate(est, plan.id, ctxOf(s), bookOf(s, mq?.fy ?? fyOf(new Date().toISOString().slice(0, 10))).rules);
+  return <BreakdownList items={d.materialItems} missing={d.materialMissing} manual={!!mq?.manual?.material} />;
+}
+
+function BreakdownList({ items, missing, manual }: { items: { label: string; detail: string; cost: number }[]; missing: string[]; manual?: boolean }) {
+  if (!items.length && !missing.length) return null;
+  const total = items.reduce((n, i) => n + i.cost, 0);
+  return (
+    <details className="mt-3 rounded-xl border border-line p-2 text-sm" open={missing.length > 0}>
+      <summary className="cursor-pointer font-semibold">
+        材料代（塗料代）の内訳：{Math.round(total).toLocaleString()}円（{items.length}品）
+        {missing.length > 0 && <span className="ml-2 text-warn">分からない塗料 {missing.length}件</span>}
+        {manual && <span className="ml-2 text-xs font-normal text-muted">※材料代は手入力の数字を使っています</span>}
+      </summary>
+      <ul className="mt-2 space-y-1">
+        {items.map((i, k) => (
+          <li key={k} className="flex flex-wrap justify-between gap-x-3 border-b border-line/60 pb-1">
+            <span className="min-w-0">
+              <b>{i.label}</b>
+              <span className="block text-xs text-muted">{i.detail}</span>
+            </span>
+            <span className="tabular-nums">{Math.round(i.cost).toLocaleString()}円</span>
+          </li>
+        ))}
+      </ul>
+      {missing.length > 0 && (
+        <ul className="mt-2 list-disc pl-5 text-xs text-warn">
+          {missing.map((m, k) => (
+            <li key={k}>{m}</li>
+          ))}
+        </ul>
+      )}
+      <p className="mt-2 text-[11px] text-muted">屋根・付帯部の塗料は、見積の説明の「塗料名 ◯回塗り」「錆止め塗装」と数量から計算しています（m・枚は目安の幅・面積で㎡にし、塗布量は塗料マスター、無ければ1回0.12kg/㎡。缶はいちばん安くなる荷姿で切り上げ）。</p>
+    </details>
   );
 }
